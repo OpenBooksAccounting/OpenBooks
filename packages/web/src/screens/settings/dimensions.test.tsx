@@ -83,12 +83,12 @@ describe('DimensionsSection', () => {
     installApiStub(listRoutes(axes, []));
     renderWithQueryClient(<DimensionsSection />);
 
-    expect(await screen.findByText('7 of 8 axes (1 archived)')).toBeInTheDocument();
+    expect(await screen.findByText('7 of 8 dimensions (1 archived)')).toBeInTheDocument();
     // Stated at seven rather than at eight: the fact that archiving does not free a slot is
     // only useful while there is still a decision to make.
-    expect(screen.getByText('1 more axis can be defined')).toBeInTheDocument();
-    expect(screen.getByText(/archived ones are counted/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New axis' })).toBeEnabled();
+    expect(screen.getByText('1 more dimension can be added')).toBeInTheDocument();
+    expect(screen.getByText(/Archived dimensions still count/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New dimension' })).toBeEnabled();
   });
 
   it('refuses the ninth axis in the UI rather than only relaying the server refusal', async () => {
@@ -98,31 +98,46 @@ describe('DimensionsSection', () => {
     installApiStub(listRoutes(axes, []));
     renderWithQueryClient(<DimensionsSection />);
 
-    expect(await screen.findByText('8 of 8 axes')).toBeInTheDocument();
+    expect(await screen.findByText('8 of 8 dimensions')).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'New axis' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'New dimension' })).toBeDisabled();
     });
-    expect(
-      screen.getByText('This organization has all eight axes it may define'),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Deleting an axis that has no values is what frees a slot/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText('You have used all eight dimensions')).toBeInTheDocument();
+    expect(screen.getByText(/Only deleting a dimension that has no values/i)).toBeInTheDocument();
   });
 
-  it('offers archive and delete as separate controls on a value', async () => {
+  it('offers archive and delete as separate menu items on a value', async () => {
     const dept = axis('DEPT', 'Department');
     installApiStub(listRoutes([dept], [value(dept.id, 'SALES', 'Sales team')]));
     const user = userEvent.setup();
     renderWithQueryClient(<DimensionsSection />);
 
     await user.click(await screen.findByRole('button', { name: 'Values' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Sales team' }));
 
-    const row = (await screen.findByText('SALES')).closest('tr');
-    expect(row).not.toBeNull();
-    const controls = within(row as HTMLElement);
-    expect(controls.getByRole('button', { name: 'Archive Sales team' })).toBeInTheDocument();
-    expect(controls.getByRole('button', { name: 'Delete Sales team' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Archive' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
+  });
+
+  it('asks before deleting a dimension and sends nothing until confirmed', async () => {
+    const dept = axis('DEPT', 'Department');
+    const stub = installApiStub([
+      { method: 'DELETE', path: '/v1/dimensions/:dimensionId', reply: () => ({ status: 204 }) },
+      ...listRoutes([dept], []),
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<DimensionsSection />);
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Department' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Department?' });
+    expect(stub.calls.some((call) => call.method === 'DELETE')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete dimension' }));
+    await waitFor(() => {
+      expect(stub.keysFor('DELETE', '/v1/dimensions/:dimensionId')).toHaveLength(1);
+    });
   });
 
   it('turns a refused delete of an in-use value into the archive that will work', async () => {
@@ -149,26 +164,17 @@ describe('DimensionsSection', () => {
     renderWithQueryClient(<DimensionsSection />);
 
     await user.click(await screen.findByRole('button', { name: 'Values' }));
-    await user.click(await screen.findByRole('button', { name: 'Delete Sales team' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Sales team' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Delete value' });
-    // The distinction is stated before the press, not only after the refusal.
-    expect(
-      within(dialog).getByText(/archiving is the only removal available/i),
-    ).toBeInTheDocument();
-
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Sales team?' });
+    expect(stub.calls.some((call) => call.method === 'DELETE')).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Delete value' }));
 
-    await waitFor(() => {
-      expect(within(dialog).getByText('Entries carry this value')).toBeInTheDocument();
-    });
-    // The server's own message, not a generic one: it is the specific half of the refusal.
-    expect(within(dialog).getByText(/carried by journal lines/i)).toBeInTheDocument();
-
-    const archiveInstead = within(dialog).getByRole('button', { name: 'Archive instead' });
-    expect(within(dialog).queryByRole('button', { name: 'Delete value' })).toBeNull();
-
-    await user.click(archiveInstead);
+    // The refusal hands over to the archive offer rather than stranding the user.
+    const archive = await screen.findByRole('dialog', { name: 'Archive Sales team?' });
+    expect(within(archive).getByText(/can’t be deleted/i)).toBeInTheDocument();
+    await user.click(within(archive).getByRole('button', { name: 'Archive instead' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/dimension-values/:valueId/archive')).toHaveLength(1);
@@ -196,11 +202,11 @@ describe('DimensionsSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<DimensionsSection />);
 
-    await user.click(await screen.findByRole('button', { name: 'New axis' }));
-    const dialog = await screen.findByRole('dialog', { name: 'New axis' });
-    await user.type(within(dialog).getByLabelText('Code'), 'DEPT');
-    await user.type(within(dialog).getByLabelText('Name'), 'Department');
-    await user.click(within(dialog).getByRole('button', { name: 'Create axis' }));
+    await user.click(await screen.findByRole('button', { name: 'New dimension' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New dimension' });
+    await user.type(within(dialog).getByLabelText(/^Code/), 'DEPT');
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Department');
+    await user.click(within(dialog).getByRole('button', { name: 'Create dimension' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/dimensions')).toHaveLength(1);

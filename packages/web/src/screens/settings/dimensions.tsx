@@ -5,7 +5,9 @@ import { useId, useState } from 'react';
 import { api, expectNoContent, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
 import {
+  ActionMenu,
   Button,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
@@ -15,6 +17,7 @@ import {
   Pill,
   ResponsiveTable,
   TextInput,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
 import {
@@ -76,8 +79,13 @@ type AxisDialog =
   | { readonly kind: 'rename'; readonly dimension: Dimension }
   | { readonly kind: 'delete'; readonly dimension: Dimension };
 
+/**
+ * User-facing wording is "dimension" throughout (DS-X4) — the section title, the buttons and
+ * the copy. "Axis" survives only in identifiers, where the spec and ROADMAP use it.
+ */
 export function DimensionsSection(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [dialog, setDialog] = useState<AxisDialog | null>(null);
   const [openAxisId, setOpenAxisId] = useState<string | null>(null);
 
@@ -106,8 +114,9 @@ export function DimensionsSection(): ReactElement {
           params: { header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       setDialog(null);
+      toast.success(`Created the ${data.name} dimension`);
       await invalidateAxes();
     },
   });
@@ -128,8 +137,9 @@ export function DimensionsSection(): ReactElement {
           params: { path: { dimensionId }, header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       setDialog(null);
+      toast.success(`Saved ${data.name}`);
       await invalidateAxes();
     },
   });
@@ -139,27 +149,48 @@ export function DimensionsSection(): ReactElement {
       idempotencyKey,
       dimensionId,
       archived,
-    }: IdempotentVariables<{ dimensionId: string; archived: boolean }>) => {
+    }: IdempotentVariables<{ dimensionId: string; archived: boolean; name: string }>) => {
       const params = { path: { dimensionId }, header: idempotencyHeader(idempotencyKey) };
       return archived
         ? unwrap(await api.POST('/v1/dimensions/{dimensionId}/archive', { params }))
         : unwrap(await api.POST('/v1/dimensions/{dimensionId}/unarchive', { params }));
     },
-    onSuccess: invalidateAxes,
+    onSuccess: async (_data, variables) => {
+      // Archiving is reversible and unconfirmed, so it toasts with Undo (DS-F1) instead of
+      // asking first; the unarchive endpoint is what makes that honest.
+      if (variables.archived) {
+        toast.success(`Archived ${variables.name}`, {
+          undo: {
+            run: async () => {
+              await setArchived.mutateAsync({
+                dimensionId: variables.dimensionId,
+                name: variables.name,
+                archived: false,
+                idempotencyKey: newIdempotencyKey(),
+              });
+            },
+          },
+        });
+      } else {
+        toast.success(`Restored ${variables.name}`);
+      }
+      await invalidateAxes();
+    },
   });
 
   const remove = useMutation({
     mutationFn: async ({
       idempotencyKey,
       dimensionId,
-    }: IdempotentVariables<{ dimensionId: string }>) =>
+    }: IdempotentVariables<{ dimensionId: string; name: string }>) =>
       expectNoContent(
         await api.DELETE('/v1/dimensions/{dimensionId}', {
           params: { path: { dimensionId }, header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       setDialog(null);
+      toast.success(`Deleted ${variables.name}`);
       await invalidateAxes();
     },
   });
@@ -172,18 +203,14 @@ export function DimensionsSection(): ReactElement {
 
   return (
     <SettingsSection
+      id="dimensions"
+      group="Accounting"
       title="Dimensions"
-      description={
-        <>
-          Reporting axes — department, location, project, funding source — and the values on them. A
-          journal line carries at most one value per axis, so a single entry can split rent across
-          three departments without becoming three entries.
-        </>
-      }
+      description="Tag transactions by department, location or project, then slice reports by them."
       actions={
         <>
           <span className="text-sm text-text-muted">
-            {String(axes.length)} of {String(MAX_AXES_PER_ORG)} axes
+            {String(axes.length)} of {String(MAX_AXES_PER_ORG)} dimensions
             {archivedCount > 0 && ` (${String(archivedCount)} archived)`}
           </span>
           <Button
@@ -194,7 +221,7 @@ export function DimensionsSection(): ReactElement {
               setDialog({ kind: 'create' });
             }}
           >
-            New axis
+            New dimension
           </Button>
         </>
       }
@@ -213,16 +240,14 @@ export function DimensionsSection(): ReactElement {
           tone={atLimit ? 'warning' : 'info'}
           title={
             atLimit
-              ? 'This organization has all eight axes it may define'
+              ? 'You have used all eight dimensions'
               : `${String(MAX_AXES_PER_ORG - axes.length)} more ${
-                  MAX_AXES_PER_ORG - axes.length === 1 ? 'axis' : 'axes'
-                } can be defined`
+                  MAX_AXES_PER_ORG - axes.length === 1 ? 'dimension' : 'dimensions'
+                } can be added`
           }
         >
-          An organization may define eight, and archived ones are counted: an archived axis is still
-          joined by every historical report its values slice. Deleting an axis that has no values is
-          what frees a slot — archiving is not. If a ninth is needed, it is usually a value on one
-          of the eight, or a distinction the chart of accounts already draws.
+          Archived dimensions still count toward the limit of eight. Only deleting a dimension that
+          has no values frees a slot.
         </Notice>
       )}
 
@@ -230,7 +255,7 @@ export function DimensionsSection(): ReactElement {
 
       <ResponsiveTable>
         <table className={TABLE_CLASSES}>
-          <caption className="sr-only">Reporting axes</caption>
+          <caption className="sr-only">Dimensions</caption>
           <thead>
             <tr>
               <th scope="col" className={TH_CLASSES}>
@@ -252,16 +277,16 @@ export function DimensionsSection(): ReactElement {
               <EmptyRow columns={4}>
                 {dimensions.isPending
                   ? 'Loading…'
-                  : 'No axes yet. Entries can still be posted; they simply cannot be sliced.'}
+                  : 'No dimensions yet. Entries can still be posted; they just can’t be sliced.'}
               </EmptyRow>
             )}
             {axes.map((axis) => (
               <tr key={axis.id}>
-                <td className={cx(TD_CLASSES, 'font-mono')}>{axis.code}</td>
+                <td className={cx(TD_CLASSES, 'tabular-nums')}>{axis.code}</td>
                 <td className={TD_CLASSES}>
                   <span className="text-text">{axis.name}</span>
                   {axis.description !== null && axis.description !== '' && (
-                    <span className="block text-xs text-text-subtle">{axis.description}</span>
+                    <span className="block text-sm text-text-muted">{axis.description}</span>
                   )}
                 </td>
                 <td className={TD_CLASSES}>
@@ -280,37 +305,38 @@ export function DimensionsSection(): ReactElement {
                     >
                       Values
                     </Button>
-                    <Button
+                    <ActionMenu
                       size="sm"
-                      onClick={() => {
-                        rename.reset();
-                        setDialog({ kind: 'rename', dimension: axis });
-                      }}
-                    >
-                      Rename
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setArchived.mutate({
-                          dimensionId: axis.id,
-                          archived: axis.isActive,
-                          idempotencyKey: newIdempotencyKey(),
-                        });
-                      }}
-                    >
-                      {axis.isActive ? 'Archive' : 'Unarchive'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => {
-                        remove.reset();
-                        setDialog({ kind: 'delete', dimension: axis });
-                      }}
-                    >
-                      Delete
-                    </Button>
+                      aria-label={`Actions for ${axis.name}`}
+                      items={[
+                        {
+                          label: 'Rename',
+                          onSelect: () => {
+                            rename.reset();
+                            setDialog({ kind: 'rename', dimension: axis });
+                          },
+                        },
+                        {
+                          label: axis.isActive ? 'Archive' : 'Unarchive',
+                          onSelect: () => {
+                            setArchived.mutate({
+                              dimensionId: axis.id,
+                              name: axis.name,
+                              archived: axis.isActive,
+                              idempotencyKey: newIdempotencyKey(),
+                            });
+                          },
+                        },
+                        {
+                          label: 'Delete',
+                          tone: 'danger',
+                          onSelect: () => {
+                            remove.reset();
+                            setDialog({ kind: 'delete', dimension: axis });
+                          },
+                        },
+                      ]}
+                    />
                   </div>
                 </td>
               </tr>
@@ -322,10 +348,10 @@ export function DimensionsSection(): ReactElement {
       {openAxis !== undefined && <DimensionValues key={openAxis.id} dimension={openAxis} />}
 
       <AxisFormDialog
-        title="New axis"
-        description="A code and a name. The code is immutable once created, because reports and cursors are keyed on it."
+        title="New dimension"
+        description="Give it a code and a name. The code can’t be changed later."
         open={dialog?.kind === 'create'}
-        submitLabel="Create axis"
+        submitLabel="Create dimension"
         pending={create.isPending}
         error={create.error}
         onClose={() => {
@@ -337,8 +363,8 @@ export function DimensionsSection(): ReactElement {
       />
 
       <AxisFormDialog
-        title="Rename axis"
-        description="The name and description are the mutable half. The code is not."
+        title="Rename dimension"
+        description="You can change the name and description, but not the code."
         open={dialog?.kind === 'rename'}
         submitLabel="Save"
         pending={rename.isPending}
@@ -358,47 +384,28 @@ export function DimensionsSection(): ReactElement {
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={dialog?.kind === 'delete'}
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}
-      >
-        <DialogContent
-          title="Delete axis"
-          description="Deleting is for an axis that was never used. Archiving is for one that was."
-          footer={
-            <>
-              <DialogClose asChild>
-                <Button>Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="danger"
-                disabled={remove.isPending}
-                onClick={() => {
-                  if (dialog?.kind !== 'delete') return;
-                  remove.mutate({
-                    dimensionId: dialog.dimension.id,
-                    idempotencyKey: newIdempotencyKey(),
-                  });
-                }}
-              >
-                Delete axis
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-text">
-              An axis that still has values cannot be deleted — deleting it would take the values
-              reports are grouped by with it, without naming them. Delete the values first, or
-              archive the axis instead, which keeps every tag its values carry and stops offering
-              the axis for new ones.
-            </p>
-            {remove.isError && <ErrorBanner error={remove.error} />}
-          </div>
-        </DialogContent>
-      </Dialog>
+        tone="danger"
+        title={dialog?.kind === 'delete' ? `Delete ${dialog.dimension.name}?` : 'Delete dimension'}
+        consequence={
+          dialog?.kind === 'delete'
+            ? `${dialog.dimension.name} will be removed for good. A dimension that still has values can’t be deleted; archive it instead.`
+            : ''
+        }
+        confirmLabel="Delete dimension"
+        onConfirm={async () => {
+          if (dialog?.kind !== 'delete') return;
+          await remove.mutateAsync({
+            dimensionId: dialog.dimension.id,
+            name: dialog.dimension.name,
+            idempotencyKey: newIdempotencyKey(),
+          });
+        }}
+      />
     </SettingsSection>
   );
 }
@@ -474,16 +481,20 @@ function AxisFormDialog({
             <DialogClose asChild>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" type="submit" form={formId} disabled={pending}>
+            <Button variant="primary" type="submit" form={formId} loading={pending}>
               {submitLabel}
             </Button>
           </>
         }
+        error={error}
       >
         <form id={formId} onSubmit={submit} className="flex flex-col gap-3">
           <Field
+            required
             hint={
-              initial === undefined ? 'Short, e.g. DEPT. Immutable once created.' : 'Immutable.'
+              initial === undefined
+                ? 'A short code like DEPT. It can’t be changed later.'
+                : undefined
             }
           >
             <FieldLabel>Code</FieldLabel>
@@ -495,7 +506,7 @@ function AxisFormDialog({
               }}
             />
           </Field>
-          <Field>
+          <Field required>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={name}
@@ -504,7 +515,7 @@ function AxisFormDialog({
               }}
             />
           </Field>
-          <Field hint="Optional.">
+          <Field>
             <FieldLabel>Description</FieldLabel>
             <TextInput
               value={note}
@@ -513,7 +524,6 @@ function AxisFormDialog({
               }}
             />
           </Field>
-          {error !== null && error !== undefined && <ErrorBanner error={error} />}
         </form>
       </DialogContent>
     </Dialog>
@@ -523,10 +533,13 @@ function AxisFormDialog({
 type ValueDialog =
   | { readonly kind: 'create' }
   | { readonly kind: 'rename'; readonly value: DimensionValue }
-  | { readonly kind: 'delete'; readonly value: DimensionValue };
+  | { readonly kind: 'delete'; readonly value: DimensionValue }
+  // Reached from a refused delete: the value is in use, so archiving is the only removal.
+  | { readonly kind: 'archive-instead'; readonly value: DimensionValue };
 
 function DimensionValues({ dimension }: { readonly dimension: Dimension }): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [dialog, setDialog] = useState<ValueDialog | null>(null);
   const [draftCode, setDraftCode] = useState('');
   const [draftName, setDraftName] = useState('');
@@ -561,8 +574,9 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
           },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       setDialog(null);
+      toast.success(`Added ${data.name}`);
       await invalidate();
     },
   });
@@ -579,8 +593,9 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
           params: { path: { valueId }, header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       setDialog(null);
+      toast.success(`Saved ${data.name}`);
       await invalidate();
     },
   });
@@ -590,38 +605,50 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
       idempotencyKey,
       valueId,
       archived,
-    }: IdempotentVariables<{ valueId: string; archived: boolean }>) => {
+    }: IdempotentVariables<{ valueId: string; archived: boolean; name: string }>) => {
       const params = { path: { valueId }, header: idempotencyHeader(idempotencyKey) };
       return archived
         ? unwrap(await api.POST('/v1/dimension-values/{valueId}/archive', { params }))
         : unwrap(await api.POST('/v1/dimension-values/{valueId}/unarchive', { params }));
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       setDialog(null);
+      if (variables.archived) {
+        toast.success(`Archived ${variables.name}`, {
+          undo: {
+            run: async () => {
+              await setArchived.mutateAsync({
+                valueId: variables.valueId,
+                name: variables.name,
+                archived: false,
+                idempotencyKey: newIdempotencyKey(),
+              });
+            },
+          },
+        });
+      } else {
+        toast.success(`Restored ${variables.name}`);
+      }
       await invalidate();
     },
   });
 
   const remove = useMutation({
-    mutationFn: async ({ idempotencyKey, valueId }: IdempotentVariables<{ valueId: string }>) =>
+    mutationFn: async ({
+      idempotencyKey,
+      valueId,
+    }: IdempotentVariables<{ valueId: string; name: string }>) =>
       expectNoContent(
         await api.DELETE('/v1/dimension-values/{valueId}', {
           params: { path: { valueId }, header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       setDialog(null);
+      toast.success(`Deleted ${variables.name}`);
       await invalidate();
     },
   });
-
-  /**
-   * The refusal that turns a delete into an archive. `dimension_value_in_use` is the
-   * server's stable token for "journal lines carry this", which is exactly the case where
-   * archiving is the only removal there is — so the dialog stops asking for confirmation
-   * and starts offering the operation that will work.
-   */
-  const inUse = preconditionOf(remove.error) === 'dimension_value_in_use';
 
   const items = values.data?.items ?? [];
 
@@ -630,7 +657,7 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-text">
           Values on {dimension.name}{' '}
-          <span className="font-mono text-xs text-text-subtle">{dimension.code}</span>
+          <span className="text-sm font-normal tabular-nums text-text-muted">{dimension.code}</span>
         </h3>
         <Button
           disabled={!dimension.isActive}
@@ -647,8 +674,8 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
 
       {!dimension.isActive && (
         <Notice tone="info">
-          This axis is archived, so it takes no new values and no new tags. Everything already
-          tagged with it is untouched and still slices every report it always did.
+          This dimension is archived, so it takes no new values or tags. Anything already tagged is
+          unchanged.
         </Notice>
       )}
 
@@ -660,7 +687,9 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
           }}
         />
       )}
-      {setArchived.isError && <ErrorBanner error={setArchived.error} />}
+      {setArchived.isError && dialog?.kind !== 'archive-instead' && (
+        <ErrorBanner error={setArchived.error} />
+      )}
 
       <ResponsiveTable>
         <table className={TABLE_CLASSES}>
@@ -684,12 +713,12 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
           <tbody>
             {items.length === 0 && (
               <EmptyRow columns={4}>
-                {values.isPending ? 'Loading…' : 'No values on this axis yet.'}
+                {values.isPending ? 'Loading…' : 'No values on this dimension yet.'}
               </EmptyRow>
             )}
             {items.map((value) => (
               <tr key={value.id}>
-                <td className={cx(TD_CLASSES, 'font-mono')}>{value.code}</td>
+                <td className={cx(TD_CLASSES, 'tabular-nums')}>{value.code}</td>
                 <td className={TD_CLASSES}>{value.name}</td>
                 <td className={TD_CLASSES}>
                   <Pill tone={value.isActive ? 'positive' : 'muted'}>
@@ -698,46 +727,42 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
                 </td>
                 <td className={cx(TD_CLASSES, 'text-right')}>
                   <div className="flex justify-end gap-1">
-                    <Button
+                    <ActionMenu
                       size="sm"
-                      onClick={() => {
-                        rename.reset();
-                        setDraftName(value.name);
-                        setDialog({ kind: 'rename', value });
-                      }}
-                    >
-                      Rename
-                    </Button>
-                    {/*
-                      Archive and delete are adjacent and separate, and they stay separate.
-                      They are not two words for the same tidy-up: archiving is the only
-                      removal a value in use has, and deleting one that is in use is refused
-                      by a foreign key rather than by anyone's care.
-                    */}
-                    <Button
-                      size="sm"
-                      aria-label={`${value.isActive ? 'Archive' : 'Unarchive'} ${value.name}`}
-                      onClick={() => {
-                        setArchived.mutate({
-                          valueId: value.id,
-                          archived: value.isActive,
-                          idempotencyKey: newIdempotencyKey(),
-                        });
-                      }}
-                    >
-                      {value.isActive ? 'Archive' : 'Unarchive'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      aria-label={`Delete ${value.name}`}
-                      onClick={() => {
-                        remove.reset();
-                        setDialog({ kind: 'delete', value });
-                      }}
-                    >
-                      Delete
-                    </Button>
+                      aria-label={`Actions for ${value.name}`}
+                      items={[
+                        {
+                          label: 'Rename',
+                          onSelect: () => {
+                            rename.reset();
+                            setDraftName(value.name);
+                            setDialog({ kind: 'rename', value });
+                          },
+                        },
+                        // Archive and delete stay separate items: archiving is the only
+                        // removal a value in use has, and deleting one is refused by a
+                        // foreign key rather than by anyone's care.
+                        {
+                          label: value.isActive ? 'Archive' : 'Unarchive',
+                          onSelect: () => {
+                            setArchived.mutate({
+                              valueId: value.id,
+                              name: value.name,
+                              archived: value.isActive,
+                              idempotencyKey: newIdempotencyKey(),
+                            });
+                          },
+                        },
+                        {
+                          label: 'Delete',
+                          tone: 'danger',
+                          onSelect: () => {
+                            remove.reset();
+                            setDialog({ kind: 'delete', value });
+                          },
+                        },
+                      ]}
+                    />
                   </div>
                 </td>
               </tr>
@@ -796,71 +821,63 @@ function DimensionValues({ dimension }: { readonly dimension: Dimension }): Reac
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={dialog?.kind === 'delete'}
+        // A refused delete hands over to the archive dialog (below); that hand-off must not be
+        // undone by this dialog closing itself afterwards.
+        onOpenChange={(open) => {
+          if (!open) setDialog((current) => (current?.kind === 'delete' ? null : current));
+        }}
+        tone="danger"
+        title={dialog?.kind === 'delete' ? `Delete ${dialog.value.name}?` : 'Delete value'}
+        consequence={
+          dialog?.kind === 'delete'
+            ? `${dialog.value.name} will be removed for good. This only works if no entry uses it.`
+            : ''
+        }
+        confirmLabel="Delete value"
+        onConfirm={async () => {
+          if (dialog?.kind !== 'delete') return;
+          const target = dialog.value;
+          try {
+            await remove.mutateAsync({
+              valueId: target.id,
+              name: target.name,
+              idempotencyKey: newIdempotencyKey(),
+            });
+          } catch (error) {
+            // `dimension_value_in_use` is the server's stable token for "entries carry this
+            // value", the one case where archiving is the only removal there is — so offer
+            // that instead of leaving the user with a refusal.
+            if (preconditionOf(error) === 'dimension_value_in_use') {
+              setDialog({ kind: 'archive-instead', value: target });
+              return;
+            }
+            throw error;
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={dialog?.kind === 'archive-instead'}
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}
-      >
-        <DialogContent
-          title="Delete value"
-          description="Only a value that no journal line and no draft carries can be deleted."
-          footer={
-            <>
-              <DialogClose asChild>
-                <Button>Cancel</Button>
-              </DialogClose>
-              {inUse ? (
-                <Button
-                  variant="primary"
-                  disabled={setArchived.isPending}
-                  onClick={() => {
-                    if (dialog?.kind !== 'delete') return;
-                    setArchived.mutate({
-                      valueId: dialog.value.id,
-                      archived: true,
-                      idempotencyKey: newIdempotencyKey(),
-                    });
-                  }}
-                >
-                  Archive instead
-                </Button>
-              ) : (
-                <Button
-                  variant="danger"
-                  disabled={remove.isPending}
-                  onClick={() => {
-                    if (dialog?.kind !== 'delete') return;
-                    remove.mutate({
-                      valueId: dialog.value.id,
-                      idempotencyKey: newIdempotencyKey(),
-                    });
-                  }}
-                >
-                  Delete value
-                </Button>
-              )}
-            </>
-          }
-        >
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-text">
-              Deleting is for a value nothing ever used. If any entry carries it, archiving is the
-              only removal available: an archived value keeps every line already tagged with it and
-              is simply not offered for a new tag. Deleting one that is in use would restate every
-              sliced report ever run without moving a single amount.
-            </p>
-            {remove.isError && <ErrorBanner error={remove.error} />}
-            {inUse && (
-              <Notice tone="warning" title="Entries carry this value">
-                It cannot be deleted. Archive it instead — nothing already tagged changes, and it
-                stops being offered for new tags.
-              </Notice>
-            )}
-            {setArchived.isError && <ErrorBanner error={setArchived.error} />}
-          </div>
-        </DialogContent>
-      </Dialog>
+        title={
+          dialog?.kind === 'archive-instead' ? `Archive ${dialog.value.name}?` : 'Archive value'
+        }
+        consequence="Entries use this value, so it can’t be deleted. Archiving keeps them as they are and stops offering it for new tags."
+        confirmLabel="Archive instead"
+        onConfirm={async () => {
+          if (dialog?.kind !== 'archive-instead') return;
+          await setArchived.mutateAsync({
+            valueId: dialog.value.id,
+            name: dialog.value.name,
+            archived: true,
+            idempotencyKey: newIdempotencyKey(),
+          });
+        }}
+      />
     </div>
   );
 }
@@ -906,13 +923,14 @@ function ValueFormDialog({
     >
       <DialogContent
         title={title}
-        description="A value is a division on this axis. Its code is immutable once created."
+        description="A value is one choice within this dimension. Its code can’t be changed later."
+        error={error}
         footer={
           <>
             <DialogClose asChild>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" type="submit" form={formId} disabled={pending}>
+            <Button variant="primary" type="submit" form={formId} loading={pending}>
               {submitLabel}
             </Button>
           </>
@@ -926,7 +944,10 @@ function ValueFormDialog({
             onSubmit();
           }}
         >
-          <Field hint={immutable ? 'Immutable.' : 'Short, e.g. SALES. Immutable once created.'}>
+          <Field
+            required
+            hint={immutable ? undefined : 'A short code like SALES. It can’t be changed later.'}
+          >
             <FieldLabel>Code</FieldLabel>
             <TextInput
               value={code}
@@ -936,7 +957,7 @@ function ValueFormDialog({
               }}
             />
           </Field>
-          <Field>
+          <Field required>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={name}
@@ -945,7 +966,6 @@ function ValueFormDialog({
               }}
             />
           </Field>
-          {error !== null && error !== undefined && <ErrorBanner error={error} />}
         </form>
       </DialogContent>
     </Dialog>

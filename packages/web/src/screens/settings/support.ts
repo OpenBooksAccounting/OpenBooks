@@ -1,4 +1,5 @@
 import { ApiError } from '../../api';
+import { formatDate, formatTimestamp as formatTimestampLocal } from '../../lib/dates';
 
 /**
  * The small pieces the three settings sections share (OB-050). Nothing here is a
@@ -133,24 +134,15 @@ export function monthKey(month: CalendarMonth): string {
 }
 
 /**
- * `2026-04-01` → `1 Apr 2026`, by slicing the string.
- *
- * Never `new Date('2026-04-01')`, which parses as UTC midnight and renders as 31 March for
- * anyone west of Greenwich — the same trap `calendar.ts` documents on the server, arriving
- * here as a period that appears to start on the wrong day.
+ * `2026-04-01` → `Apr 1, 2026`. Delegates to `lib/dates` (DS-D1) so settings no longer draws
+ * a third date style; the name stays because four other screens import it from here.
  */
 export function formatCalendarDate(date: string): string {
-  const [year, month, day] = date.split('-');
-  if (year === undefined || month === undefined || day === undefined) return date;
-
-  return `${String(Number(day))} ${monthAbbreviation(Number(month))} ${year}`;
+  return formatDate(date, date);
 }
 
-/**
- * A real instant — `closedAt`, `expiresAt` — in the reader's own zone, which is right for
- * exactly the values a calendar date is not.
- */
+/** A real instant — `closedAt`, `expiresAt` — in the reader's own zone (DS-D1). */
 export function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+  const formatted = formatTimestampLocal(iso);
+  return formatted === '—' ? iso : formatted;
 }

@@ -195,6 +195,52 @@ function rowContaining(text: string): HTMLElement {
 }
 
 describe('FiscalPeriodsSection', () => {
+  it('is addressable as #fiscal-periods and focusable for the hash link', async () => {
+    freezeClock('2026-02-15T09:00:00.000Z');
+    installApiStub(routes(APRIL));
+    renderWithQueryClient(<FiscalPeriodsSection />);
+
+    const section = await screen.findByRole('region', { name: 'Fiscal periods' });
+    expect(section).toHaveAttribute('id', 'fiscal-periods');
+    expect(section).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('shows only the current fiscal year until asked for all of them', async () => {
+    freezeClock('2026-02-15T09:00:00.000Z');
+    installApiStub(routes(APRIL, [...twelveMonths(2025, APRIL), ...twelveMonths(2024, APRIL)]));
+    const user = userEvent.setup();
+    renderWithQueryClient(<FiscalPeriodsSection />);
+
+    await screen.findByText('April 2025');
+    expect(screen.queryByText('April 2024')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /FY 2024/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Show all years' }));
+    expect(screen.getByText('April 2024')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show all years' })).not.toBeInTheDocument();
+  });
+
+  it('confirms with the consequence before closing, and sends nothing until then', async () => {
+    freezeClock('2026-02-15T09:00:00.000Z');
+    const stub = installApiStub(routes(APRIL, twelveMonths(2025, APRIL)));
+    const user = userEvent.setup();
+    renderWithQueryClient(<FiscalPeriodsSection />);
+
+    await screen.findByText('April 2025');
+    await user.click(
+      within(rowContaining('April 2025')).getByRole('button', { name: 'Close April 2025' }),
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Close April 2025?' });
+    expect(
+      within(dialog).getByText(/No entries can be posted into April 2025/),
+    ).toBeInTheDocument();
+    expect(stub.calls.some((call) => call.path.endsWith('/close'))).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(stub.calls.some((call) => call.path.endsWith('/close'))).toBe(false);
+  });
+
   it('tells a brand-new org it can record nothing until a year is generated', async () => {
     freezeClock('2026-02-15T09:00:00.000Z');
     installApiStub(routes(APRIL));
@@ -213,7 +259,7 @@ describe('FiscalPeriodsSection', () => {
      * February 2026 is inside the year that began in April **2025**, not 2026. The label
      * spells the span out because there is nothing else on the screen to infer it from.
      */
-    const yearPicker = await screen.findByRole('combobox', { name: 'Fiscal year to generate' });
+    const yearPicker = await screen.findByRole('combobox', { name: 'Fiscal year to create' });
     await waitFor(() => {
       expect(yearPicker).toHaveTextContent('FY 2025 · Apr 2025 – Mar 2026');
     });
@@ -224,7 +270,7 @@ describe('FiscalPeriodsSection', () => {
     installApiStub(routes(JANUARY));
     renderWithQueryClient(<FiscalPeriodsSection />);
 
-    const yearPicker = await screen.findByRole('combobox', { name: 'Fiscal year to generate' });
+    const yearPicker = await screen.findByRole('combobox', { name: 'Fiscal year to create' });
     await waitFor(() => {
       expect(yearPicker).toHaveTextContent('FY 2026 · Jan – Dec 2026');
     });
@@ -237,19 +283,20 @@ describe('FiscalPeriodsSection', () => {
     renderWithQueryClient(<FiscalPeriodsSection />);
 
     await screen.findByText(/cannot record anything yet/i);
-    await user.click(screen.getByRole('button', { name: 'Generate 12 periods' }));
+    await user.click(screen.getByRole('button', { name: "Create 2025's periods" }));
 
     await waitFor(() => {
-      expect(screen.getByText('2025-04')).toBeInTheDocument();
+      expect(screen.getByText('April 2025')).toBeInTheDocument();
     });
 
     // The first period is April 2025 and the last is March 2026 — the whole point of the
     // start month being the org's rather than the request's.
-    expect(screen.getByText('2026-03')).toBeInTheDocument();
-    expect(screen.queryByText('2026-04')).not.toBeInTheDocument();
+    expect(screen.getByText('March 2026')).toBeInTheDocument();
+    expect(screen.queryByText('April 2026')).not.toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'FY 2025 · Apr 2025 – Mar 2026' }),
     ).toBeInTheDocument();
+    expect(screen.getByText('Apr 1 – Apr 30, 2025')).toBeInTheDocument();
 
     const generateCalls = stub.calls.filter((call) => call.path === '/v1/fiscal-years');
     expect(generateCalls).toHaveLength(1);
@@ -268,8 +315,10 @@ describe('FiscalPeriodsSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<FiscalPeriodsSection />);
 
-    await screen.findByText('2025-04');
-    await user.click(within(rowContaining('2025-04')).getByRole('button', { name: 'Close' }));
+    await screen.findByText('April 2025');
+    await user.click(
+      within(rowContaining('April 2025')).getByRole('button', { name: 'Close April 2025' }),
+    );
 
     // The checklist for this period, fetched once the dialog opens.
     expect(await screen.findByText('Unreconciled bank lines')).toBeInTheDocument();
@@ -281,14 +330,11 @@ describe('FiscalPeriodsSection', () => {
     // A warning never disables the button (D-97) — no state to wait on here.
     expect(closeButton).toBeEnabled();
 
-    await user.type(
-      screen.getByLabelText('Sign-off note (optional)'),
-      'Reviewed the outstanding bank lines.',
-    );
+    await user.type(screen.getByLabelText('Sign-off note'), 'Reviewed the outstanding bank lines.');
     await user.click(closeButton);
 
     await waitFor(() => {
-      expect(within(rowContaining('2025-04')).getByText('Closed')).toBeInTheDocument();
+      expect(within(rowContaining('April 2025')).getByText('Closed')).toBeInTheDocument();
     });
     expect(stub.keysFor('POST', '/v1/fiscal-periods/:periodId/close')).toHaveLength(1);
     const posted = stub.calls.find(
@@ -303,14 +349,16 @@ describe('FiscalPeriodsSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<FiscalPeriodsSection />);
 
-    await screen.findByText('2025-04');
-    await user.click(within(rowContaining('2025-04')).getByRole('button', { name: 'Close' }));
+    await screen.findByText('April 2025');
+    await user.click(
+      within(rowContaining('April 2025')).getByRole('button', { name: 'Close April 2025' }),
+    );
     await screen.findByText('Unreconciled bank lines');
 
     await user.click(screen.getByRole('button', { name: 'Close period' }));
 
     await waitFor(() => {
-      expect(within(rowContaining('2025-04')).getByText('Closed')).toBeInTheDocument();
+      expect(within(rowContaining('April 2025')).getByText('Closed')).toBeInTheDocument();
     });
     const posted = stub.calls.find(
       (call) => call.method === 'POST' && call.path === '/v1/fiscal-periods/period-2025-04/close',
@@ -330,17 +378,19 @@ describe('FiscalPeriodsSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<FiscalPeriodsSection />);
 
-    await screen.findByText('2025-04');
-    await user.click(within(rowContaining('2025-04')).getByRole('button', { name: 'Reopen' }));
+    await screen.findByText('April 2025');
+    await user.click(
+      within(rowContaining('April 2025')).getByRole('button', { name: 'Reopen April 2025' }),
+    );
 
     await user.type(
-      await screen.findByLabelText('Reason (optional)'),
+      await screen.findByLabelText('Reason'),
       'Correcting a posting made after close.',
     );
     await user.click(screen.getByRole('button', { name: 'Reopen period' }));
 
     await waitFor(() => {
-      expect(within(rowContaining('2025-04')).getByText('Open')).toBeInTheDocument();
+      expect(within(rowContaining('April 2025')).getByText('Open')).toBeInTheDocument();
     });
     expect(stub.keysFor('POST', '/v1/fiscal-periods/:periodId/reopen')).toHaveLength(1);
     const posted = stub.calls.find(

@@ -16,15 +16,16 @@ import {
   ResponsiveTable,
   Select,
   useFieldControl,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDateRange } from '../../lib/dates';
 import { Notice, SettingsSection, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from './section';
 import {
   currentCalendarMonth,
   fiscalYearLabel,
   fiscalYearMonths,
   fiscalYearOf,
-  formatCalendarDate,
   formatTimestamp,
   monthKey,
   monthName,
@@ -69,6 +70,8 @@ const YEAR_WINDOW = 2;
 
 export function FiscalPeriodsSection(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const [showAllYears, setShowAllYears] = useState(false);
 
   /**
    * The org's start month, read from the caller's identity rather than from a settings
@@ -107,7 +110,10 @@ export function FiscalPeriodsSection(): ReactElement {
           params: { header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
+      toast.success(
+        `Created ${String(data.periods.length)} periods for ${String(data.fiscalYear)}`,
+      );
       await queryClient.invalidateQueries({ queryKey: PERIODS_QUERY_KEY });
     },
   });
@@ -124,7 +130,7 @@ export function FiscalPeriodsSection(): ReactElement {
       idempotencyKey,
       periodId,
       note,
-    }: IdempotentVariables<{ periodId: string; note: string }>) =>
+    }: IdempotentVariables<{ periodId: string; note: string; label: string }>) =>
       unwrap(
         await api.POST('/v1/fiscal-periods/{periodId}/close', {
           params: { path: { periodId }, header: idempotencyHeader(idempotencyKey) },
@@ -134,7 +140,8 @@ export function FiscalPeriodsSection(): ReactElement {
           body: note.trim() === '' ? {} : { note: note.trim() },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
+      toast.success(`Closed ${variables.label}`);
       await queryClient.invalidateQueries({ queryKey: PERIODS_QUERY_KEY });
       // The audit report (initiative P) records every close and reopen, so it is stale the
       // moment this succeeds. Its own mutations must invalidate it explicitly
@@ -149,14 +156,15 @@ export function FiscalPeriodsSection(): ReactElement {
       idempotencyKey,
       periodId,
       note,
-    }: IdempotentVariables<{ periodId: string; note: string }>) =>
+    }: IdempotentVariables<{ periodId: string; note: string; label: string }>) =>
       unwrap(
         await api.POST('/v1/fiscal-periods/{periodId}/reopen', {
           params: { path: { periodId }, header: idempotencyHeader(idempotencyKey) },
           body: note.trim() === '' ? {} : { note: note.trim() },
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
+      toast.success(`Reopened ${variables.label}`);
       await queryClient.invalidateQueries({ queryKey: PERIODS_QUERY_KEY });
       // Same as the close handler above: a reopen is an audit-recorded event, so the audit
       // report's cache must be invalidated here too.
@@ -231,18 +239,25 @@ export function FiscalPeriodsSection(): ReactElement {
     [periods.data, startMonth],
   );
 
+  /**
+   * Collapsed to the current fiscal year (VW-2): 12 rows per year, each with a button, pushed
+   * every other section far down the page. Earlier and later years are one press away.
+   */
+  const currentGroups = groups.filter((group) => group.fiscalYear === currentFiscalYear);
+  const visibleGroups = showAllYears || currentGroups.length === 0 ? groups : currentGroups;
+  const hiddenYears = groups.length - visibleGroups.length;
+
   const hasNoPeriods = periods.isSuccess && periods.data.periods.length === 0;
 
   return (
     <SettingsSection
+      id="fiscal-periods"
+      group="Accounting"
       title="Fiscal periods"
       description={
         <>
-          The accounting calendar. A period is a calendar month, and twelve of them are generated at
-          a time from the month this organization&rsquo;s fiscal year begins in —{' '}
-          <strong className="font-medium text-text">{monthName(startMonth)}</strong>. Every entry
-          must fall inside one, and generating them is always something you do, never something a
-          posting does for you.
+          Monthly periods your entries post into. Your fiscal year starts in{' '}
+          <strong className="font-medium text-text">{monthName(startMonth)}</strong>.
         </>
       }
     >
@@ -258,17 +273,16 @@ export function FiscalPeriodsSection(): ReactElement {
 
       {hasNoPeriods && (
         <Notice tone="warning" title="This organization cannot record anything yet">
-          Nothing can be posted until the periods exist — every entry belongs to a period, and
-          nothing creates one on your behalf. Generate the first fiscal year below; it takes one
-          press and can be repeated for earlier and later years at any time.
+          Every entry belongs to a period, and nothing creates one on your behalf. Create the first
+          fiscal year below to start posting.
         </Notice>
       )}
 
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-sm font-medium text-text">Fiscal year</span>
+          <span className="text-sm font-medium text-text-muted">Fiscal year</span>
           <Select
-            aria-label="Fiscal year to generate"
+            aria-label="Fiscal year to create"
             value={String(fiscalYear)}
             options={yearOptions}
             onValueChange={(value) => {
@@ -279,27 +293,21 @@ export function FiscalPeriodsSection(): ReactElement {
         </div>
         <Button
           variant="primary"
-          disabled={generate.isPending || identity.isPending}
+          loading={generate.isPending}
+          disabled={identity.isPending}
           onClick={() => {
             // One key per intent: minted here, at the press, and carried in the variables so
             // that a retry of *this* generation replays it rather than making a second year.
             generate.mutate({ fiscalYear, idempotencyKey: newIdempotencyKey() });
           }}
         >
-          {generate.isPending ? 'Generating…' : 'Generate 12 periods'}
+          {`Create ${String(fiscalYear)}'s periods`}
         </Button>
       </div>
 
       {generate.isError && <ErrorBanner error={generate.error} />}
-      {generate.isSuccess && (
-        <Notice tone="success">
-          Generated {String(generate.data.periods.length)} periods,{' '}
-          {formatCalendarDate(generate.data.startDate)} to{' '}
-          {formatCalendarDate(generate.data.endDate)}.
-        </Notice>
-      )}
 
-      {groups.map((group) => (
+      {visibleGroups.map((group) => (
         <div key={group.fiscalYear} className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold text-text">
             {fiscalYearLabel(group.fiscalYear, startMonth)}
@@ -331,20 +339,20 @@ export function FiscalPeriodsSection(): ReactElement {
                   const busy = closed
                     ? reopenPeriod.isPending && reopenPeriod.variables?.periodId === period.id
                     : closePeriod.isPending && closePeriod.variables?.periodId === period.id;
+                  const label = periodLabel(period);
 
                   return (
                     <tr key={period.id}>
-                      <td className={cx(TD_CLASSES, 'font-mono')}>{period.name}</td>
-                      <td className={cx(TD_CLASSES, 'text-text-muted')}>
-                        {formatCalendarDate(period.startDate)} –{' '}
-                        {formatCalendarDate(period.endDate)}
+                      <td className={TD_CLASSES}>{label}</td>
+                      <td className={cx(TD_CLASSES, 'tabular-nums text-text-muted')}>
+                        {formatDateRange(period.startDate, period.endDate)}
                       </td>
                       <td className={TD_CLASSES}>
                         <Pill tone={closed ? 'muted' : 'positive'}>
                           {closed ? 'Closed' : 'Open'}
                         </Pill>
                         {closed && period.closedAt !== null && (
-                          <span className="ml-2 text-xs text-text-subtle">
+                          <span className="ml-2 text-sm text-text-muted">
                             {formatTimestamp(period.closedAt)}
                           </span>
                         )}
@@ -352,6 +360,7 @@ export function FiscalPeriodsSection(): ReactElement {
                       <td className={cx(TD_CLASSES, 'text-right')}>
                         <Button
                           size="sm"
+                          aria-label={`${closed ? 'Reopen' : 'Close'} ${label}`}
                           disabled={busy}
                           onClick={() => {
                             // Opens the sign-off dialog rather than closing directly (P3):
@@ -372,25 +381,51 @@ export function FiscalPeriodsSection(): ReactElement {
         </div>
       ))}
 
+      {hiddenYears > 0 && (
+        <div>
+          <Button
+            size="sm"
+            onClick={() => {
+              setShowAllYears(true);
+            }}
+          >
+            Show all years
+          </Button>
+        </div>
+      )}
+      {showAllYears && currentGroups.length > 0 && groups.length > currentGroups.length && (
+        <div>
+          <Button
+            size="sm"
+            onClick={() => {
+              setShowAllYears(false);
+            }}
+          >
+            Show current year only
+          </Button>
+        </div>
+      )}
+
       {groups.length > 0 && (
-        <p className="max-w-prose text-xs text-text-subtle">
-          Closing a period refuses any entry dated inside it. Reopening withdraws figures that may
-          already have been reported, so it is a separate permission from closing rather than the
-          same switch in the other direction.
+        <p className="max-w-prose text-sm text-text-muted">
+          Reopening a closed period needs a separate permission.
         </p>
       )}
 
       <Dialog open={closeTarget !== null} onOpenChange={closeDialog}>
         <DialogContent
-          title={closeTarget === null ? 'Close period' : `Close ${closeTarget.name}`}
+          title={closeTarget === null ? 'Close period' : `Close ${periodLabel(closeTarget)}?`}
           description={
-            'The checks below are advisory — a warning never blocks the close. Sign off over ' +
-            'one if it is expected, and the note travels with the close event for whoever ' +
-            'reviews it later.'
+            closeTarget === null
+              ? undefined
+              : `No entries can be posted into ${periodLabel(closeTarget)} until it is reopened. ` +
+                'Warnings below do not block the close.'
           }
+          error={closePeriod.isError ? closePeriod.error : undefined}
           footer={
             <>
               <Button
+                variant="secondary"
                 onClick={() => {
                   closeDialog(false);
                 }}
@@ -399,12 +434,13 @@ export function FiscalPeriodsSection(): ReactElement {
               </Button>
               <Button
                 variant="primary"
-                disabled={closePeriod.isPending}
+                loading={closePeriod.isPending}
                 onClick={() => {
                   if (closeTarget === null) return;
                   closePeriod.mutate(
                     {
                       periodId: closeTarget.id,
+                      label: periodLabel(closeTarget),
                       note: closeNote,
                       idempotencyKey: newIdempotencyKey(),
                     },
@@ -412,14 +448,12 @@ export function FiscalPeriodsSection(): ReactElement {
                   );
                 }}
               >
-                {closePeriod.isPending ? 'Closing…' : 'Close period'}
+                Close period
               </Button>
             </>
           }
         >
           <div className="flex flex-col gap-3">
-            {closePeriod.isError && <ErrorBanner error={closePeriod.error} />}
-
             {closeChecklist.isError && (
               <ErrorBanner
                 error={closeChecklist.error}
@@ -428,7 +462,7 @@ export function FiscalPeriodsSection(): ReactElement {
                 }}
               />
             )}
-            {closeChecklist.isPending && <p className="text-text-subtle">Checking…</p>}
+            {closeChecklist.isPending && <p className="text-text-muted">Checking…</p>}
             {closeChecklist.isSuccess && (
               <ul className="flex flex-col gap-2">
                 {closeChecklist.data.checks.map((check) => (
@@ -438,7 +472,7 @@ export function FiscalPeriodsSection(): ReactElement {
             )}
 
             <Field>
-              <FieldLabel>Sign-off note (optional)</FieldLabel>
+              <FieldLabel>Sign-off note</FieldLabel>
               <TextArea
                 value={closeNote}
                 onChange={(event) => {
@@ -452,14 +486,18 @@ export function FiscalPeriodsSection(): ReactElement {
 
       <Dialog open={reopenTarget !== null} onOpenChange={reopenDialog}>
         <DialogContent
-          title={reopenTarget === null ? 'Reopen period' : `Reopen ${reopenTarget.name}`}
+          title={reopenTarget === null ? 'Reopen period' : `Reopen ${periodLabel(reopenTarget)}?`}
           description={
-            'Reopening withdraws a statement that may already have been relied on. The reason ' +
-            'is recorded with the reopen event.'
+            reopenTarget === null
+              ? undefined
+              : `Entries can be posted into ${periodLabel(reopenTarget)} again, and figures ` +
+                'already reported for it may change.'
           }
+          error={reopenPeriod.isError ? reopenPeriod.error : undefined}
           footer={
             <>
               <Button
+                variant="secondary"
                 onClick={() => {
                   reopenDialog(false);
                 }}
@@ -468,12 +506,13 @@ export function FiscalPeriodsSection(): ReactElement {
               </Button>
               <Button
                 variant="primary"
-                disabled={reopenPeriod.isPending}
+                loading={reopenPeriod.isPending}
                 onClick={() => {
                   if (reopenTarget === null) return;
                   reopenPeriod.mutate(
                     {
                       periodId: reopenTarget.id,
+                      label: periodLabel(reopenTarget),
                       note: reopenNote,
                       idempotencyKey: newIdempotencyKey(),
                     },
@@ -481,16 +520,14 @@ export function FiscalPeriodsSection(): ReactElement {
                   );
                 }}
               >
-                {reopenPeriod.isPending ? 'Reopening…' : 'Reopen period'}
+                Reopen period
               </Button>
             </>
           }
         >
           <div className="flex flex-col gap-3">
-            {reopenPeriod.isError && <ErrorBanner error={reopenPeriod.error} />}
-
             <Field>
-              <FieldLabel>Reason (optional)</FieldLabel>
+              <FieldLabel>Reason</FieldLabel>
               <TextArea
                 value={reopenNote}
                 onChange={(event) => {
@@ -524,7 +561,7 @@ function CloseCheckRow({ check }: { readonly check: PeriodCloseCheck }): ReactEl
     >
       <span className="flex items-center justify-between gap-2 font-medium">
         <span>{check.label}</span>
-        <span className="text-xs tracking-wide uppercase">{warn ? 'Warning' : 'Pass'}</span>
+        <span className="text-sm">{warn ? 'Warning' : 'Pass'}</span>
       </span>
       <span>
         {check.detail}
@@ -553,10 +590,16 @@ function TextArea({
       value={value}
       rows={3}
       maxLength={1000}
-      className={cx(CONTROL_CLASSES, 'border-border h-auto py-1.5')}
+      className={cx(CONTROL_CLASSES, 'h-auto py-1.5')}
       onChange={onChange}
     />
   );
+}
+
+/** `2026-04` → `April 2026`, from the start date's digits (never a `Date`; see `support.ts`). */
+function periodLabel(period: FiscalPeriod): string {
+  const month = Number(period.startDate.slice(5, 7));
+  return `${monthName(month)} ${period.startDate.slice(0, 4)}`;
 }
 
 interface FiscalYearGroup {

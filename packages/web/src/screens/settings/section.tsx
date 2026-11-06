@@ -16,6 +16,13 @@ import { cx } from '../../lib/cx';
  */
 
 export interface SettingsSectionProps {
+  /**
+   * The anchor `SectionNav` and `/settings#fiscal-periods` links point at (DS-P4). Stable:
+   * the error presenter's fix link and the nav both spell it, so renaming one is a break.
+   */
+  readonly id?: string;
+  /** The nav group this section is listed under; carried as data, rendered by `SectionNav`. */
+  readonly group?: string;
   readonly title: string;
   readonly description: ReactNode;
   /** Rendered on the heading row — the section's primary action, or a counter. */
@@ -24,6 +31,8 @@ export interface SettingsSectionProps {
 }
 
 export function SettingsSection({
+  id,
+  group,
   title,
   description,
   actions,
@@ -33,8 +42,13 @@ export function SettingsSection({
 
   return (
     <section
+      id={id}
+      data-group={group}
       aria-labelledby={headingId}
-      className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5"
+      // Focusable programmatically so following a `#hash` link moves keyboard position to the
+      // section, not just the viewport; `scroll-mt` keeps its heading clear of the top edge.
+      tabIndex={id === undefined ? undefined : -1}
+      className="flex scroll-mt-4 flex-col gap-4 rounded-xl border border-border bg-surface p-5 focus:outline-none"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
