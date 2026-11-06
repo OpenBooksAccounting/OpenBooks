@@ -119,6 +119,7 @@ function journalSummary(): Record<string, unknown> {
     actorId: 'user-1',
     reversesJournalId: null,
     reversedByJournalId: null,
+    totalMinor: '150000',
   };
 }
 

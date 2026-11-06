@@ -80,6 +80,13 @@ export interface KeysetColumn<Row> {
  */
 export type KeysetOrdering<Row> = readonly [KeysetColumn<Row>, ...KeysetColumn<Row>[]];
 
+/**
+ * Which way a list reads. The cursor names a row, not a direction, so the same
+ * ordering serves both: descending only flips the comparison and the sort (OB-259),
+ * it does not change which columns are the key or what they encode.
+ */
+export type KeysetDirection = 'asc' | 'desc';
+
 export interface KeysetPage<Row> {
   readonly rows: readonly Row[];
   readonly nextCursor: string | null;
@@ -137,11 +144,12 @@ export function applyKeyset<Row, Builder>(
   ordering: KeysetOrdering<Row>,
   limit: number,
   cursor: string | undefined,
+  direction: KeysetDirection = 'asc',
 ): Builder {
-  let query = cursor === undefined ? builder : keysetWhere(builder, ordering, cursor);
+  let query = cursor === undefined ? builder : keysetWhere(builder, ordering, cursor, direction);
 
   for (const column of ordering) {
-    query = (query as Pageable<Builder>).orderBy(sql.ref(column.column), 'asc');
+    query = (query as Pageable<Builder>).orderBy(sql.ref(column.column), direction);
   }
 
   return (query as Pageable<Builder>).limit(limit + 1);
@@ -279,7 +287,7 @@ export function uuidKey<Row>(column: string, of: (row: Row) => Buffer): KeysetCo
  */
 interface Pageable<Self> {
   where(expression: Expression<SqlBool>): Self;
-  orderBy(expression: Expression<unknown>, direction: 'asc'): Self;
+  orderBy(expression: Expression<unknown>, direction: KeysetDirection): Self;
   limit(limit: number): Self;
 }
 
@@ -298,6 +306,7 @@ function keysetWhere<Row, Builder>(
   builder: Builder,
   ordering: KeysetOrdering<Row>,
   cursor: string,
+  direction: KeysetDirection,
 ): Builder {
   const segments = decodeCursor(cursor, ordering.length);
   const values = ordering.map((column, index) => {
@@ -307,7 +316,7 @@ function keysetWhere<Row, Builder>(
   });
 
   const references = ordering.map((column) => sql.ref(column.column));
-  const predicate = sql<SqlBool>`(${sql.join(references)}) > (${sql.join(values)})`;
+  const predicate = sql<SqlBool>`(${sql.join(references)}) ${sql.raw(direction === 'asc' ? '>' : '<')} (${sql.join(values)})`;
 
   return (builder as Pageable<Builder>).where(predicate);
 }

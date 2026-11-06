@@ -22133,6 +22133,10 @@
           "source": {
             "description": "`manual` for an entry a person posted, `reversal` for one posted by reversing.",
             "type": "string"
+          },
+          "totalMinor": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "The sum of the journal’s debit lines, in minor units (OB-259). A balanced journal’s debits equal its credits, so this is the entry’s size; it lets a list show an amount without fetching every journal’s lines."
           }
         },
         "required": [
@@ -22145,7 +22149,8 @@
           "actorType",
           "actorId",
           "reversesJournalId",
-          "reversedByJournalId"
+          "reversedByJournalId",
+          "totalMinor"
         ],
         "type": "object"
       },
@@ -22219,6 +22224,10 @@
           "source": {
             "description": "`manual` for an entry a person posted, `reversal` for one posted by reversing.",
             "type": "string"
+          },
+          "totalMinor": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "The sum of the journal’s debit lines, in minor units (OB-259). A balanced journal’s debits equal its credits, so this is the entry’s size; it lets a list show an amount without fetching every journal’s lines."
           }
         },
         "required": [
@@ -22231,7 +22240,8 @@
           "actorType",
           "actorId",
           "reversesJournalId",
-          "reversedByJournalId"
+          "reversedByJournalId",
+          "totalMinor"
         ],
         "type": "object"
       },
@@ -47087,7 +47097,7 @@
     },
     "/v1/journals": {
       "get": {
-        "description": "One page, oldest first by entry date and then by the org’s own entry number — the ordering `sequence_number` exists to make total (ROADMAP D-14). Send back `nextCursor` verbatim for the next page. Because the cursor names the last row seen rather than a count of rows behind it, an entry posted — or back-dated — while you page cannot cause a journal to be skipped or returned twice.",
+        "description": "One page, oldest first by default (`order=desc` for newest first), by entry date and then by the org’s own entry number — the ordering `sequence_number` exists to make total (ROADMAP D-14). Send back `nextCursor` verbatim for the next page. Because the cursor names the last row seen rather than a count of rows behind it, an entry posted — or back-dated — while you page cannot cause a journal to be skipped or returned twice.",
         "operationId": "listJournals",
         "parameters": [
           {
@@ -47108,6 +47118,44 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/PageCursorInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
             }
           }
         ],

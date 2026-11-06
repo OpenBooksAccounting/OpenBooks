@@ -293,4 +293,79 @@ describe('listing journals', () => {
     expect(cursor).not.toContain('entry_date');
     expect(cursor).not.toContain('sequence_number');
   });
+
+  /**
+   * OB-259: newest-first paging must see every journal exactly once across more
+   * than one page, including a run of entries sharing a date (the tie that makes
+   * the descending comparison easy to get wrong).
+   */
+  it('pages newest first across several pages, each journal exactly once', async () => {
+    const expected: string[] = [];
+    for (const day of ['01', '02', '02', '03', '04', '05', '05', '06', '07']) {
+      expected.push((await post(`2026-06-${day}`)).toString());
+    }
+    // Descending by (date, sequence): the reverse of insertion order here.
+    expected.reverse();
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page = await listJournals(
+        { limit: 4, order: 'desc', ...(cursor === null ? {} : { cursor }) },
+        s.ctx,
+      );
+      seen.push(...page.items.map((journal) => journal.sequenceNumber));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor !== null);
+
+    expect(pages).toBe(3);
+    expect(seen).toEqual(expected);
+    expect(new Set(seen).size).toBe(expected.length);
+  });
+
+  it('filters by entry-date range and memo/reference text, in either order', async () => {
+    const memoed = async (date: string, memo: string): Promise<string> => {
+      const journal = await harness.factories.journal({
+        orgId: s.ledger.org.id,
+        periodId: s.ledger.period.id,
+        entryDate: date,
+        actorId: s.ledger.user.id,
+        memo,
+        lines: [
+          { accountId: s.ledger.debitAccount.id, debitMinor: 250_00n },
+          { accountId: s.ledger.creditAccount.id, creditMinor: 250_00n },
+        ],
+      });
+      const row = await harness.app
+        .selectFrom('journals')
+        .select('sequence_number')
+        .where('id', '=', journal.id)
+        .executeTakeFirstOrThrow();
+      return row.sequence_number.toString();
+    };
+
+    const a = await memoed('2026-03-01', 'Rent March');
+    const b = await memoed('2026-03-15', 'Payroll 50% bonus');
+    const c = await memoed('2026-04-01', 'Rent April');
+
+    const range = await listJournals({ from: '2026-03-10', to: '2026-03-31' }, s.ctx);
+    expect(range.items.map((j) => j.sequenceNumber)).toEqual([b]);
+
+    const rent = await listJournals({ q: 'rent', order: 'desc' }, s.ctx);
+    expect(rent.items.map((j) => j.sequenceNumber)).toEqual([c, a]);
+
+    // A LIKE wildcard in the search is text, not a pattern.
+    const literal = await listJournals({ q: '50%' }, s.ctx);
+    expect(literal.items.map((j) => j.sequenceNumber)).toEqual([b]);
+    const wild = await listJournals({ q: '%' }, s.ctx);
+    expect(wild.items.map((j) => j.sequenceNumber)).toEqual([b]);
+  });
+
+  it('carries each journal’s debit total as a cents string', async () => {
+    await post('2026-05-01');
+    const page = await listJournals({}, s.ctx);
+    expect(page.items[0]?.totalMinor).toBe('10000');
+  });
 });

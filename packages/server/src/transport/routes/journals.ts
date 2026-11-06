@@ -1,5 +1,6 @@
 import type { PostedJournal } from '@openbooks/plugin-api';
 import {
+  calendarDateSchema,
   fromMinorString,
   fromMinorUnits,
   journalPageSchema,
@@ -77,6 +78,10 @@ const journalParamsSchema = z.strictObject({ journalId: z.uuid() });
 const listJournalsWireQuerySchema = z.strictObject({
   limit: pageLimitQuery('journals'),
   cursor: pageCursorSchema.optional(),
+  order: z.enum(['asc', 'desc']).optional(),
+  from: calendarDateSchema.optional(),
+  to: calendarDateSchema.optional(),
+  q: z.string().min(1).max(200).optional(),
 });
 
 export function registerJournalRoutes(app: App): void {
@@ -94,7 +99,7 @@ export function registerJournalRoutes(app: App): void {
         operationId: 'listJournals',
         summary: 'List posted journals',
         description:
-          'One page, oldest first by entry date and then by the org’s own entry number — the ' +
+          'One page, oldest first by default (`order=desc` for newest first), by entry date and then by the org’s own entry number — the ' +
           'ordering `sequence_number` exists to make total (ROADMAP D-14). Send back ' +
           '`nextCursor` verbatim for the next page. Because the cursor names the last row seen ' +
           'rather than a count of rows behind it, an entry posted — or back-dated — while you ' +
@@ -105,8 +110,18 @@ export function registerJournalRoutes(app: App): void {
       },
     },
     async (request): Promise<JournalPage> => {
-      const { limit, cursor } = request.query;
-      return listJournals({ limit, ...(cursor === undefined ? {} : { cursor }) }, getContext());
+      const { limit, cursor, order, from, to, q } = request.query;
+      return listJournals(
+        {
+          limit,
+          ...(cursor === undefined ? {} : { cursor }),
+          ...(order === undefined ? {} : { order }),
+          ...(from === undefined ? {} : { from }),
+          ...(to === undefined ? {} : { to }),
+          ...(q === undefined ? {} : { q }),
+        },
+        getContext(),
+      );
     },
   );
 

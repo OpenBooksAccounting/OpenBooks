@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 
 import { ApiError } from '../api';
-import { Button, ErrorBanner } from '../components';
+import { Button, ErrorBanner, PageHeader } from '../components';
 import { PostedEntry } from './journal-entry/posted-entry';
 import { useReferenceData } from './journal-entry/queries';
 import { JournalsList } from './journals/journals-list';
@@ -49,10 +49,15 @@ function JournalsListRoute(): ReactElement {
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-text">Journals</h1>
-        <p className="text-text-muted">Every entry posted to the ledger, oldest first.</p>
-      </div>
+      <PageHeader
+        title="Journals"
+        subtitle="Every entry posted to the ledger, newest first."
+        actions={
+          <Button variant="primary" onClick={() => void navigate('/journal-entry')}>
+            New journal entry
+          </Button>
+        }
+      />
 
       <JournalsList onOpen={(journalId) => void navigate(journalPath(journalId))} />
     </div>

@@ -772,6 +772,31 @@ describe('status codes and headers', () => {
     expect(errorBody(response.body).error.code).toBe('validation_failed');
     expect(await harness.db.app.selectFrom('journals').selectAll().execute()).toEqual([]);
   });
+
+  it('guards the journal list query params over HTTP (OB-259)', async () => {
+    const app = harness.app();
+    const session = await registerUser(app, {
+      email: 'jlist@example.invalid',
+      orgName: 'Journal List Books',
+    });
+
+    for (const query of ['order=sideways', 'from=2026-13-45', 'to=yesterday', 'q=', 'bogus=1']) {
+      const bad = await app.inject({
+        method: 'GET',
+        url: `/v1/journals?${query}`,
+        headers: { cookie: session.cookie },
+      });
+      expect(bad.statusCode, query).toBe(400);
+    }
+
+    const ok = await app.inject({
+      method: 'GET',
+      url: '/v1/journals?order=desc&from=2026-01-01&to=2026-12-31&q=rent',
+      headers: { cookie: session.cookie },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ items: [], nextCursor: null });
+  });
 });
 
 describe('login and the org menu', () => {

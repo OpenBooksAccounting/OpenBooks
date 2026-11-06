@@ -60,6 +60,7 @@ function journal(overrides: Partial<JournalSummary> = {}): JournalSummary {
     actorId: 'user-1',
     reversesJournalId: null,
     reversedByJournalId: null,
+    totalMinor: '150000',
     ...overrides,
   };
 }
@@ -129,13 +130,68 @@ describe('JournalsList', () => {
     expect(await screen.findByText('No journals have been posted yet.')).toBeInTheDocument();
   });
 
-  it('flags a further page rather than silently listing only the first', async () => {
-    stub('GET', '/v1/journals', () => json(200, { items: [journal()], nextCursor: 'cursor-2' }));
+  it('shows the amount right-aligned in money format', async () => {
+    stub('GET', '/v1/journals', () => json(200, { items: [journal()], nextCursor: null }));
+
+    renderList();
+
+    const amount = await screen.findByText('$1,500.00');
+    expect(amount).toHaveClass('font-mono', 'text-right');
+  });
+
+  it('requests newest first and loads further pages with the cursor', async () => {
+    const user = userEvent.setup();
+    const seen: URL[] = [];
+    stub('GET', '/v1/journals', (_request, url) => {
+      seen.push(url);
+      return url.searchParams.get('cursor') === 'cursor-2'
+        ? json(200, {
+            items: [journal({ journalId: REVERSAL_JOURNAL_ID, sequenceNumber: '41' })],
+            nextCursor: null,
+          })
+        : json(200, { items: [journal()], nextCursor: 'cursor-2' });
+    });
 
     renderList();
 
     await screen.findByRole('button', { name: '42' });
-    expect(screen.getByText(/Showing the first page/)).toBeInTheDocument();
+    expect(seen[0]?.searchParams.get('order')).toBe('desc');
+    expect(screen.queryByText(/Showing the first page/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+    expect(await screen.findByRole('button', { name: '41' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '42' })).toBeInTheDocument();
+    expect(seen[1]?.searchParams.get('cursor')).toBe('cursor-2');
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  });
+
+  it('sends date-range and search filters to the server and can clear them', async () => {
+    const user = userEvent.setup();
+    const seen: URL[] = [];
+    stub('GET', '/v1/journals', (_request, url) => {
+      seen.push(url);
+      return json(200, {
+        items: url.searchParams.has('q') ? [] : [journal()],
+        nextCursor: null,
+      });
+    });
+
+    renderList();
+    await screen.findByRole('button', { name: '42' });
+
+    await user.type(screen.getByLabelText('Search memo or reference'), 'rent');
+    expect(await screen.findByText('No matches for these filters')).toBeInTheDocument();
+    const filtered = seen.at(-1);
+    expect(filtered?.searchParams.get('q')).toBe('rent');
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByRole('button', { name: '42' })).toBeInTheDocument();
+    expect(seen.at(-1)?.searchParams.has('q')).toBe(false);
+
+    await user.type(screen.getByLabelText('From'), '2026-07-01');
+    await screen.findByRole('button', { name: '42' });
+    expect(seen.at(-1)?.searchParams.get('from')).toBe('2026-07-01');
   });
 
   it('surfaces a failed load with a retry', async () => {

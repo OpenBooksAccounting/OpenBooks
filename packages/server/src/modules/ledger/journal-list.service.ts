@@ -1,3 +1,4 @@
+import { fromMinorUnits, toMinorString } from '@openbooks/shared-types';
 import type { JournalPage, JournalSummary, ListJournalsQuery } from '@openbooks/shared-types';
 
 import { getContext } from '../../context';
@@ -15,7 +16,7 @@ import {
 } from '../../db';
 import { requirePermission } from '../permissions';
 
-import { selectReversalsFor } from './posting.repository';
+import { selectDebitTotalsFor, selectReversalsFor } from './posting.repository';
 
 /**
  * Reading the journal list (spec §7; D-21).
@@ -40,12 +41,13 @@ import { selectReversalsFor } from './posting.repository';
  * make impossible. Under a keyset predicate the page boundary is a row, not a
  * count, so an insertion anywhere leaves it exactly where it was.
  *
- * ## Why the ordering is not newest-first
+ * ## Why the default is still oldest-first, and what `order=desc` is (OB-259)
  *
  * A journal list, the general ledger (OB-044), and a running balance all read in
- * the same direction, and a running balance only has one. Two directions would
- * also be two cursor semantics, which is the multiplication this ticket exists to
- * prevent.
+ * the same direction, so ascending stays the default and nothing that already
+ * paged this list changes. The screen wants newest first, which is the same total
+ * order read backwards: `desc` flips the sort and the keyset comparison and leaves
+ * the cursor's meaning (a row, not a direction) alone.
  */
 
 interface JournalListRow {
@@ -58,6 +60,11 @@ interface JournalListRow {
   readonly actor_type: 'user' | 'automation' | 'agent';
   readonly actor_id: Buffer;
   readonly reverses_journal_id: Buffer | null;
+}
+
+/** Escapes LIKE wildcards so a user's `50%` searches for the text, not a pattern. */
+function likeContains(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
 const JOURNAL_KEYSET: KeysetOrdering<JournalListRow> = [
@@ -98,7 +105,25 @@ export async function listJournals(
       'reverses_journal_id',
     ]);
 
-  const rows = await applyKeyset(built, JOURNAL_KEYSET, limit, query.cursor).execute();
+  // Filters narrow the set; they never touch the ordering columns, so a cursor minted
+  // under one filter is still a position in the same total order (OB-259).
+  let filtered = built;
+  if (query.from !== undefined) filtered = filtered.where('journals.entry_date', '>=', query.from);
+  if (query.to !== undefined) filtered = filtered.where('journals.entry_date', '<=', query.to);
+  if (query.q !== undefined && query.q !== '') {
+    const pattern = likeContains(query.q);
+    filtered = filtered.where((eb) =>
+      eb.or([eb('journals.memo', 'like', pattern), eb('journals.reference', 'like', pattern)]),
+    );
+  }
+
+  const rows = await applyKeyset(
+    filtered,
+    JOURNAL_KEYSET,
+    limit,
+    query.cursor,
+    query.order ?? 'asc',
+  ).execute();
   const page = toKeysetPage(rows, JOURNAL_KEYSET, limit);
 
   // Which of this page's entries have since been reversed, in one read rather than
@@ -108,13 +133,22 @@ export async function listJournals(
     page.rows.map((row) => row.id),
   );
 
+  const totals = await selectDebitTotalsFor(
+    db,
+    page.rows.map((row) => row.id),
+  );
+
   return {
-    items: page.rows.map((row) => toJournalSummary(row, reversedBy)),
+    items: page.rows.map((row) => toJournalSummary(row, reversedBy, totals)),
     nextCursor: page.nextCursor,
   };
 }
 
-function toJournalSummary(row: JournalListRow, reversedBy: Map<string, Buffer>): JournalSummary {
+function toJournalSummary(
+  row: JournalListRow,
+  reversedBy: Map<string, Buffer>,
+  totals: Map<string, bigint>,
+): JournalSummary {
   const reversal = reversedBy.get(row.id.toString('hex'));
   return {
     journalId: bufferToUuid(row.id),
@@ -131,5 +165,6 @@ function toJournalSummary(row: JournalListRow, reversedBy: Map<string, Buffer>):
     actorId: bufferToUuid(row.actor_id),
     reversesJournalId: row.reverses_journal_id ? bufferToUuid(row.reverses_journal_id) : null,
     reversedByJournalId: reversal ? bufferToUuid(reversal) : null,
+    totalMinor: toMinorString(fromMinorUnits(totals.get(row.id.toString('hex')) ?? 0n)),
   };
 }

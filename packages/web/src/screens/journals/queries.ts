@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
@@ -24,38 +24,69 @@ export const journalsKeys = {
   detail: (journalId: string) => ['journals', 'detail', journalId] as const,
 };
 
-/** `PAGE_SIZE_MAX` on the server; over it is refused rather than clamped. */
-const PAGE_LIMIT = 200;
+/** `PAGE_SIZE_MAX` on the server; over it is refused rather than clamped. A smaller page
+ * than the max because the list now pages on demand ("Load more") instead of in one go. */
+const PAGE_LIMIT = 50;
+
+export interface JournalsFilters {
+  /** Entry-date range, inclusive; `''` means unbounded. */
+  readonly from: string;
+  readonly to: string;
+  /** Memo/reference contains-text; `''` means no search. */
+  readonly q: string;
+}
+
+export const NO_JOURNAL_FILTERS: JournalsFilters = { from: '', to: '', q: '' };
 
 export interface JournalsListResult {
   readonly items: readonly JournalSummary[];
   readonly isPending: boolean;
   readonly error: unknown;
-  /** Whether the server reported a further page — `document-list.tsx`'s reason for
-   * showing this rather than paging automatically: a list that quietly paged forever
-   * would hang the tab, and the affordance tells the user to narrow instead. */
-  readonly truncated: boolean;
+  readonly hasMore: boolean;
+  readonly isFetchingMore: boolean;
+  readonly loadMore: () => void;
   readonly refetch: () => void;
 }
 
 /**
- * One page of posted journals, oldest first — the server's own order
- * (`listJournals`'s description: entry date, then the org's gapless entry number).
- * There is no filter on this list yet (no contact, no date range), so a single
- * `limit`-only request is the whole query.
+ * Posted journals, newest first, paged by the server's own cursor (OB-259, B-1).
+ *
+ * The server's default is oldest first (the ledger, the general ledger and a running
+ * balance all read that way, and MCP/change-feed callers rely on it), so this screen
+ * asks for `order=desc` explicitly. The previous version fetched one page and ignored
+ * `nextCursor`, which made recent journals unreachable once an org passed a page.
  */
-export function useJournalsList(): JournalsListResult {
-  const query = useQuery({
-    queryKey: journalsKeys.list,
-    queryFn: async () =>
-      unwrap(await api.GET('/v1/journals', { params: { query: { limit: PAGE_LIMIT } } })),
+export function useJournalsList(filters: JournalsFilters = NO_JOURNAL_FILTERS): JournalsListResult {
+  const query = useInfiniteQuery({
+    queryKey: [...journalsKeys.list, filters] as const,
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET('/v1/journals', {
+          params: {
+            query: {
+              limit: PAGE_LIMIT,
+              order: 'desc',
+              ...(pageParam === null ? {} : { cursor: pageParam }),
+              ...(filters.from === '' ? {} : { from: filters.from }),
+              ...(filters.to === '' ? {} : { to: filters.to }),
+              ...(filters.q === '' ? {} : { q: filters.q }),
+            },
+          },
+        }),
+      ),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
   return {
-    items: query.data?.items ?? [],
+    items: query.data?.pages.flatMap((page) => page.items) ?? [],
     isPending: query.isPending,
     error: query.error,
-    truncated: query.data?.nextCursor != null,
+    hasMore: query.hasNextPage,
+    isFetchingMore: query.isFetchingNextPage,
+    loadMore: () => {
+      void query.fetchNextPage();
+    },
     refetch: () => {
       void query.refetch();
     },

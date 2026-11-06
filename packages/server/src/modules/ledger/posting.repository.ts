@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
 import type { DB, OrgId, TenantDatabase } from '../../db';
@@ -226,6 +227,27 @@ export async function selectReversalsFor(
     if (row.reverses_journal_id) byOriginal.set(row.reverses_journal_id.toString('hex'), row.id);
   }
   return byOriginal;
+}
+
+/**
+ * Each journal's debit total, for a page of the list (OB-259) — one grouped read
+ * rather than a per-row sum. Keyed by the journal id's hex. A journal always has
+ * lines (the balance check refuses an empty one), so a missing key means 0.
+ * `SUM` over BIGINT is a DECIMAL that the driver returns as a string, hence the
+ * explicit `BigInt` rather than trusting a number.
+ */
+export async function selectDebitTotalsFor(
+  db: TenantDatabase,
+  journalIds: readonly Buffer[],
+): Promise<Map<string, bigint>> {
+  if (journalIds.length === 0) return new Map();
+  const rows = await db
+    .selectFrom('journal_lines')
+    .select(['journal_id', sql<string>`COALESCE(SUM(debit_minor), 0)`.as('total')])
+    .where('journal_lines.journal_id', 'in', journalIds)
+    .groupBy('journal_lines.journal_id')
+    .execute();
+  return new Map(rows.map((row) => [row.journal_id.toString('hex'), BigInt(row.total)]));
 }
 
 /**

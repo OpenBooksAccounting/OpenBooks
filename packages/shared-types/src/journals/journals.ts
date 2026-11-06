@@ -279,6 +279,12 @@ export const journalSummarySchema = z
           'Set when another journal reverses this one — the counterpart to `reversesJournalId` ' +
           '(OB-236), so a list can flag a superseded entry without a second read.',
       }),
+    totalMinor: minorUnitsSchema.meta({
+      description:
+        'The sum of the journal’s debit lines, in minor units (OB-259). A balanced journal’s ' +
+        'debits equal its credits, so this is the entry’s size; it lets a list show an amount ' +
+        'without fetching every journal’s lines.',
+    }),
   })
   .meta({
     id: 'JournalSummary',
@@ -288,16 +294,23 @@ export const journalSummarySchema = z
 export type JournalSummary = z.infer<typeof journalSummarySchema>;
 
 /**
- * Pagination and nothing else, for now.
+ * Pagination, direction, an entry-date range and a memo/reference search (OB-259).
  *
- * Date-range and account filters belong to the general-ledger surface (OB-044),
- * which has a range to bound the running balance and a report to project. Adding
- * half of that here would give M2 two ways to ask the same question and a screen
- * would eventually use the wrong one.
+ * Account filters still belong to the general-ledger surface (OB-044), which has a
+ * range to bound the running balance. The filters here only narrow the same
+ * `(entry_date, sequence_number)` ordering, so they cannot change what a cursor means.
  */
-export const listJournalsQuerySchema = z.strictObject({ ...pageQueryShape }).meta({
-  description: 'One page of the org’s posted journals, oldest first.',
-});
+export const listJournalsQuerySchema = z
+  .strictObject({
+    ...pageQueryShape,
+    order: z.enum(['asc', 'desc']).optional(),
+    from: calendarDateSchema.optional(),
+    to: calendarDateSchema.optional(),
+    q: z.string().min(1).max(200).optional(),
+  })
+  .meta({
+    description: 'One page of the org’s posted journals, oldest first unless `order=desc`.',
+  });
 
 export type ListJournalsQuery = z.input<typeof listJournalsQuerySchema>;
 

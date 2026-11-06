@@ -129,7 +129,7 @@ export {
   toKeysetPage,
   uuidKey,
 } from './keyset';
-export type { KeysetColumn, KeysetOrdering, KeysetPage } from './keyset';
+export type { KeysetColumn, KeysetDirection, KeysetOrdering, KeysetPage } from './keyset';
 export { TenantDatabase } from './tenant';
 export type { OrgId, TenantInsert, TenantUpdate } from './tenant';
 export type { TenantTableName } from './tenant-tables';

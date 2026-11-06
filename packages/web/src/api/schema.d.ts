@@ -2796,7 +2796,7 @@ export interface paths {
         };
         /**
          * List posted journals
-         * @description One page, oldest first by entry date and then by the org’s own entry number — the ordering `sequence_number` exists to make total (ROADMAP D-14). Send back `nextCursor` verbatim for the next page. Because the cursor names the last row seen rather than a count of rows behind it, an entry posted — or back-dated — while you page cannot cause a journal to be skipped or returned twice.
+         * @description One page, oldest first by default (`order=desc` for newest first), by entry date and then by the org’s own entry number — the ordering `sequence_number` exists to make total (ROADMAP D-14). Send back `nextCursor` verbatim for the next page. Because the cursor names the last row seen rather than a count of rows behind it, an entry posted — or back-dated — while you page cannot cause a journal to be skipped or returned twice.
          */
         get: operations["listJournals"];
         put?: never;
@@ -10579,6 +10579,8 @@ export interface components {
             sequenceNumber: string;
             /** @description `manual` for an entry a person posted, `reversal` for one posted by reversing. */
             source: string;
+            /** @description The sum of the journal’s debit lines, in minor units (OB-259). A balanced journal’s debits equal its credits, so this is the entry’s size; it lets a list show an amount without fetching every journal’s lines. */
+            totalMinor: components["schemas"]["MinorUnits"];
         };
         /** @description One posted journal, without its lines. */
         JournalSummaryInput: {
@@ -10603,6 +10605,8 @@ export interface components {
             sequenceNumber: string;
             /** @description `manual` for an entry a person posted, `reversal` for one posted by reversing. */
             source: string;
+            /** @description The sum of the journal’s debit lines, in minor units (OB-259). A balanced journal’s debits equal its credits, so this is the entry’s size; it lets a list show an amount without fetching every journal’s lines. */
+            totalMinor: components["schemas"]["MinorUnitsInput"];
         };
         /** @description Exchanges a password for a session cookie. Reachable without credentials. Every failure answers `unauthenticated` with no detail — a wrong password and an unknown address are indistinguishable by design. */
         LoginRequest: {
@@ -20862,6 +20866,10 @@ export interface operations {
                 /** @description How many journals to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
                 limit?: number;
                 cursor?: components["schemas"]["PageCursorInput"];
+                order?: "asc" | "desc";
+                from?: components["schemas"]["CalendarDateInput"];
+                to?: components["schemas"]["CalendarDateInput"];
+                q?: string;
             };
             header?: never;
             path?: never;
