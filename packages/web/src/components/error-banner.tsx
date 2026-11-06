@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { Link } from 'react-router-dom';
 
 import { presentApiError } from '../api/presentation';
 import { cx } from '../lib/cx';
@@ -21,6 +22,12 @@ export interface ErrorBannerProps {
   readonly onRetry?: () => void;
   readonly onSignIn?: () => void;
   readonly className?: string | undefined;
+  /**
+   * The caller asserts that the field messages are rendered next to their inputs (DS-F4).
+   * Only then does a validation banner say "Check the highlighted fields"; otherwise it is
+   * neutral and lists the field messages itself so none is lost.
+   */
+  readonly fieldsHighlighted?: boolean;
 }
 
 export function ErrorBanner({
@@ -28,10 +35,16 @@ export function ErrorBanner({
   onRetry,
   onSignIn,
   className,
+  fieldsHighlighted = false,
 }: ErrorBannerProps): ReactElement {
   const presented = presentApiError(error);
   const showRetry = presented.recovery === 'retry' && onRetry !== undefined;
   const showSignIn = presented.recovery === 'sign-in' && onSignIn !== undefined;
+  const title =
+    presented.code === 'validation_failed' && fieldsHighlighted
+      ? 'Check the highlighted fields'
+      : presented.title;
+  const listedFieldErrors = fieldsHighlighted ? [] : Object.values(presented.fieldErrors);
 
   return (
     <div
@@ -46,8 +59,23 @@ export function ErrorBanner({
       )}
     >
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="text-sm font-semibold text-danger-text">{presented.title}</p>
+        <p className="text-sm font-semibold text-danger-text">{title}</p>
         <p className="text-sm text-text-muted">{presented.message}</p>
+        {listedFieldErrors.length > 0 && (
+          <ul className="list-disc pl-5 text-sm text-text-muted">
+            {listedFieldErrors.map((message) => (
+              <li key={message}>{message}</li>
+            ))}
+          </ul>
+        )}
+        {presented.fixLink !== null && (
+          <Link
+            to={presented.fixLink.to}
+            className="text-sm font-medium text-accent-text underline underline-offset-2"
+          >
+            {presented.fixLink.label}
+          </Link>
+        )}
       </div>
       {showRetry && (
         <Button size="sm" onClick={onRetry}>

@@ -48,6 +48,11 @@ export interface PresentedError {
    * `'lines.0.amount'`. Empty unless the code is `validation_failed`.
    */
   readonly fieldErrors: Readonly<Record<string, string>>;
+  /**
+   * A route that repairs the state the error complains about (DS-F4: an error names its
+   * fix). Null when there is no single place to send the user.
+   */
+  readonly fixLink: { readonly label: string; readonly to: string } | null;
 }
 
 interface Presentation {
@@ -58,7 +63,13 @@ interface Presentation {
 
 const PRESENTATION: Readonly<Record<ApiErrorCode, Presentation>> = {
   validation_failed: {
-    title: 'Check the highlighted fields',
+    /**
+     * Neutral on purpose (DS-F4). This presenter cannot know whether the caller rendered
+     * the field messages next to inputs; claiming "highlighted fields" when none are is a
+     * lie the user cannot act on. `ErrorBanner` swaps in the highlighted wording only when
+     * its caller asserts fields are marked.
+     */
+    title: "This couldn't be saved",
     message: 'Some of what was entered cannot be saved as it is.',
     recovery: 'fix-input',
   },
@@ -194,6 +205,21 @@ function fieldErrorsFrom(error: ApiError): Readonly<Record<string, string>> {
 }
 
 /**
+ * The `details.precondition` token of a `precondition_failed` response, or null. Narrowed
+ * for the same reason as `fieldErrorsFrom`: `details` is an untyped bag on the wire.
+ */
+function preconditionFrom(error: ApiError): string | null {
+  if (error.code !== 'precondition_failed') return null;
+  const body: unknown = error.body;
+  if (typeof body !== 'object' || body === null || !('error' in body)) return null;
+  const envelope: unknown = body.error;
+  if (typeof envelope !== 'object' || envelope === null || !('details' in envelope)) return null;
+  const details: unknown = envelope.details;
+  if (typeof details !== 'object' || details === null || !('precondition' in details)) return null;
+  return typeof details.precondition === 'string' ? details.precondition : null;
+}
+
+/**
  * Anything a `queryFn` or `mutationFn` threw, as something a screen can render.
  *
  * Takes `unknown` because that is what React Query's `error` is on the paths that matter —
@@ -202,14 +228,28 @@ function fieldErrorsFrom(error: ApiError): Readonly<Record<string, string>> {
  */
 export function presentApiError(error: unknown): PresentedError {
   if (!(error instanceof ApiError)) {
-    return { code: null, ...OFFLINE, fieldErrors: {} };
+    return { code: null, ...OFFLINE, fieldErrors: {}, fixLink: null };
   }
 
   if (error.code === null) {
-    return { code: null, ...UNRECOGNIZED, fieldErrors: {} };
+    return { code: null, ...UNRECOGNIZED, fieldErrors: {}, fixLink: null };
   }
 
   const presentation = PRESENTATION[error.code];
+
+  // `period_missing` is emitted by `periods.service.ts`. The server's message embeds the
+  // raw date and talks about "generating" a year; the fix is a link, not prose (D-17: the
+  // server deliberately never creates the period itself).
+  if (preconditionFrom(error) === 'period_missing') {
+    return {
+      code: error.code,
+      title: presentation.title,
+      message: 'No fiscal period covers this date.',
+      recovery: presentation.recovery,
+      fieldErrors: {},
+      fixLink: { label: 'Create the fiscal year', to: '/settings#fiscal-periods' },
+    };
+  }
 
   return {
     code: error.code,
@@ -224,5 +264,6 @@ export function presentApiError(error: unknown): PresentedError {
     message: error.message === '' ? presentation.message : error.message,
     recovery: presentation.recovery,
     fieldErrors: fieldErrorsFrom(error),
+    fixLink: null,
   };
 }

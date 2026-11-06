@@ -253,6 +253,7 @@ export function DraftEditor({
       {presented !== null && (
         <ErrorBanner
           error={failure}
+          fieldsHighlighted
           onRetry={() => {
             void handlePost();
           }}

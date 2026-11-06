@@ -391,7 +391,7 @@ export function BrandingSection(): ReactElement {
             />
           </Field>
 
-          {presented !== null && <ErrorBanner error={save.error} />}
+          {presented !== null && <ErrorBanner error={save.error} fieldsHighlighted />}
           {save.isSuccess && !dirty && <Notice tone="success">Saved.</Notice>}
 
           <div className="flex items-center gap-2 border-t border-border pt-4">
