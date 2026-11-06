@@ -1,4 +1,4 @@
-import type { NavItem, NavSection } from './app-shell';
+import type { NavItem, NavSection } from './nav-types';
 
 /**
  * The primary destinations, grouped into the sections the sidebar renders.

@@ -8,6 +8,9 @@ import { Toaster } from '../components/toast';
 import { cx } from '../lib/cx';
 import { useTheme } from '../theme/theme';
 import { activeNavItem } from './nav';
+import type { NavItem, NavSection } from './nav-types';
+
+export type { NavItem, NavSection, NavSubgroup } from './nav-types';
 
 /**
  * The layout frame: a header carrying the brand, the org indicator, and primary
@@ -30,34 +33,6 @@ import { activeNavItem } from './nav';
  *   in keeps that filtering in one place instead of inside this component, where every
  *   future item would have to remember it.
  */
-export interface NavItem {
-  readonly to: string;
-  readonly label: string;
-  /**
-   * Other locations that belong to this item for highlighting and auto-expand only — a path
-   * with an optional query (`/contacts?role=customer`). `to` is where a click goes.
-   */
-  readonly matches?: readonly string[];
-}
-
-/** A labelled run of items inside a section (Settings → Integrations). */
-export interface NavSubgroup {
-  readonly label: string;
-  readonly items: readonly NavItem[];
-}
-
-/**
- * A sidebar section (D-UX-8). A section with `items` is a collapsible category whose title is
- * a toggle button, never a link; a section with `to` and no items is a standalone destination
- * (Home) and renders as a plain link. `groups` are named subgroups shown after `items`.
- */
-export interface NavSection {
-  readonly label: string;
-  readonly to?: string;
-  readonly items: readonly NavItem[];
-  readonly groups?: readonly NavSubgroup[];
-}
-
 export interface AppShellProps {
   readonly nav?: readonly NavSection[];
   readonly orgIndicator?: ReactNode;
