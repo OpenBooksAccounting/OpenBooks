@@ -34,7 +34,18 @@
   --ob-palette-neutral-200: oklch(0.928 0.008 264);
   --ob-palette-neutral-300: oklch(0.872 0.011 264);
   --ob-palette-neutral-400: oklch(0.714 0.015 264);
+  /*
+   * Intermediate steps added for D-UX-2 (docs/design-system.md §2). Each was chosen by
+   * measurement, not by eye: 550 is the lightest grey that keeps text-subtle at 4.5:1 on a
+   * selected row in the light theme; 450 the lightest that keeps a control border at 3:1 on
+   * the sunken surface; 425 and 350 keep the dark theme's subtle and muted steps apart
+   * (6.5:1 and 10.4:1 on the surface). tokens.contrast.test.ts holds every floor.
+   */
+  --ob-palette-neutral-350: oklch(0.8 0.015 264);
+  --ob-palette-neutral-425: oklch(0.67 0.016 264);
+  --ob-palette-neutral-450: oklch(0.62 0.015 264);
   --ob-palette-neutral-500: oklch(0.594 0.017 264);
+  --ob-palette-neutral-550: oklch(0.52 0.018 264);
   --ob-palette-neutral-600: oklch(0.494 0.018 264);
   --ob-palette-neutral-700: oklch(0.402 0.018 265);
   --ob-palette-neutral-800: oklch(0.31 0.018 266);
@@ -71,6 +82,7 @@
   --ob-palette-amber-200: oklch(0.907 0.096 88);
   --ob-palette-amber-500: oklch(0.762 0.148 76);
   --ob-palette-amber-700: oklch(0.552 0.114 66);
+  --ob-palette-amber-800: oklch(0.5 0.11 66);
   --ob-palette-amber-900: oklch(0.362 0.074 62);
 }
 
@@ -94,16 +106,18 @@
 
   --ob-color-border: var(--ob-palette-neutral-200);
   --ob-color-border-strong: var(--ob-palette-neutral-300);
+  --ob-color-border-control: var(--ob-palette-neutral-450);
 
   --ob-color-text: var(--ob-palette-neutral-900);
-  --ob-color-text-muted: var(--ob-palette-neutral-600);
-  --ob-color-text-subtle: var(--ob-palette-neutral-500);
+  --ob-color-text-muted: var(--ob-palette-neutral-700);
+  --ob-color-text-subtle: var(--ob-palette-neutral-550);
   --ob-color-text-inverse: var(--ob-palette-neutral-0);
 
   --ob-color-accent: var(--ob-palette-accent-600);
   --ob-color-accent-hover: var(--ob-palette-accent-700);
   --ob-color-accent-soft: var(--ob-palette-accent-100);
   --ob-color-accent-on: var(--ob-palette-neutral-0);
+  --ob-color-accent-text: var(--ob-palette-accent-700);
   --ob-color-focus: var(--ob-palette-accent-500);
 
   --ob-color-danger: var(--ob-palette-red-600);
@@ -116,7 +130,7 @@
   --ob-color-warning: var(--ob-palette-amber-500);
   --ob-color-warning-soft: var(--ob-palette-amber-100);
   --ob-color-warning-border: var(--ob-palette-amber-200);
-  --ob-color-warning-text: var(--ob-palette-amber-700);
+  --ob-color-warning-text: var(--ob-palette-amber-800);
 
   --ob-color-success: var(--ob-palette-green-600);
   --ob-color-success-soft: var(--ob-palette-green-100);
@@ -128,9 +142,13 @@
    * balance is not an error and a credit is not a success; binding them to the status
    * ramp is how a ledger ends up colouring every credit line green. They are separate
    * roles so a locale that inverts the convention re-binds two declarations.
+   *
+   * Both bind to plain text since D-UX-2 (DS-C3): colour carries meaning, not sign, and a
+   * negative is told by its minus sign. Red on every negative read as an error on statements
+   * where negatives are ordinary (contra accounts, refunds).
    */
   --ob-color-amount-positive: var(--ob-palette-neutral-900);
-  --ob-color-amount-negative: var(--ob-palette-red-700);
+  --ob-color-amount-negative: var(--ob-palette-neutral-900);
 
   --ob-color-scrim: color-mix(in oklab, var(--ob-palette-neutral-1000) 40%, transparent);
 
@@ -172,20 +190,22 @@
 
   --ob-color-border: var(--ob-palette-neutral-850);
   --ob-color-border-strong: var(--ob-palette-neutral-700);
+  --ob-color-border-control: var(--ob-palette-neutral-550);
 
   --ob-color-text: var(--ob-palette-neutral-100);
-  --ob-color-text-muted: var(--ob-palette-neutral-400);
-  --ob-color-text-subtle: var(--ob-palette-neutral-500);
+  --ob-color-text-muted: var(--ob-palette-neutral-350);
+  --ob-color-text-subtle: var(--ob-palette-neutral-425);
   --ob-color-text-inverse: var(--ob-palette-neutral-1000);
 
-  --ob-color-accent: var(--ob-palette-accent-500);
-  --ob-color-accent-hover: var(--ob-palette-accent-400);
+  --ob-color-accent: var(--ob-palette-accent-600);
+  --ob-color-accent-hover: var(--ob-palette-accent-700);
   --ob-color-accent-soft: var(--ob-palette-accent-900);
   --ob-color-accent-on: var(--ob-palette-neutral-0);
+  --ob-color-accent-text: var(--ob-palette-accent-300);
   --ob-color-focus: var(--ob-palette-accent-400);
 
-  --ob-color-danger: var(--ob-palette-red-500);
-  --ob-color-danger-hover: var(--ob-palette-red-600);
+  --ob-color-danger: var(--ob-palette-red-600);
+  --ob-color-danger-hover: var(--ob-palette-red-700);
   --ob-color-danger-soft: var(--ob-palette-red-900);
   --ob-color-danger-border: var(--ob-palette-red-700);
   --ob-color-danger-on: var(--ob-palette-neutral-0);
@@ -202,7 +222,7 @@
   --ob-color-success-text: var(--ob-palette-green-200);
 
   --ob-color-amount-positive: var(--ob-palette-neutral-100);
-  --ob-color-amount-negative: var(--ob-palette-red-200);
+  --ob-color-amount-negative: var(--ob-palette-neutral-100);
 
   --ob-color-scrim: color-mix(in oklab, var(--ob-palette-neutral-1000) 65%, transparent);
 
@@ -280,7 +300,8 @@
   --ob-breakpoint-xl: 80rem;
 
   --ob-width-form: 28rem;
-  --ob-width-dialog: 32rem;
+  --ob-width-dialog: 40rem;
+  --ob-width-prose: 65ch;
   --ob-width-content: 80rem;
 }
 
@@ -309,6 +330,7 @@
 
   --color-border: var(--ob-color-border);
   --color-border-strong: var(--ob-color-border-strong);
+  --color-control: var(--ob-color-border-control);
 
   --color-text: var(--ob-color-text);
   --color-text-muted: var(--ob-color-text-muted);
@@ -319,6 +341,7 @@
   --color-accent-hover: var(--ob-color-accent-hover);
   --color-accent-soft: var(--ob-color-accent-soft);
   --color-accent-on: var(--ob-color-accent-on);
+  --color-accent-text: var(--ob-color-accent-text);
   --color-focus: var(--ob-color-focus);
 
   --color-danger: var(--ob-color-danger);
@@ -413,6 +436,7 @@
   --container-form: var(--ob-width-form);
   --container-dialog: var(--ob-width-dialog);
   --container-content: var(--ob-width-content);
+  --container-prose: var(--ob-width-prose);
 }
 
 /**
