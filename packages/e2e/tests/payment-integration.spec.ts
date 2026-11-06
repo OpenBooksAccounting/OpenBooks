@@ -123,12 +123,14 @@ test('a hosted invoice is paid through a fake processor, the fee posts, a redeli
     // Nothing posts before a fiscal year exists (D-17) — the invoice below, the
     // charge's payment journal, the fee journal, and the payout's own clearing all
     // need this first.
+    // OB-269: register already created the current fiscal year's periods, so a 409 here means
+    // "already there" (the call stays for non-current years and older registrations).
     const fiscalYearResponse = await page.request.post('/v1/fiscal-years', {
       headers: { 'idempotency-key': randomUUID() },
       data: { fiscalYear },
     });
     expect(
-      fiscalYearResponse.ok(),
+      fiscalYearResponse.ok() || fiscalYearResponse.status() === 409,
       `POST /v1/fiscal-years → ${String(fiscalYearResponse.status())}`,
     ).toBeTruthy();
   });

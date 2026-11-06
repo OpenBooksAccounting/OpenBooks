@@ -27,43 +27,35 @@ test('a cash-basis filer sees only the revenue that has been paid', async ({ pag
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
-  });
-
-  await test.step('apply the starter chart of accounts', async () => {
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.getByRole('cell', { name: 'Business checking' })).toBeVisible();
-  });
-
-  await test.step('generate the fiscal year — nothing can be posted before this', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
-    const periods = page.getByRole('region', { name: 'Fiscal periods' });
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
+    // The landing page is Home (OB-267). Register has applied the starter chart and created
+    // this year's periods (OB-269), so an invoice can post straight away.
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
   // The starter chart nominates the receivable and payable control accounts itself
   // (chart-templates.service.ts), so nothing sets them by hand — an invoice can post.
 
   await test.step('add the customer the invoice names', async () => {
-    await page.getByRole('link', { name: 'Contacts' }).click();
-    await page.getByRole('button', { name: 'New contact' }).click();
+    await page.getByRole('link', { name: 'Customers', exact: true }).click();
+    await page.getByRole('button', { name: 'New customer' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'New contact' });
-    await dialog.getByLabel('Name', { exact: true }).fill(CUSTOMER);
-    await dialog.getByLabel('Code').fill('CUST-001');
-    await dialog.getByLabel('Customer').check();
+    await dialog.getByLabel(/^Name/).fill(CUSTOMER);
+    await dialog.getByLabel('Code', { exact: true }).fill('CUST-001');
+    await expect(dialog.getByLabel('Customer', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByRole('cell', { name: CUSTOMER, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: CUSTOMER, exact: true })).toBeVisible();
   });
 
   await test.step('raise and approve a 1,000.00 invoice', async () => {
-    await page.getByRole('link', { name: 'Sales' }).click();
-    await page.getByRole('button', { name: 'New invoice' }).click();
+    await page.getByRole('link', { name: 'Invoices', exact: true }).click();
+    await page.getByRole('button', { name: 'New invoice' }).first().click();
 
-    // "New invoice" creates a draft for the only customer, so the editor opens with the
-    // customer already set — nothing to choose here.
+    // "New invoice" first asks who it is for (OB-271); the picker arrives with the only
+    // customer already chosen, so confirming is all it takes to open the editor.
+    await page
+      .getByRole('dialog', { name: 'New invoice' })
+      .getByRole('button', { name: 'Create invoice' })
+      .click();
     const draft = page.getByRole('region', { name: /invoice draft/i });
     // A sales line needs all four of description, quantity, unit price and account, or the
     // editor drops it as half-typed before it ever reaches the wire (document-state.ts's
@@ -90,37 +82,47 @@ test('a cash-basis filer sees only the revenue that has been paid', async ({ pag
   });
 
   await test.step('receive 400.00 against it, applied to the invoice — a partial payment', async () => {
-    await page.getByRole('link', { name: 'Money' }).click();
-    await page.getByRole('button', { name: /Record payment|Receive/ }).click();
+    await page.getByRole('link', { name: 'Payments received' }).click();
+    // The empty list offers "Record payment" twice (header and empty state).
+    await page
+      .getByRole('button', { name: /Record payment|Receive/ })
+      .first()
+      .click();
 
     const dialog = page.getByRole('dialog', { name: /payment/i });
     // A partial of the name, not the whole of it: `chooseInCombobox` proves the option was
     // taken by asserting the committed label differs from what was typed, so the query must
     // be a substring — "Northwind" filters to the one contact and commits "Northwind Traders".
-    await chooseInCombobox(page, 'Contact', 'Northwind');
-    await dialog.getByLabel('Amount', { exact: true }).fill('400');
+    await chooseInCombobox(page, 'Customer', 'Northwind');
+    await dialog.getByRole('textbox', { name: /^Amount \(required\)/ }).fill('400');
     await chooseInCombobox(page, 'Account', '1010');
 
     // Apply the 400 to the invoice. A payment left unapplied is a receipt that settles no
     // invoice — cash basis recognises nothing from it and flags it for review (K3) — so the
     // whole claim of this narrative rests on the allocation being made here, not merely on the
-    // cash arriving. "Choose documents" unlocks once the contact is set and lists their open
-    // invoices; there is exactly one.
-    await dialog.getByRole('button', { name: 'Choose documents' }).click();
+    // cash arriving. The apply section opens by itself once the customer is set and lists
+    // their open invoices (there is exactly one), so there is no "Choose documents" step.
     await dialog.getByLabel(/Amount to apply to/).fill('400');
 
     await dialog.getByRole('button', { name: 'Record payment' }).click();
+
+    // Recording opens the payment's own detail (OB-270) rather than closing straight away:
+    // "Fully applied", with the 400.00 listed against the invoice. Dismiss it.
+    const receipt = page.getByRole('dialog', { name: 'Received from Northwind Traders' });
+    await expect(receipt.getByText('Fully applied.')).toBeVisible();
+    await receipt.getByRole('button', { name: 'Close', exact: true }).click();
   });
 
   await test.step('the accrual P&L shows the whole invoice; the cash P&L only the 400', async () => {
-    await page.getByRole('link', { name: 'Reports' }).click();
-    await page.getByRole('button', { name: 'Profit and loss' }).click();
+    await page.getByRole('link', { name: 'Reports', exact: true }).click();
+    // Reports opens on this month's profit and loss (OB-285), the statement wanted here.
+    await expect(page.getByRole('heading', { name: 'Profit and loss', level: 2 })).toBeVisible();
 
-    // Accrual: the invoice was recognised in full at approval. Amounts are formatted without a
-    // thousands separator (`1000.00`), and the value repeats down the column, so the assertion
+    // Accrual: the invoice was recognised in full at approval. Amounts are formatted as dollars with a
+    // thousands separator (`$1,000.00`), and the value repeats down the column, so the assertion
     // anchors on the unambiguous "Total revenue" row rather than a bare cell.
     await expect(page.getByText('Accrual basis')).toBeVisible();
-    await expect(page.getByRole('row', { name: 'Total revenue 1000.00' })).toBeVisible();
+    await expect(page.getByRole('row', { name: 'Total revenue $1,000.00' })).toBeVisible();
 
     // Toggle to cash — the Basis control is a hand-built combobox, not a native select, so
     // it opens and its option is chosen rather than `selectOption`-ed.
@@ -129,7 +131,7 @@ test('a cash-basis filer sees only the revenue that has been paid', async ({ pag
 
     // Only the 400.00 received is revenue; the full 1000.00 is gone from the statement entirely.
     await expect(page.getByText('Cash basis')).toBeVisible();
-    await expect(page.getByRole('row', { name: 'Total revenue 400.00' })).toBeVisible();
-    await expect(page.getByRole('cell', { name: '1000.00' })).toHaveCount(0);
+    await expect(page.getByRole('row', { name: 'Total revenue $400.00' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '$1,000.00' })).toHaveCount(0);
   });
 });

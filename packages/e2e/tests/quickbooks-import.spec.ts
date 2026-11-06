@@ -52,6 +52,10 @@ test('a business migrates its chart, contacts and opening balances from QuickBoo
     await page.getByLabel('Email').fill(registration.email);
     await page.getByLabel('Password').fill(registration.password);
     await page.getByLabel('Organization name').fill(registration.orgName);
+    // A business migrating off QuickBooks brings its own chart. Register would otherwise apply
+    // the starter chart (OB-269) and the imported accounts would land beside it, so this opts
+    // out — the register form's own "empty chart" choice.
+    await page.getByLabel('Start with an empty chart of accounts').check();
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
@@ -81,7 +85,9 @@ test('a business migrates its chart, contacts and opening balances from QuickBoo
   });
 
   await test.step('commit the cutover — accounts, the customer, and the opening journal at once', async () => {
-    await page.getByRole('button', { name: 'Import' }).click();
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    // The cutover posts to the ledger, so it asks first (OB-289).
+    await page.getByRole('dialog').getByRole('button', { name: 'Import', exact: true }).click();
 
     const done = page.getByRole('status').filter({ hasText: 'Import complete.' });
     await expect(done).toBeVisible();
@@ -94,19 +100,20 @@ test('a business migrates its chart, contacts and opening balances from QuickBoo
     // Two links say "Reports" now — the primary nav and the summary's "View reports" — so
     // this names the nav one exactly.
     await page.getByRole('link', { name: 'Reports', exact: true }).click();
-
-    // Reports opens on the trial balance, and the opening journal is dated today, so the
-    // as-at-today statement carries it. Each account the trial balance named now holds exactly
+    // Reports opens on this month's profit and loss (OB-285); pick the trial balance. The
+    // opening journal is dated today, so the as-of-today statement carries it.
+    await page.getByRole('button', { name: 'Trial balance' }).click();
+    // Each account the trial balance named now holds exactly
     // the figure it named — asserted as whole rows, which pins the account, its side and its
-    // amount together (a bare "5000.00" cell repeats across the debit and balance columns).
+    // amount together (a bare "$5,000.00" cell repeats across the debit and balance columns).
     await expect(
-      page.getByRole('row', { name: '1000 Business checking 5000.00 0.00 5000.00' }),
+      page.getByRole('row', { name: '1000 Business checking $5,000.00 $0.00 $5,000.00' }),
     ).toBeVisible();
     await expect(
-      page.getByRole('row', { name: '1100 Accounts receivable 2000.00 0.00 2000.00' }),
+      page.getByRole('row', { name: '1100 Accounts receivable $2,000.00 $0.00 $2,000.00' }),
     ).toBeVisible();
     await expect(
-      page.getByRole('row', { name: '3000 Opening balance equity 0.00 7000.00 -7000.00' }),
+      page.getByRole('row', { name: '3000 Opening balance equity $0.00 $7,000.00 -$7,000.00' }),
     ).toBeVisible();
   });
 });

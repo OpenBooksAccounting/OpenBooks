@@ -95,12 +95,21 @@ export function currentMonth(now: Date = new Date()): MonthUnderTest {
  * query that quietly matched two options fails here rather than by posting to the wrong
  * account and disagreeing with a figure four screens later.
  */
-export async function chooseInCombobox(page: Page, name: string, query: string): Promise<void> {
+export async function chooseInCombobox(
+  page: Page,
+  name: string | RegExp,
+  query: string,
+): Promise<void> {
   const input = page.getByRole('combobox', { name });
   await input.click();
   await input.fill(query);
 
-  const options = page.getByRole('listbox').getByRole('option');
+  // Contact pickers now offer an inline 'Create "<query>"' row beside the matches (OB-275);
+  // it is not a match, so it is excluded from the single-match count.
+  const options = page
+    .getByRole('listbox')
+    .getByRole('option')
+    .filter({ hasNotText: /Create "/ });
   await expect(options).toHaveCount(1);
   await options.first().click();
 
@@ -118,7 +127,7 @@ export async function chooseInCombobox(page: Page, name: string, query: string):
  * Anchored at the start rather than matched exactly, which is the difference between a
  * locator and a transcription of the help text.
  */
-export function reportDate(page: Page, label: 'From' | 'To' | 'As at'): Locator {
+export function reportDate(page: Page, label: 'From' | 'To' | 'As of'): Locator {
   return page.getByLabel(new RegExp(`^${label}`));
 }
 
@@ -136,4 +145,28 @@ export function rowIn(table: Locator, rowHeader: RegExp): Locator {
   return table
     .getByRole('row')
     .filter({ has: table.page().getByRole('rowheader', { name: rowHeader }) });
+}
+
+/**
+ * Posting a draft is two steps since OB-283: the editor's "Post journal entry" opens a
+ * "Post this entry to the ledger?" confirmation, and "Post entry" inside it posts.
+ */
+export async function postDraft(page: Page, draft: Locator): Promise<void> {
+  await draft.getByRole('button', { name: 'Post journal entry' }).click();
+  await page
+    .getByRole('dialog', { name: 'Post this entry to the ledger?' })
+    .getByRole('button', { name: 'Post entry', exact: true })
+    .click();
+}
+
+/**
+ * How the app prints an amount (`formatMoney`): a dollar sign and thousands grouping, with a
+ * leading minus for a negative. Editable inputs still take the bare two-decimal form
+ * (`1500.00`), so this is for reading figures back off the page, never for filling a field.
+ */
+export function shown(amount: string): string {
+  const negative = amount.startsWith('-');
+  const [whole = '0', cents = '00'] = amount.replace('-', '').split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${negative ? '-' : ''}$${grouped}.${cents}`;
 }

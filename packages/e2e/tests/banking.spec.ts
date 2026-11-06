@@ -8,7 +8,7 @@ import {
   postJournal,
   seedBankAccount,
 } from './support/banking';
-import { chooseInCombobox, currentMonth, newRegistration } from './support/books';
+import { chooseInCombobox, currentMonth, newRegistration, shown } from './support/books';
 
 /**
  * M4 — a statement is imported, matched, and reconciled, in a real browser (OB-090, D-26).
@@ -76,14 +76,14 @@ import { chooseInCombobox, currentMonth, newRegistration } from './support/books
  * these `page.goto`s become tab clicks, and nothing else here changes.
  */
 
-/** Displayed forms. Cents on the wire, decimals on screen, never a float (D-13). */
-const INFLOW = '1500.00';
-const RENT = '400.00';
-const SUPPLIES = '250.00';
-const CLEARED = '850.00';
-const BOOK = '750.00';
-const UNCLEARED = '-100.00';
-const ZERO = '0.00';
+/** Displayed forms: `formatMoney` prints a dollar sign and grouping (D-13 still holds on the wire). */
+const INFLOW = shown('1500.00');
+const RENT = shown('400.00');
+const SUPPLIES = shown('250.00');
+const CLEARED = shown('850.00');
+const BOOK = shown('750.00');
+const UNCLEARED = shown('-100.00');
+const ZERO = shown('0.00');
 
 /** The statement's three descriptions, verbatim — the handles the match rows are found by. */
 const DEPOSIT = 'MERIDIAN CONSULTING';
@@ -115,26 +115,10 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
-  });
-
-  await test.step('apply the starter chart, so 1010, 4020, 6060 and 6080 exist', async () => {
-    await expect(page.getByText('This organization has no accounts yet.')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect(page.getByRole('cell', { name: 'Business checking' })).toBeVisible();
-  });
-
-  await test.step('generate the fiscal year — nothing, clearing included, can post before it', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
-    const periods = page.getByRole('region', { name: 'Fiscal periods' });
-
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByText('Generated 12 periods')).toBeVisible();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
+    // The landing page is Home (OB-267). Register applies the starter chart and creates this
+    // year's periods (OB-269), so 1010, 4020, 6060 and 6080 exist and nothing is blocked from
+    // posting.
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
   /**
@@ -212,7 +196,7 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     await expect(preview.getByText(OFFICE_RENT)).toBeVisible();
     await expect(preview.getByText(OFFICE_SUPPLIES)).toBeVisible();
     await expect(preview.getByText(INFLOW)).toBeVisible();
-    await expect(preview.getByText(`-${RENT}`)).toBeVisible();
+    await expect(preview.getByText(shown('-400.00'))).toBeVisible();
     await expect(preview.getByText('Already present')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Import', exact: true }).click();
@@ -232,11 +216,11 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     await page.goto('/banking/reconcile');
 
     await chooseInCombobox(page, 'Bank account', BANK_QUERY);
-    await page.getByRole('button', { name: 'Open reconciliation' }).click();
+    await page.getByRole('button', { name: 'Open reconciliation' }).first().click();
 
     const dialog = page.getByRole('dialog', { name: 'Open a reconciliation' });
-    await dialog.getByLabel('Statement end date').fill(month.lastDay);
-    await dialog.getByLabel('Statement closing balance').fill(CLEARED);
+    await dialog.getByLabel(/^Statement end date/).fill(month.lastDay);
+    await dialog.getByLabel(/^Statement ending balance/).fill('850.00');
     await dialog.getByRole('button', { name: 'Open reconciliation' }).click();
 
     // The figure sits in a sibling cell of its label, both under the row `..`/`..` up from
@@ -246,7 +230,7 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     // row `..`/`..` up from the label span (`reconciliation/balances.tsx`'s `Figure`).
     const test1 = page.getByRole('region', { name: 'The reconciliation' });
     await expect(figure(test1, 'Cleared balance')).toContainText(ZERO);
-    await expect(figure(test1, 'Statement closing balance')).toContainText(CLEARED);
+    await expect(figure(test1, 'Statement ending balance')).toContainText(CLEARED);
     await expect(test1.getByText('Not reconciled yet')).toBeVisible();
   });
 
@@ -259,7 +243,7 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     // second one. Its Accept is the only one on the row.
     const depositRow = page.getByRole('group', { name: new RegExp(DEPOSIT) });
     await expect(depositRow).toBeVisible();
-    await depositRow.getByRole('button', { name: /^Accept:/ }).click();
+    await depositRow.getByRole('button', { name: /^Match:/ }).click();
     // Cleared, so it leaves the "to match" list.
     await expect(page.getByRole('group', { name: new RegExp(DEPOSIT) })).toHaveCount(0);
 
@@ -268,9 +252,7 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     await codeLineTo(page, OFFICE_RENT, '6080');
     await codeLineTo(page, OFFICE_SUPPLIES, '6060');
 
-    await expect(
-      page.getByText('No uncleared lines. This statement is fully matched.'),
-    ).toBeVisible();
+    await expect(page.getByText('All caught up')).toBeVisible();
   });
 
   await test.step('the cleared lines carry the clearing each got', async () => {
@@ -278,10 +260,10 @@ test('a business imports a statement, matches it, and reconciles — and the fig
     const cleared = page.getByRole('list', { name: 'Cleared statement lines' });
 
     await expect(cleared.getByText('Linked to an existing entry')).toBeVisible();
-    await expect(cleared.getByText('Coded to an account')).toHaveCount(2);
+    await expect(cleared.getByText('Categorized')).toHaveCount(2);
     await expect(cleared.getByText(INFLOW)).toBeVisible();
-    await expect(cleared.getByText(`-${RENT}`)).toBeVisible();
-    await expect(cleared.getByText(`-${SUPPLIES}`)).toBeVisible();
+    await expect(cleared.getByText(shown('-400.00'))).toBeVisible();
+    await expect(cleared.getByText(shown('-250.00'))).toBeVisible();
   });
 
   /**
@@ -297,45 +279,47 @@ test('a business imports a statement, matches it, and reconciles — and the fig
 
     const test1 = page.getByRole('region', { name: 'The reconciliation' });
     await expect(figure(test1, 'Cleared balance')).toContainText(CLEARED);
-    await expect(figure(test1, 'Statement closing balance')).toContainText(CLEARED);
+    await expect(figure(test1, 'Statement ending balance')).toContainText(CLEARED);
     await expect(test1.getByText('Balanced')).toBeVisible();
 
     // The book balance carries the cheque; the difference does not — the cheque is a
     // reconciling difference, not a disagreement (D-50). No statement line is uncleared: the
     // gap is a book-side entry, not a line the bank showed and the books missed.
-    const differences = page.getByRole('region', { name: 'Reconciling differences' });
+    const differences = page.getByRole('region', { name: 'Timing differences' });
     await expect(figure(differences, 'Book balance')).toContainText(BOOK);
-    await expect(figure(differences, 'Uncleared amount')).toContainText(UNCLEARED);
+    await expect(figure(differences, 'Not yet cleared')).toContainText(UNCLEARED);
     await expect(differences.getByText('0 uncleared lines')).toBeVisible();
   });
 
   await test.step('the report itemises the cheque, and it sums to the uncleared amount (D-50)', async () => {
-    await page.getByRole('button', { name: 'Report' }).click();
+    await page.getByRole('button', { name: 'Report', exact: true }).click();
 
     const items = page.getByRole('region', { name: 'Reconciling items' });
-    // The one item is the cheque, dated day 22 and signed −100.00; scoped to its own row so
+    // The one item is the cheque (dates print as 'Nov 22, 2026' now, so it is found by its memo), signed −100.00; scoped to its own row so
     // the same figure in the footer below is not a second match.
-    const chequeRow = items.locator('tbody tr').filter({ hasText: month.day(22) });
+    const chequeRow = items.locator('tbody tr').filter({ hasText: 'Rent deposit cheque' });
     await expect(chequeRow).toContainText(UNCLEARED);
-    await expect(items.getByText(/These sum to the uncleared amount/)).toContainText(UNCLEARED);
+    await expect(items.getByText(/These add up to/)).toContainText(UNCLEARED);
 
     // The statement side is empty: every line the bank showed has been matched into the books.
     const statementSide = page.getByRole('region', { name: 'Uncleared statement lines' });
     await expect(
-      statementSide.getByText(
-        'Every statement line in this window has been matched into the books.',
-      ),
+      statementSide.getByText('Nothing. Every statement line in this period has been matched.'),
     ).toBeVisible();
   });
 
   await test.step('finalise — the assertion succeeds at difference zero (E5)', async () => {
     await page.getByRole('button', { name: 'Balances' }).click();
-    await page.getByRole('button', { name: 'Finalise reconciliation' }).click();
+    await page.getByRole('button', { name: 'Finalize reconciliation' }).click();
+    await page
+      .getByRole('dialog', { name: /^Finalize reconciliation to/ })
+      .getByRole('button', { name: 'Finalize', exact: true })
+      .click();
 
     // The session flips to finalised, and the event log records the figure that was asserted.
-    await expect(page.getByText('Finalised', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Finalized', { exact: true }).first()).toBeVisible();
     const history = page.getByRole('region', { name: 'History' });
-    await expect(history.getByText('Finalised')).toBeVisible();
+    await expect(history.getByText('Finalized')).toBeVisible();
     await expect(history.getByText(/Asserted/)).toContainText(CLEARED);
   });
 });
@@ -361,11 +345,11 @@ function figure(scope: Locator, label: string): Locator {
 async function codeLineTo(page: Page, description: string, accountCode: string): Promise<void> {
   const row = page.getByRole('group', { name: new RegExp(description) });
   await expect(row).toBeVisible();
-  await row.getByRole('button', { name: 'Correct' }).click();
+  await row.getByRole('button', { name: 'Categorize…' }).click();
 
-  const dialog = page.getByRole('dialog', { name: 'Correct this line' });
-  await chooseInCombobox(page, 'Code to account', accountCode);
-  await dialog.getByRole('button', { name: 'Code line' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Categorize this line' });
+  await chooseInCombobox(page, /^Account/, accountCode);
+  await dialog.getByRole('button', { name: 'Categorize' }).click();
 
   await expect(page.getByRole('group', { name: new RegExp(description) })).toHaveCount(0);
 }

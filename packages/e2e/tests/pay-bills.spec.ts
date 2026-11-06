@@ -143,12 +143,14 @@ test('a Pay Bills queue carries a discount and a vendor credit, issues across a 
     // (code 2010) as part of applying it (`chart-templates.service.ts`) — nothing
     // else here has to set one up. Nothing posts before a fiscal year exists
     // (D-17), which every approval and every issue below needs.
+    // OB-269: register already created the current fiscal year's periods, so a 409 here means
+    // "already there" (the call stays for non-current years and older registrations).
     const fiscalYearResponse = await page.request.post('/v1/fiscal-years', {
       headers: { 'idempotency-key': randomUUID() },
       data: { fiscalYear },
     });
     expect(
-      fiscalYearResponse.ok(),
+      fiscalYearResponse.ok() || fiscalYearResponse.status() === 409,
       `POST /v1/fiscal-years → ${String(fiscalYearResponse.status())}`,
     ).toBeTruthy();
   });

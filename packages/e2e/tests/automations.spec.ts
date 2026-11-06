@@ -163,19 +163,13 @@ test('an automation composes annotate and agent_task in order, the agent propose
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
+    // The landing page is Home (OB-267).
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
-  await test.step('apply the starter chart, for the two accounts the proposal will post to', async () => {
-    await expect(page.getByText('This organization has no accounts yet.')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect(page.getByText('that is the whole chart')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Service revenue' })).toBeVisible();
-
+  await test.step('find the two starter-chart accounts the proposal will post to', async () => {
+    // OB-269: register applies the starter chart and creates this year's periods, so the
+    // approved proposal can post into the current period (D-17) with no setup here.
     const chart = await chartByCode(page.request);
     checkingAccountId = chart.get('1010') ?? '';
     revenueAccountId = chart.get('4020') ?? '';
@@ -186,25 +180,16 @@ test('an automation composes annotate and agent_task in order, the agent propose
     chartHas('4020', revenueAccountId);
   });
 
-  await test.step('generate the fiscal year — the approved proposal will post into it (D-17)', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
-    const periods = page.getByRole('region', { name: 'Fiscal periods' });
-
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByText('Generated 12 periods')).toBeVisible();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
-  });
-
   await test.step('compose an automation: manual trigger, an annotate action then an agent_task action (Q1, Q3)', async () => {
     await page.getByRole('link', { name: 'Automations' }).click();
-    await expect(page.getByRole('heading', { name: 'Automations' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
 
     await page.getByRole('button', { name: 'New automation' }).click();
     const dialog = page.getByRole('dialog', { name: 'New automation' });
 
     // Exact, because the dialog's event-trigger row carries an 'Event name' field and a
     // substring `getByLabel('Name')` matches both it and this one (`form-dialog.tsx`).
-    await dialog.getByLabel('Name', { exact: true }).fill(AUTOMATION_NAME);
+    await dialog.getByLabel(/^Name/).fill(AUTOMATION_NAME);
     // Trigger defaults to `manual` (`blankFormState`) — this automation only ever fires
     // from "Run now", so the radio is left as it is.
 
@@ -233,6 +218,11 @@ test('an automation composes annotate and agent_task in order, the agent propose
       .filter({ has: page.getByRole('button', { name: AUTOMATION_NAME, exact: true }) });
 
     await row.getByRole('button', { name: `Activate ${AUTOMATION_NAME}` }).click();
+    // Turning an automation on asks first (OB-290).
+    await page
+      .getByRole('dialog', { name: 'Turn on automation' })
+      .getByRole('button', { name: 'Activate', exact: true })
+      .click();
     await expect(row.getByText('Active', { exact: true })).toBeVisible();
 
     const [runResponse] = await Promise.all([
@@ -241,7 +231,14 @@ test('an automation composes annotate and agent_task in order, the agent propose
           /\/v1\/automations\/.+\/run$/.test(new URL(response.url()).pathname) &&
           response.request().method() === 'POST',
       ),
-      row.getByRole('button', { name: `Run ${AUTOMATION_NAME} now` }).click(),
+      (async () => {
+        await row.getByRole('button', { name: `Run ${AUTOMATION_NAME} now` }).click();
+        // So does "Run now" (OB-290): a manual run really fires every action.
+        await page
+          .getByRole('dialog', { name: 'Run automation now' })
+          .getByRole('button', { name: 'Run now', exact: true })
+          .click();
+      })(),
     ]);
     expect(runResponse.ok(), `POST .../run → ${String(runResponse.status())}`).toBeTruthy();
     const runResult = (await runResponse.json()) as AutomationRunResultResponse;
@@ -250,20 +247,21 @@ test('an automation composes annotate and agent_task in order, the agent propose
     expect(runResult.annotationsWritten).toBe(1);
     expect(runResult.workItemsEnqueued).toBe(1);
 
-    await expect(page.getByRole('status')).toContainText(
-      '1 annotation written, 1 work item enqueued.',
+    // Toasts stack (created, turned on, ran), so the run's own is picked out by its text.
+    await expect(page.getByRole('status').filter({ hasText: /^Ran “/ })).toContainText(
+      '1 note added, 1 task queued',
     );
   });
 
   await test.step('the enqueued work item is visible on the work queue, still queued (Q4)', async () => {
     await page.getByRole('link', { name: 'Work queue' }).click();
-    await expect(page.getByRole('heading', { name: 'Work queue' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Work queue', level: 1 })).toBeVisible();
 
     const workItemRow = page
       .getByRole('row')
       .filter({ has: page.getByText(AGENT_PROMPT, { exact: true }) });
     await expect(workItemRow).toBeVisible();
-    await expect(workItemRow.getByText('queued', { exact: true })).toBeVisible();
+    await expect(workItemRow.getByText('Queued', { exact: true })).toBeVisible();
   });
 
   await test.step('register an OAuth client for the org’s agent, and authorize it over PKCE (workflows.read + journals.post)', async () => {
@@ -444,11 +442,11 @@ test('an automation composes annotate and agent_task in order, the agent propose
     const proposedRow = page
       .getByRole('row')
       .filter({ has: page.getByText(AGENT_PROMPT, { exact: true }) });
-    await expect(proposedRow.getByText('proposed', { exact: true })).toBeVisible();
+    await expect(proposedRow.getByText('Proposed', { exact: true })).toBeVisible();
     await expect(proposedRow.getByRole('link', { name: 'Review proposal' })).toBeVisible();
 
     await page.getByRole('link', { name: 'Agent proposals' }).click();
-    await expect(page.getByRole('heading', { name: 'Agent proposals' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Agent proposals', level: 1 })).toBeVisible();
 
     const proposalRow = page
       .getByRole('row')
@@ -464,7 +462,15 @@ test('an automation composes annotate and agent_task in order, the agent propose
           /\/v1\/agent-proposals\/.+\/approve$/.test(new URL(response.url()).pathname) &&
           response.request().method() === 'POST',
       ),
-      dialog.getByRole('button', { name: 'Approve and post' }).click(),
+      (async () => {
+        await dialog.getByRole('button', { name: 'Approve and post' }).click();
+        // Approving posts to the ledger, so it confirms first (OB-290).
+        await page
+          .getByRole('dialog', { name: /Approve and post/ })
+          .getByRole('button', { name: 'Approve and post', exact: true })
+          .last()
+          .click();
+      })(),
     ]);
     expect(
       approveResponse.ok(),

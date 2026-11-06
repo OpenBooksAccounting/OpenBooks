@@ -185,21 +185,13 @@ test('a client is registered, authorized over PKCE, an agent proposes over MCP, 
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
+    // The landing page is Home (OB-267).
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
-  await test.step('apply the starter chart, for the two accounts the proposed entry will post to', async () => {
-    // D-23: a fresh org holds no accounts until this is opted into by hand — the same wall
-    // every other narrative in this directory hits first.
-    await expect(page.getByText('This organization has no accounts yet.')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect(page.getByText('that is the whole chart')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Service revenue' })).toBeVisible();
-
+  await test.step('find the two starter-chart accounts the proposed entry will post to', async () => {
+    // OB-269: register applies the starter chart and creates this year's periods, so the
+    // review-queue approval below can post `todayIso` (D-17) with no setup step here.
     const chart = await chartByCode(page.request);
     checkingAccountId = chart.get('1010') ?? '';
     revenueAccountId = chart.get('4020') ?? '';
@@ -208,20 +200,6 @@ test('a client is registered, authorized over PKCE, an agent proposes over MCP, 
     };
     chartHas('1010', checkingAccountId);
     chartHas('4020', revenueAccountId);
-  });
-
-  await test.step('generate the fiscal year — nothing can be posted before this (D-17)', async () => {
-    // The same wall `month-of-books.spec.ts` and `banking.spec.ts` hit first: `journals.
-    // period_id` is `NOT NULL`, and generation is explicit, never a side effect of posting.
-    // Skipping this step would not fail until the review-queue approval, further down, tries
-    // to post `todayIso` into a period that does not exist — this is the step that makes
-    // that failure legible instead.
-    await page.getByRole('link', { name: 'Settings' }).click();
-    const periods = page.getByRole('region', { name: 'Fiscal periods' });
-
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByText('Generated 12 periods')).toBeVisible();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
   });
 
   await test.step('register an OAuth client for the agent to authenticate as (integrations.write)', async () => {
@@ -357,7 +335,7 @@ test('a client is registered, authorized over PKCE, an agent proposes over MCP, 
 
   await test.step('a human reviewer approves the proposal in the review queue, posting it', async () => {
     await page.getByRole('link', { name: 'Agent proposals' }).click();
-    await expect(page.getByRole('heading', { name: 'Agent proposals' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Agent proposals', level: 1 })).toBeVisible();
 
     const row = page
       .getByRole('row')
@@ -377,7 +355,15 @@ test('a client is registered, authorized over PKCE, an agent proposes over MCP, 
           /\/v1\/agent-proposals\/.+\/approve$/.test(new URL(response.url()).pathname) &&
           response.request().method() === 'POST',
       ),
-      dialog.getByRole('button', { name: 'Approve and post' }).click(),
+      (async () => {
+        await dialog.getByRole('button', { name: 'Approve and post' }).click();
+        // Approving posts to the ledger, so it confirms first (OB-290).
+        await page
+          .getByRole('dialog', { name: /Approve and post/ })
+          .getByRole('button', { name: 'Approve and post', exact: true })
+          .last()
+          .click();
+      })(),
     ]);
     expect(
       approveResponse.ok(),

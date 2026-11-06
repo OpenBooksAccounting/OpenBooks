@@ -125,12 +125,14 @@ test('a lockbox deposit is split across three invoices, one settled with an in-t
     // Nothing posts before a fiscal year exists (D-17) — the three invoices
     // below, the discount journal, and the payment journals all need this
     // first.
+    // OB-269: register already created the current fiscal year's periods, so a 409 here means
+    // "already there" (the call stays for non-current years and older registrations).
     const fiscalYearResponse = await page.request.post('/v1/fiscal-years', {
       headers: { 'idempotency-key': randomUUID() },
       data: { fiscalYear },
     });
     expect(
-      fiscalYearResponse.ok(),
+      fiscalYearResponse.ok() || fiscalYearResponse.status() === 409,
       `POST /v1/fiscal-years → ${String(fiscalYearResponse.status())}`,
     ).toBeTruthy();
   });

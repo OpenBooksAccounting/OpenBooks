@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { chooseInCombobox, currentMonth, newRegistration } from './support/books';
+import { chooseInCombobox, currentMonth, newRegistration, postDraft } from './support/books';
 
 /**
  * The budgets narrative (OB-184, N) — the milestone's browser proof, one run of user
@@ -41,26 +41,14 @@ test('a budgeted revenue account reads back its exact variance against actuals',
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
-  });
-
-  await test.step('apply the starter chart of accounts', async () => {
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.getByRole('cell', { name: 'Business checking' })).toBeVisible();
-  });
-
-  await test.step('generate the fiscal year — the period a budget and its actuals name', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
-    const periods = page.getByRole('region', { name: 'Fiscal periods' });
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
+    // The landing page is Home (OB-267). Register has already applied the starter chart and
+    // created this year's periods (OB-269), so there is nothing to set up before budgeting.
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
   await test.step('enter a 1,000.00 budget for Service revenue in this period', async () => {
     await page.getByRole('link', { name: 'Budgets' }).click();
-    await expect(page.getByRole('heading', { name: 'Budgets' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Budgets', level: 1 })).toBeVisible();
 
     // Choosing the period loads the grid for that period's slot; the grid is keyed on the
     // period, so this alone remounts it prefilled from whatever is already stored (nothing yet).
@@ -82,7 +70,7 @@ test('a budgeted revenue account reads back its exact variance against actuals',
   });
 
   await test.step('post a 400.00 cash sale to Service revenue — the actual', async () => {
-    await page.getByRole('link', { name: 'Journal entry' }).click();
+    await page.goto('/journal-entry');
     await page.getByRole('button', { name: 'New entry' }).click();
 
     const draft = page.getByRole('region', { name: 'Journal entry draft' });
@@ -97,14 +85,14 @@ test('a budgeted revenue account reads back its exact variance against actuals',
     await draft.getByLabel('Credit, line 2').fill(ACTUAL);
 
     await draft.getByRole('button', { name: 'Save draft' }).click();
-    await draft.getByRole('button', { name: 'Post entry' }).click();
+    await postDraft(page, draft);
 
     const posted = page.getByRole('region', { name: 'Posted journal entry' });
-    await expect(posted.getByText('Posted to the ledger')).toBeVisible();
+    await expect(posted.getByText('Posted', { exact: true })).toBeVisible();
   });
 
   await test.step('Budget vs actual shows budget 1000.00, actual 400.00, variance 600.00', async () => {
-    await page.getByRole('link', { name: 'Reports' }).click();
+    await page.getByRole('link', { name: 'Reports', exact: true }).click();
     await page.getByRole('button', { name: 'Budget vs actual' }).click();
 
     // The report is keyed by a single period (D-N4), chosen from its own picker.
@@ -117,8 +105,9 @@ test('a budgeted revenue account reads back its exact variance against actuals',
     // budget, actual and variance in that column order — all cents-exact.
     const revenue = page.getByRole('table', { name: 'Revenue' });
     const row = revenue.getByRole('row', { name: new RegExp(REVENUE_ACCOUNT) });
-    await expect(row).toContainText('1000.00');
-    await expect(row).toContainText('400.00');
-    await expect(row).toContainText('600.00');
+    // Reports print `formatMoney` figures: dollar sign and thousands grouping.
+    await expect(row).toContainText('$1,000.00');
+    await expect(row).toContainText('$400.00');
+    await expect(row).toContainText('$600.00');
   });
 });

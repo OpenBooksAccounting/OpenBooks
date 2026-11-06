@@ -245,12 +245,14 @@ test('a Stripe payout syncs to one grossed-up summary journal, reviewed and post
 
     // 2024, not "this year" — see this file's header: the fake breakdown's
     // `occurredAt` is fixed, and the summary journal dates off it.
+    // OB-269: register already created the current fiscal year's periods, so a 409 here means
+    // "already there" (the call stays for non-current years and older registrations).
     const fiscalYearResponse = await page.request.post('/v1/fiscal-years', {
       headers: { 'idempotency-key': randomUUID() },
       data: { fiscalYear: FISCAL_YEAR },
     });
     expect(
-      fiscalYearResponse.ok(),
+      fiscalYearResponse.ok() || fiscalYearResponse.status() === 409,
       `POST /v1/fiscal-years → ${String(fiscalYearResponse.status())}`,
     ).toBeTruthy();
   });
@@ -410,43 +412,9 @@ test('a Stripe payout syncs to one grossed-up summary journal, reviewed and post
   // API, so it is recorded as a visible skip, never posted. See this file's header.
   // -------------------------------------------------------------------------
 
-  let manualConnectionId: string;
-  let manualClearingAccountId: string;
-  let manualFeeAccountId: string;
-
-  await test.step('OB-237b: connect a second fake processor (auto-post) for a manual payout', async () => {
-    manualClearingAccountId = await createAccount(page.request, {
-      code: '1072',
-      name: 'Stripe payout clearing (manual)',
-      type: 'asset',
-      normalBalance: 'debit',
-    });
-    manualFeeAccountId = await createAccount(page.request, {
-      code: '6192',
-      name: 'Payout processor fees (manual)',
-      type: 'expense',
-      normalBalance: 'debit',
-    });
-
-    manualConnectionId = await connectFakeProcessor(page.request, {
-      clearingAccountId: manualClearingAccountId,
-      feeAccountId: manualFeeAccountId,
-      webhookSecret: WEBHOOK_SECRET,
-    });
-    // The revenue/refund side of the mapping reuses the starter chart's own 4020/4090
-    // (`revenueAccountId`/`refundAccountId`, nominated once above) — only the
-    // clearing/fee pair is per-connection (D-103).
-    await configureSummarySalesPayoutSync(
-      page.request,
-      manualConnectionId,
-      [
-        { reportingCategory: 'charge', accountId: revenueAccountId },
-        { reportingCategory: 'fee', accountId: manualFeeAccountId },
-        { reportingCategory: 'refund', accountId: refundAccountId },
-      ],
-      true,
-    );
-  });
+  // One connection per processor per org (D-103, `processor_already_connected` -> 412), so the
+  // manual payout rides the connection the narrative already configured above rather than a
+  // second `fake` connection.
 
   await test.step('OB-237b: a manual payout is recorded as a visible skip, never posted', async () => {
     const manualExternalPayoutId = `po_manual_${randomUUID()}`;
@@ -467,16 +435,17 @@ test('a Stripe payout syncs to one grossed-up summary journal, reviewed and post
     // was handled; the payout sync it produced is a visible skip, not a swallowed failure.
     const result = await postFakeWebhook(
       page.request,
-      manualConnectionId,
+      connectionId,
       WEBHOOK_SECRET,
       manualPayoutEvent,
     );
     expect(result.status).toBe('processed');
 
-    const syncs = await listPayoutSyncs(page.request, manualConnectionId);
-    expect(syncs).toHaveLength(1);
-    const sync = syncs[0];
-    if (sync === undefined) throw new Error('Expected one payout sync.');
+    const syncs = await listPayoutSyncs(page.request, connectionId);
+    // The earlier automatic payout's sync, plus this manual payout's skip.
+    expect(syncs).toHaveLength(2);
+    const sync = syncs.find((candidate) => candidate.externalPayoutId === manualExternalPayoutId);
+    if (sync === undefined) throw new Error('Expected a payout sync for the manual payout.');
 
     expect(sync.externalPayoutId).toBe(manualExternalPayoutId);
     expect(sync.status).toBe('skipped');
@@ -486,9 +455,8 @@ test('a Stripe payout syncs to one grossed-up summary journal, reviewed and post
     );
     expect(sync.breakdown).toHaveLength(0);
 
-    // Nothing posted — this connection's own clearing account is untouched, and no
-    // summary journal exists for the manual payout.
-    const clearingLedger = await getGeneralLedger(page.request, manualClearingAccountId);
-    expect(clearingLedger.closing.balance).toBe('0');
+    // Nothing posted — the clearing account still holds only the automatic payout's net.
+    const clearingLedger = await getGeneralLedger(page.request, clearingAccountId);
+    expect(clearingLedger.closing.balance).toBe(NET_MINOR);
   });
 });

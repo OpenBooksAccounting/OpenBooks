@@ -125,12 +125,14 @@ test('a fixed asset is registered and its depreciation schedule computed, a recu
 
     // Nothing posts before a fiscal year exists (D-17) — the depreciation sweep,
     // the recurring-journal cycle, and the disposal journal below all need this.
+    // OB-269: register already created the current fiscal year's periods, so a 409 here means
+    // "already there" (the call stays for non-current years and older registrations).
     const fiscalYearResponse = await page.request.post('/v1/fiscal-years', {
       headers: { 'idempotency-key': randomUUID() },
       data: { fiscalYear },
     });
     expect(
-      fiscalYearResponse.ok(),
+      fiscalYearResponse.ok() || fiscalYearResponse.status() === 409,
       `POST /v1/fiscal-years → ${String(fiscalYearResponse.status())}`,
     ).toBeTruthy();
   });

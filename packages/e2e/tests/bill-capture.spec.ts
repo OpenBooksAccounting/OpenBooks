@@ -75,38 +75,27 @@ line: Consulting | 1 | 120000
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
-  });
-
-  await test.step('apply the starter chart, for the expense account the reviewed line will post to', async () => {
-    // D-23: a fresh org holds no accounts until this is opted into, so this is the wall
-    // between "registered" and "can pick an expense account in the review dialog".
-    await expect(page.getByText('This organization has no accounts yet.')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect(page.getByText('that is the whole chart')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Professional fees' })).toBeVisible();
+    // The landing page is Home (OB-267). Register applies the starter chart (OB-269), so the
+    // expense account the reviewed line posts to already exists.
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
   await test.step('add the vendor the bill is from, so extraction has a contact to match', async () => {
-    await page.getByRole('link', { name: 'Contacts' }).click();
-    await page.getByRole('button', { name: 'New contact' }).click();
+    await page.getByRole('link', { name: 'Vendors', exact: true }).click();
+    await page.getByRole('button', { name: 'New vendor' }).first().click();
 
     const dialog = page.getByRole('dialog', { name: 'New contact' });
-    await dialog.getByLabel('Name', { exact: true }).fill(VENDOR);
-    await dialog.getByLabel('Code').fill('VEND-101');
-    await dialog.getByLabel('Vendor').check();
+    await dialog.getByLabel(/^Name/).fill(VENDOR);
+    await dialog.getByLabel('Code', { exact: true }).fill('VEND-101');
+    await expect(dialog.getByLabel('Vendor', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
 
-    await expect(page.getByRole('cell', { name: VENDOR, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: VENDOR, exact: true })).toBeVisible();
   });
 
   await test.step('upload the bill for extraction', async () => {
     await page.getByRole('link', { name: 'Bill capture' }).click();
-    await expect(page.getByRole('heading', { name: 'Bill captures' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Bill capture', level: 1 })).toBeVisible();
 
     // The hidden native file input carries the accessible name — the visible "Upload a
     // bill" button only opens it — exactly the `setInputFiles`-on-`getByLabel` pattern
@@ -116,7 +105,7 @@ line: Consulting | 1 | 120000
     // The transient `extracting` state is deliberately not asserted. With
     // QUEUE_PROVIDER=in-process and the deterministic extraction provider (the e2e
     // defaults), the capture settles to `extracted` synchronously-fast inside the API
-    // process — the same event-loop turn — so 'Extracting…' is not reliably observable in
+    // process — the same event-loop turn — so 'Reading…' is not reliably observable in
     // the browser, which only refetches on the upload's success and on a filter change.
     // The next step reloads and asserts the settled 'Needs review' state; that is what
     // proves the capture was created, extracted and vendor-matched.
@@ -132,7 +121,7 @@ line: Consulting | 1 | 120000
 
     await expect(async () => {
       await page.reload();
-      await expect(page.getByRole('heading', { name: 'Bill captures' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Bill capture', level: 1 })).toBeVisible();
       await expect(matched.getByText('Needs review')).toBeVisible();
     }).toPass({ timeout: 15_000 });
   });
@@ -166,8 +155,8 @@ line: Consulting | 1 | 120000
   });
 
   await test.step('the draft bill exists in Purchases, unposted', async () => {
-    await page.getByRole('link', { name: 'Purchases', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Purchases' })).toBeVisible();
+    await page.getByRole('link', { name: 'Bills', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Bills', level: 1 })).toBeVisible();
 
     const row = page
       .getByRole('row')

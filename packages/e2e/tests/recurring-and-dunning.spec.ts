@@ -55,41 +55,29 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
-  });
-
-  await test.step('apply the starter chart, for the income account a template line will credit', async () => {
-    // D-23: a fresh org holds no accounts until this is opted into by hand, so this is the
-    // first wall between "registered" and "can build anything that names an account" — the
-    // recurring-invoice line below needs a revenue account to exist before it can pick one.
-    await expect(page.getByText('This organization has no accounts yet.')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect(page.getByText('that is the whole chart')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Service revenue' })).toBeVisible();
+    // The landing page is Home (OB-267). Register applies the starter chart (OB-269), so the
+    // income account a template line credits already exists.
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
   await test.step('add the customer the template bills, and the invoice each cycle will be for', async () => {
-    await page.getByRole('link', { name: 'Contacts' }).click();
-    await page.getByRole('button', { name: 'New contact' }).click();
+    await page.getByRole('link', { name: 'Customers', exact: true }).click();
+    await page.getByRole('button', { name: 'New customer' }).first().click();
 
     const dialog = page.getByRole('dialog', { name: 'New contact' });
-    await dialog.getByLabel('Name', { exact: true }).fill(CUSTOMER);
-    await dialog.getByLabel('Code').fill('CUST-101');
-    await dialog.getByLabel('Customer').check();
+    await dialog.getByLabel(/^Name/).fill(CUSTOMER);
+    await dialog.getByLabel('Code', { exact: true }).fill('CUST-101');
+    await expect(dialog.getByLabel('Customer', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
 
-    await expect(page.getByRole('cell', { name: CUSTOMER, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: CUSTOMER, exact: true })).toBeVisible();
   });
 
   await test.step('build a monthly recurring-invoice template, due today', async () => {
     await page.getByRole('link', { name: 'Recurring invoices' }).click();
-    await expect(page.getByRole('heading', { name: 'Recurring invoices' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recurring invoices', level: 1 })).toBeVisible();
 
-    await page.getByRole('button', { name: 'New recurring invoice' }).click();
+    await page.getByRole('button', { name: 'New recurring invoice' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'New recurring invoice' });
 
     // A unique prefix rather than the full name: the combobox renders the committed
@@ -98,7 +86,7 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
     // query is a prefix of the label, the same shape `cash-basis`/`month-of-books` use
     // when they type 'Northwind' for a longer contact name.
     await chooseInCombobox(page, 'Customer', 'Harbor');
-    await dialog.getByLabel('Name', { exact: true }).fill(TEMPLATE_NAME);
+    await dialog.getByLabel(/^Name/).fill(TEMPLATE_NAME);
     // Frequency defaults to monthly with an interval of 1 — exactly the cadence this
     // template wants (`vocabulary.ts`'s `cadenceLabel` renders that pair as "Monthly"), so
     // neither the Frequency nor the Every control is touched.
@@ -106,7 +94,7 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
     // `startDate` is create-only (`template-form.tsx`'s own reason: it seeds `nextRunDate`
     // once and the field is gone from then on), and today is the one value that makes the
     // first cycle due the moment the scheduler is asked to run it.
-    await dialog.getByLabel('Start date').fill(todayIso);
+    await dialog.getByLabel(/^Start date/).fill(todayIso);
 
     await dialog.getByLabel('Description, line 1').fill('Retainer services');
     await dialog.getByLabel('Quantity, line 1').fill('1');
@@ -166,32 +154,32 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
   });
 
   await test.step('build a dunning policy — a gentle reminder before the due date, a firmer chase after it', async () => {
-    await page.getByRole('link', { name: 'Dunning' }).click();
-    await expect(page.getByRole('heading', { name: 'Dunning' })).toBeVisible();
+    await page.getByRole('link', { name: 'Payment reminders' }).click();
+    await expect(page.getByRole('heading', { name: 'Payment reminders', level: 1 })).toBeVisible();
 
-    await page.getByRole('button', { name: 'New policy' }).click();
-    const dialog = page.getByRole('dialog', { name: 'New policy' });
+    await page.getByRole('button', { name: 'New reminder policy' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'New reminder policy' });
 
-    await dialog.getByLabel('Name').fill(POLICY_NAME);
+    await dialog.getByLabel(/^Name/).fill(POLICY_NAME);
 
-    // Stage 1: two days before the due date — `offsetDays` is signed and relative to it
+    // Reminder 1: two days before the due date — `offsetDays` is signed and relative to it
     // (`stage-editor.tsx`'s own hint: "Negative is before it, 0 is on it, positive is
     // after"), so a small negative number is the gentle nudge.
-    const stage1 = dialog.getByRole('listitem').filter({ hasText: 'Stage 1' });
-    await stage1.getByLabel('Send offset').fill('-2');
-    await stage1.getByLabel('Subject').fill('Friendly reminder — invoice due soon');
+    const stage1 = dialog.getByRole('listitem').filter({ hasText: 'Reminder 1' });
+    await stage1.getByLabel(/^Days from due date/).fill('-2');
+    await stage1.getByLabel(/^Subject/).fill('Friendly reminder — invoice due soon');
     await stage1
-      .getByLabel('Body')
+      .getByLabel(/^Body/)
       .fill('This is a friendly reminder that your invoice is due soon. Thank you.');
 
-    // Stage 2: ten days after the due date, firmer, and carrying a late fee this rung is the
+    // Reminder 2: ten days after the due date, firmer, and carrying a late fee this rung is the
     // one the policy escalates to.
-    await dialog.getByRole('button', { name: 'Add stage' }).click();
-    const stage2 = dialog.getByRole('listitem').filter({ hasText: 'Stage 2' });
-    await stage2.getByLabel('Send offset').fill('10');
-    await stage2.getByLabel('Subject').fill('Second notice — payment overdue');
+    await dialog.getByRole('button', { name: 'Add reminder' }).click();
+    const stage2 = dialog.getByRole('listitem').filter({ hasText: 'Reminder 2' });
+    await stage2.getByLabel(/^Days from due date/).fill('10');
+    await stage2.getByLabel(/^Subject/).fill('Second notice — payment overdue');
     await stage2
-      .getByLabel('Body')
+      .getByLabel(/^Body/)
       .fill('Your invoice is now overdue. Please arrange payment as soon as possible.');
     await stage2.getByLabel('Late fee').fill('25.00');
 
@@ -200,7 +188,7 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
     const row = page
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: POLICY_NAME, exact: true }) });
-    await expect(row.getByText('2 stages', { exact: true })).toBeVisible();
+    await expect(row.getByText('2 reminders', { exact: true })).toBeVisible();
     await expect(row.getByText('Active', { exact: true })).toBeVisible();
   });
 });

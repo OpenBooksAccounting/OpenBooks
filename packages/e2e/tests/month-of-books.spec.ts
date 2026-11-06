@@ -5,8 +5,10 @@ import {
   chooseInCombobox,
   currentMonth,
   newRegistration,
+  postDraft,
   reportDate,
   rowIn,
+  shown,
 } from './support/books';
 
 /**
@@ -84,45 +86,31 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
     // Signed in and scoped to the new org: the shell only renders primary navigation once
     // `GET /v1/auth/me` answers with an active org (src/App.tsx).
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
+    // The landing page is Home (OB-267), not the chart.
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
-  await test.step('apply the starter chart of accounts', async () => {
-    // D-23 keeps the starter chart opt-in, and the register form cannot offer it —
-    // `GET /v1/chart-templates` is org-scoped, and the org does not exist yet when that
-    // form is filled in. So a new org arrives with no accounts at all, and says so.
-    await expect(page.getByText('This organization has no accounts yet.')).toBeVisible();
+  await test.step('the starter chart and this year’s periods arrive with the organization', async () => {
+    // OB-269: register applies the general small-business chart and creates the current
+    // fiscal year's periods in the same transaction, so a new org can post on day one —
+    // the two walls this step used to climb (an opt-in chart, D-23; explicit period
+    // generation, D-17) are no longer the owner's first screens.
+    await page.getByRole('link', { name: 'Chart of accounts' }).click();
+    await expect(page.getByRole('cell', { name: /^Business checking/ })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect(page.getByText('that is the whole chart')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Business checking' })).toBeVisible();
-  });
-
-  await test.step('generate the fiscal year — nothing can be posted before this', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('link', { name: 'Company settings' }).click();
     const periods = page.getByRole('region', { name: 'Fiscal periods' });
-
-    // D-17: generation is explicit and never implicit, so `journals.period_id` being NOT
-    // NULL means a fresh org can record nothing at all. This is the first wall a real user
-    // hits, which is why it is part of B1 and not a setup detail.
-    await expect(periods.getByText('This organization cannot record anything yet')).toBeVisible();
-
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByText('Generated 12 periods')).toBeVisible();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
+    await expect(periods.getByRole('cell', { name: month.periodName, exact: true })).toBeVisible();
   });
 
   await test.step('add a reporting dimension and a value on it', async () => {
     const dimensions = page.getByRole('region', { name: 'Dimensions' });
-    await dimensions.getByRole('button', { name: 'New axis' }).click();
+    await dimensions.getByRole('button', { name: 'New dimension' }).click();
 
-    const axisDialog = page.getByRole('dialog', { name: 'New axis' });
+    const axisDialog = page.getByRole('dialog', { name: 'New dimension' });
     await axisDialog.getByLabel('Code').fill('DEPT');
     await axisDialog.getByLabel('Name').fill(DEPARTMENT);
-    await axisDialog.getByRole('button', { name: 'Create axis' }).click();
+    await axisDialog.getByRole('button', { name: 'Create dimension' }).click();
 
     await expect(dimensions.getByRole('cell', { name: 'DEPT' })).toBeVisible();
 
@@ -143,20 +131,23 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
   });
 
   await test.step('add the customer the first entry names', async () => {
-    await page.getByRole('link', { name: 'Contacts' }).click();
-    await page.getByRole('button', { name: 'New contact' }).click();
+    // Contacts split into Customers and Vendors in the nav (OB-267/OB-275); the dialog is
+    // still "New contact", but opened from the Customers screen it arrives with the
+    // customer role already ticked.
+    await page.getByRole('link', { name: 'Customers', exact: true }).click();
+    await page.getByRole('button', { name: 'New customer' }).first().click();
 
     const dialog = page.getByRole('dialog', { name: 'New contact' });
-    await dialog.getByLabel('Name', { exact: true }).fill(CUSTOMER);
-    await dialog.getByLabel('Code').fill('CUST-001');
-    await dialog.getByLabel('Customer').check();
+    await dialog.getByLabel(/^Name/).fill(CUSTOMER);
+    await dialog.getByLabel('Code', { exact: true }).fill('CUST-001');
+    await expect(dialog.getByLabel('Customer', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
 
-    await expect(page.getByRole('cell', { name: CUSTOMER, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: CUSTOMER, exact: true })).toBeVisible();
   });
 
   await test.step('draft the first entry, save it, and post it', async () => {
-    await page.getByRole('link', { name: 'Journal entry' }).click();
+    await page.goto('/journal-entry');
     await page.getByRole('button', { name: 'New entry' }).click();
 
     const draft = page.getByRole('region', { name: 'Journal entry draft' });
@@ -180,10 +171,10 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
     await draft.getByRole('button', { name: 'Save draft' }).click();
     await expect(draft.getByText('All changes saved')).toBeVisible();
 
-    await draft.getByRole('button', { name: 'Post entry' }).click();
+    await postDraft(page, draft);
 
     const posted = page.getByRole('region', { name: 'Posted journal entry' });
-    await expect(posted.getByText('Posted to the ledger')).toBeVisible();
+    await expect(posted.getByText('Posted', { exact: true })).toBeVisible();
     await expect(posted.getByRole('cell', { name: CUSTOMER })).toBeVisible();
     await expect(posted.getByRole('cell', { name: DEPARTMENT_VALUE })).toBeVisible();
   });
@@ -210,7 +201,8 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
 
   await test.step('reverse it — the only correction an append-only ledger has', async () => {
     const posted = page.getByRole('region', { name: 'Posted journal entry' });
-    await posted.getByRole('button', { name: 'Reverse entry' }).click();
+    await posted.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: /^Reverse entry/ }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Reverse this entry' });
     await dialog.getByLabel('Reversal date').fill(month.day(20));
@@ -219,8 +211,10 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
 
     // Both entries exist afterwards. Nothing was edited and nothing was deleted, because
     // the app user holds no UPDATE or DELETE on `journals` at all (A6, D-02).
-    await expect(posted.getByText('This entry reverses another')).toBeVisible();
-    await expect(posted.getByText('Both entries remain in the books')).toBeVisible();
+    await expect(posted.getByText('Reversal', { exact: true })).toBeVisible();
+    await expect(
+      posted.getByText('This entry reverses an earlier one. Both stay in the books.'),
+    ).toBeVisible();
   });
 
   await test.step('close the month, and find it closed', async () => {
@@ -245,7 +239,7 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
   await test.step('a closed month refuses the next entry, by name', async () => {
     // The point of closing. Asserted here rather than assumed, because a Close button that
     // only recoloured a pill would pass every screen test written against it.
-    await page.getByRole('link', { name: 'Journal entry' }).click();
+    await page.goto('/journal-entry');
     await page.getByRole('button', { name: 'New entry' }).click();
 
     const draft = page.getByRole('region', { name: 'Journal entry draft' });
@@ -254,7 +248,7 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
     await page.getByLabel('Debit, line 1').fill(RENT);
     await chooseInCombobox(page, 'Account, line 2', '1010');
     await page.getByLabel('Credit, line 2').fill(RENT);
-    await draft.getByRole('button', { name: 'Post entry' }).click();
+    await postDraft(page, draft);
 
     const refusal = draft.getByRole('alert');
     await expect(refusal).toContainText('Not possible right now');
@@ -262,13 +256,19 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
     await expect(refusal).toContainText('is closed');
 
     // Discarded, so the books this run leaves behind hold no half-finished work.
-    await draft.getByRole('button', { name: 'Discard' }).click();
-    await page.getByRole('button', { name: 'Discard draft' }).click();
+    await draft.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: /^Discard draft/ }).click();
+    await page
+      .getByRole('dialog', { name: 'Discard this draft?' })
+      .getByRole('button', { name: 'Discard draft' })
+      .click();
   });
 
   await test.step('the trial balance balances, and the reversed account stands at zero', async () => {
-    await page.getByRole('link', { name: 'Reports' }).click();
-    await reportDate(page, 'As at').fill(month.lastDay);
+    await page.getByRole('link', { name: 'Reports', exact: true }).click();
+    // Reports opens on this month's profit and loss (OB-285), so pick the trial balance.
+    await page.getByRole('button', { name: 'Trial balance' }).click();
+    await reportDate(page, 'As of').fill(month.lastDay);
 
     const table = page.getByRole('table', { name: 'Trial balance' });
     /**
@@ -283,27 +283,27 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
 
     // `balance` on this report is always debits − credits, whatever the account's normal
     // balance is, which is why revenue reads negative here and positive on the P&L.
-    await expect(row('1010').locator('td').nth(2)).toHaveText(CASH);
-    await expect(row('4020').locator('td').nth(2)).toHaveText(`-${CONSULTING}`);
-    await expect(row('6080').locator('td').nth(2)).toHaveText(RENT);
+    await expect(row('1010').locator('td').nth(2)).toHaveText(shown(CASH));
+    await expect(row('4020').locator('td').nth(2)).toHaveText(shown(`-${CONSULTING}`));
+    await expect(row('6080').locator('td').nth(2)).toHaveText(shown(RENT));
 
     // The correction, netted: both sides visible, the account at zero. A deleted entry
     // would have left no trace of either.
     const supplies = row('6060');
-    await expect(supplies.locator('td').nth(0)).toHaveText(SUPPLIES);
-    await expect(supplies.locator('td').nth(1)).toHaveText(SUPPLIES);
-    await expect(supplies.locator('td').nth(2)).toHaveText(ZERO);
+    await expect(supplies.locator('td').nth(0)).toHaveText(shown(SUPPLIES));
+    await expect(supplies.locator('td').nth(1)).toHaveText(shown(SUPPLIES));
+    await expect(supplies.locator('td').nth(2)).toHaveText(shown(ZERO));
 
     const totals = table.locator('tfoot tr').first();
-    await expect(totals.locator('td').nth(0)).toHaveText(TOTAL_SIDE);
-    await expect(totals.locator('td').nth(1)).toHaveText(TOTAL_SIDE);
+    await expect(totals.locator('td').nth(0)).toHaveText(shown(TOTAL_SIDE));
+    await expect(totals.locator('td').nth(1)).toHaveText(shown(TOTAL_SIDE));
     // Last cell of the row: the difference sits under the Balance column, behind two empty
     // cells where the debit and credit totals are.
     await expect(
       rowIn(table, /^Difference$/)
         .locator('td')
         .last(),
-    ).toHaveText(ZERO);
+    ).toHaveText(shown(ZERO));
   });
 
   await test.step('the profit and loss shows the income the entries imply', async () => {
@@ -320,28 +320,28 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
       rowIn(revenue, /^Total revenue$/)
         .locator('td')
         .first(),
-    ).toHaveText(CONSULTING);
+    ).toHaveText(shown(CONSULTING));
     // 400.00 and not 650.00: the reversal took the office supplies back out.
     await expect(
       rowIn(expenses, /^Total expenses$/)
         .locator('td')
         .first(),
-    ).toHaveText(RENT);
+    ).toHaveText(shown(RENT));
     await expect(
       rowIn(page.getByRole('table', { name: 'Result' }), /^Net income$/).locator('td'),
-    ).toHaveText(NET_INCOME);
+    ).toHaveText(shown(NET_INCOME));
   });
 
   await test.step('the balance sheet foots, without a closing journal', async () => {
     await page.getByRole('button', { name: 'Balance sheet' }).click();
-    await reportDate(page, 'As at').fill(month.lastDay);
+    await reportDate(page, 'As of').fill(month.lastDay);
 
     const assets = page.getByRole('table', { name: 'Assets' });
     await expect(
       rowIn(assets, /^Total assets$/)
         .locator('td')
         .first(),
-    ).toHaveText(CASH);
+    ).toHaveText(shown(CASH));
 
     /**
      * D-20's identity, and it is two derived lines rather than one:
@@ -354,13 +354,17 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
      * is the tie between the two statements (B2).
      */
     const footing = page.getByRole('table', { name: 'Footing' });
-    await expect(rowIn(footing, /^Total liabilities$/).locator('td')).toHaveText(ZERO);
-    await expect(rowIn(footing, /^Total equity accounts$/).locator('td')).toHaveText(ZERO);
-    await expect(rowIn(footing, /^Prior-year earnings/).locator('td')).toHaveText(ZERO);
-    await expect(rowIn(footing, /^Current-year earnings/).locator('td')).toHaveText(NET_INCOME);
-    await expect(rowIn(footing, /^Total liabilities and equity$/).locator('td')).toHaveText(CASH);
-    await expect(rowIn(footing, /^Total assets$/).locator('td')).toHaveText(CASH);
-    await expect(rowIn(footing, /^Difference/).locator('td')).toHaveText(ZERO);
+    await expect(rowIn(footing, /^Total liabilities$/).locator('td')).toHaveText(shown(ZERO));
+    await expect(rowIn(footing, /^Total equity accounts$/).locator('td')).toHaveText(shown(ZERO));
+    await expect(rowIn(footing, /^Prior-year earnings/).locator('td')).toHaveText(shown(ZERO));
+    await expect(rowIn(footing, /^Current-year earnings/).locator('td')).toHaveText(
+      shown(NET_INCOME),
+    );
+    await expect(rowIn(footing, /^Total liabilities and equity$/).locator('td')).toHaveText(
+      shown(CASH),
+    );
+    await expect(rowIn(footing, /^Total assets$/).locator('td')).toHaveText(shown(CASH));
+    await expect(rowIn(footing, /^Difference/).locator('td')).toHaveText(shown(ZERO));
   });
 
   await test.step('drill through to the general ledger, where opening + movement = closing', async () => {
@@ -381,17 +385,17 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
       rowIn(balances, /^Opening$/)
         .locator('td')
         .nth(2),
-    ).toHaveText(ZERO);
+    ).toHaveText(shown(ZERO));
     await expect(
       rowIn(balances, /^Movement$/)
         .locator('td')
         .nth(2),
-    ).toHaveText(CASH);
+    ).toHaveText(shown(CASH));
     await expect(
       rowIn(balances, /^Closing$/)
         .locator('td')
         .nth(2),
-    ).toHaveText(CASH);
+    ).toHaveText(shown(CASH));
 
     // One line per journal that touched the account: the consulting fee, the rent, the
     // supplies, and the reversal of the supplies.
@@ -412,6 +416,7 @@ interface SimpleEntry {
  * the one carrying a contact and a tag; the rest differ only in their figures.
  */
 async function postSimpleEntry(page: Page, entry: SimpleEntry): Promise<void> {
+  await page.goto('/journal-entry');
   await page.getByRole('button', { name: 'New entry' }).click();
 
   const draft = page.getByRole('region', { name: 'Journal entry draft' });
@@ -423,8 +428,8 @@ async function postSimpleEntry(page: Page, entry: SimpleEntry): Promise<void> {
   await chooseInCombobox(page, 'Account, line 2', entry.creditAccount);
   await page.getByLabel('Credit, line 2').fill(entry.amount);
 
-  await draft.getByRole('button', { name: 'Post entry' }).click();
+  await postDraft(page, draft);
 
   const posted = page.getByRole('region', { name: 'Posted journal entry' });
-  await expect(posted.getByText('Posted to the ledger')).toBeVisible();
+  await expect(posted.getByText('Posted', { exact: true })).toBeVisible();
 }

@@ -1,7 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { chooseInCombobox, currentMonth, newRegistration, reportDate } from './support/books';
+import {
+  chooseInCombobox,
+  currentMonth,
+  newRegistration,
+  postDraft,
+  reportDate,
+} from './support/books';
 
 /**
  * Initiative R (D-125) — the mobile smoke narrative, and the only spec that runs in the
@@ -61,15 +67,22 @@ async function expectNoHorizontalScroll(page: Page): Promise<void> {
         documentElement: { clientWidth: number };
         querySelectorAll: (s: string) => Iterable<El>;
       };
-      getComputedStyle: (el: El) => { overflowX: string };
+      getComputedStyle: (el: El) => { overflowX: string; position: string };
     };
     const width = g.document.documentElement.clientWidth;
     let worst = 0;
     for (const el of g.document.querySelectorAll('body *')) {
       const over = el.getBoundingClientRect().right - width;
       if (over <= 1) continue;
-      let contained = false;
-      for (let a = el.parentElement; a !== null; a = a.parentElement) {
+      // A fixed element (the toast stack, an open drawer) is laid out against the viewport and
+      // adds nothing to the page's scrollable width, though a toast sliding in momentarily
+      // pokes past the right edge.
+      let contained = g.getComputedStyle(el).position === 'fixed';
+      for (let a = el.parentElement; a !== null && !contained; a = a.parentElement) {
+        if (g.getComputedStyle(a).position === 'fixed') {
+          contained = true;
+          break;
+        }
         const ox = g.getComputedStyle(a).overflowX;
         if (ox === 'auto' || ox === 'scroll' || ox === 'hidden') {
           contained = true;
@@ -101,7 +114,8 @@ test('the responsive shell keeps a set of books on a phone-sized viewport', asyn
     // the static Primary sidebar is hidden below md, so the desktop suite's
     // `navigation, name: Primary` visibility check would fail — this is what replaces it.
     await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
+    // The landing page is Home (OB-267).
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
     await expectNoHorizontalScroll(page);
   });
 
@@ -116,24 +130,20 @@ test('the responsive shell keeps a set of books on a phone-sized viewport', asyn
     await expect(drawer).toBeHidden();
   });
 
-  await test.step('apply the starter chart (no navigation — it is the landing screen)', async () => {
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.getByRole('cell', { name: 'Business checking' })).toBeVisible();
-    await expectNoHorizontalScroll(page);
-  });
-
-  await test.step('generate the fiscal year, reached through the drawer', async () => {
+  await test.step('the starter chart and this year’s periods came with the org, reached through the drawer', async () => {
+    // OB-269: register applies the starter chart and creates the current fiscal year, so there
+    // is nothing to set up before posting.
     await navigateVia(page, 'Settings');
     const periods = page.getByRole('region', { name: 'Fiscal periods' });
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
+    await expect(periods.getByRole('cell', { name: month.periodName, exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
   });
 
   await test.step('post a journal, reached through the drawer', async () => {
-    await navigateVia(page, 'Journal entry');
+    await navigateVia(page, 'Journal entries');
+    // "New journal entry" on the posted list leads to the drafts page, whose "New entry"
+    // opens the editor.
+    await page.getByRole('button', { name: 'New journal entry' }).first().click();
     await page.getByRole('button', { name: 'New entry' }).click();
 
     const draft = page.getByRole('region', { name: 'Journal entry draft' });
@@ -147,16 +157,21 @@ test('the responsive shell keeps a set of books on a phone-sized viewport', asyn
     await chooseInCombobox(page, 'Account, line 2', '4020');
     await page.getByLabel('Credit, line 2').fill(AMOUNT);
 
-    await draft.getByRole('button', { name: 'Post entry' }).click();
+    await postDraft(page, draft);
 
     const posted = page.getByRole('region', { name: 'Posted journal entry' });
-    await expect(posted.getByText('Posted to the ledger')).toBeVisible();
+    await expect(posted.getByText('Posted', { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
   });
 
   await test.step('read the trial balance, reached through the drawer', async () => {
     await navigateVia(page, 'Reports');
-    await reportDate(page, 'As at').fill(month.lastDay);
+    // Reports opens on this month's profit and loss (OB-285). At phone width the report
+    // switcher is a select and the filters sit behind a "Filters" button.
+    await page.getByRole('combobox', { name: 'Report', exact: true }).click();
+    await page.getByRole('option', { name: 'Trial balance', exact: true }).click();
+    await page.getByRole('button', { name: 'Filters' }).click();
+    await reportDate(page, 'As of').fill(month.lastDay);
 
     const table = page.getByRole('table', { name: 'Trial balance' });
     const row = (code: string): ReturnType<Page['locator']> =>
@@ -165,8 +180,8 @@ test('the responsive shell keeps a set of books on a phone-sized viewport', asyn
     // `balance` is debits − credits whatever the account's normal side, so cash reads
     // positive and revenue negative — the same figures the desktop narrative reads, proving
     // the report is correct and legible at phone width, not merely present.
-    await expect(row('1010').locator('td').nth(2)).toHaveText(AMOUNT);
-    await expect(row('4020').locator('td').nth(2)).toHaveText(`-${AMOUNT}`);
+    await expect(row('1010').locator('td').nth(2)).toHaveText('$1,500.00');
+    await expect(row('4020').locator('td').nth(2)).toHaveText('-$1,500.00');
 
     // The report is wider than 390px; the body still does not scroll sideways — the table
     // scrolls inside its own wrapper (D-123).

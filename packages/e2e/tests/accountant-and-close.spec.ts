@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
-import { chooseInCombobox, currentMonth, newRegistration } from './support/books';
+import { chooseInCombobox, currentMonth, newRegistration, postDraft } from './support/books';
 
 /**
  * The accountant-access-and-close narrative (OB-199, initiative P; ROADMAP D-26, D-96,
@@ -52,21 +52,15 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
     await page.getByRole('button', { name: 'Create account' }).click();
 
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible();
+    // The landing page is Home (OB-267).
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   });
 
-  await test.step('apply the starter chart of accounts', async () => {
-    await page.getByRole('button', { name: 'Apply a starter chart' }).click();
-    await page.getByRole('radio', { name: /General small business/ }).check();
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.getByRole('cell', { name: 'Business checking' })).toBeVisible();
-  });
-
-  await test.step('generate the fiscal year — the period the close below locks', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
+  await test.step('open Settings — the starter chart and this year’s periods came with the organization', async () => {
+    // OB-269: register applies the chart and creates the current fiscal year's periods.
+    await page.getByRole('link', { name: 'Company settings' }).click();
     const periods = page.getByRole('region', { name: 'Fiscal periods' });
-    await periods.getByRole('button', { name: 'Generate 12 periods' }).click();
-    await expect(periods.getByRole('cell', { name: month.periodName })).toBeVisible();
+    await expect(periods.getByRole('cell', { name: month.periodName, exact: true })).toBeVisible();
   });
 
   await test.step('grant an accountant — invite someone and assign the Accountant role', async () => {
@@ -84,20 +78,20 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
     // Confirmation is the issued-invitation notice — "Invitation sent" if the install can
     // deliver mail, "Invitation created — no message went out" if it is running the log
     // provider (`members.tsx`'s own words); either way the title starts the same. Then
-    // the invitations table, whose Role column renders `invitation.roleCode`
-    // (`members.tsx`), the seeded role's code rather than its display name, so the row
-    // reads the lower-case "accountant".
-    await expect(page.getByText(/^Invitation (sent|created)/)).toBeVisible();
+    // the invitations table, whose Role column shows the role's display name "Accountant"
+    // (OB-288; it used to print the seeded role code in lower case). The notice text appears
+    // in both a toast and the inline notice, hence `.first()` above.
+    await expect(page.getByText(/^Invitation (sent|created)/).first()).toBeVisible();
 
     const invites = page.getByRole('table', { name: 'Invitations' });
     const inviteRow = invites
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: accountantEmail, exact: true }) });
-    await expect(inviteRow.getByText('accountant', { exact: true })).toBeVisible();
+    await expect(inviteRow.getByText('Accountant', { exact: true })).toBeVisible();
   });
 
   await test.step('post an adjusting entry — Depreciation expense against Accumulated depreciation', async () => {
-    await page.getByRole('link', { name: 'Journal entry' }).click();
+    await page.goto('/journal-entry');
     await page.getByRole('button', { name: 'New entry' }).click();
 
     const draft = page.getByRole('region', { name: 'Journal entry draft' });
@@ -115,14 +109,14 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
     await draft.getByLabel('Credit, line 2').fill(AMOUNT);
 
     await draft.getByRole('button', { name: 'Save draft' }).click();
-    await draft.getByRole('button', { name: 'Post entry' }).click();
+    await postDraft(page, draft);
 
     const posted = page.getByRole('region', { name: 'Posted journal entry' });
-    await expect(posted.getByText('Posted to the ledger')).toBeVisible();
+    await expect(posted.getByText('Posted', { exact: true })).toBeVisible();
   });
 
   await test.step('the audit trail shows the entry, flagged as adjusting', async () => {
-    await page.getByRole('link', { name: 'Reports' }).click();
+    await page.getByRole('link', { name: 'Reports', exact: true }).click();
     await page
       .getByRole('group', { name: 'Report' })
       .getByRole('button', { name: 'Audit' })
@@ -140,7 +134,7 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
   });
 
   await test.step('run the close checklist and close the period with a sign-off note', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('link', { name: 'Company settings' }).click();
     const periods = page.getByRole('region', { name: 'Fiscal periods' });
     const periodRow = periods
       .getByRole('row')
@@ -162,8 +156,8 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
     }
     // The third — "prior period is closed" — is a pure calendar lookup
     // (`selectPriorPeriod`): the immediately preceding month's row, regardless of which
-    // `POST /v1/fiscal-years` call generated it. "Generate 12 periods" makes the whole
-    // fiscal year at once, so unless this happens to run in the org's fiscal-year-start
+    // `POST /v1/fiscal-years` call generated it. Register creates the whole fiscal year
+    // at once (OB-269), so unless this happens to run in the org's fiscal-year-start
     // month (no prior row exists yet — a pass by the "nothing to check" branch), the
     // previous calendar month is sitting there Open and this reads a warning. Either way
     // is D-97's point: a warning here is exactly what the sign-off below is for, so this
@@ -173,7 +167,7 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
       closeDialog.getByRole('listitem').filter({ hasText: 'Prior fiscal period is closed' }),
     ).toBeVisible();
 
-    await closeDialog.getByLabel('Sign-off note (optional)').fill('Depreciation posted; reviewed.');
+    await closeDialog.getByLabel('Sign-off note').fill('Depreciation posted; reviewed.');
     await closeDialog.getByRole('button', { name: 'Close period' }).click();
 
     await expect(periodRow.getByText('Closed', { exact: true })).toBeVisible();
@@ -181,7 +175,7 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
 
   await test.step('render a statement package for the closed period', async () => {
     await page.getByRole('link', { name: 'Statement packages' }).click();
-    await expect(page.getByRole('heading', { name: 'Statement packages' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Statement packages', level: 1 })).toBeVisible();
 
     await page.getByLabel('Period start').fill(month.firstDay);
     await page.getByLabel('Period end').fill(month.lastDay);
@@ -194,7 +188,7 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
   });
 
   await test.step('reopen the period with a reason', async () => {
-    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('link', { name: 'Company settings' }).click();
     const periods = page.getByRole('region', { name: 'Fiscal periods' });
     const periodRow = periods
       .getByRole('row')
@@ -203,16 +197,14 @@ test('an owner grants an accountant, who could then adjust, close, report on, an
     await periodRow.getByRole('button', { name: 'Reopen' }).click();
 
     const reopenDialog = page.getByRole('dialog', { name: `Reopen ${month.periodName}` });
-    await reopenDialog
-      .getByLabel('Reason (optional)')
-      .fill('Client requested a correction before filing.');
+    await reopenDialog.getByLabel(/^Reason/).fill('Client requested a correction before filing.');
     await reopenDialog.getByRole('button', { name: 'Reopen period' }).click();
 
     await expect(periodRow.getByText('Open', { exact: true })).toBeVisible();
   });
 
   await test.step('the audit trail now also shows the close and the reopen', async () => {
-    await page.getByRole('link', { name: 'Reports' }).click();
+    await page.getByRole('link', { name: 'Reports', exact: true }).click();
     await page
       .getByRole('group', { name: 'Report' })
       .getByRole('button', { name: 'Audit' })

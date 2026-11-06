@@ -209,12 +209,14 @@ test('a purchase order converts into a bill, an estimate converts into an invoic
     // applying it (`chart-templates.ts`'s `controlAccountCodes`) — nothing
     // else here has to set either up. Nothing posts before a fiscal year
     // exists (D-17), which every approval below needs.
+    // OB-269: register already created the current fiscal year's periods, so a 409 here means
+    // "already there" (the call stays for non-current years and older registrations).
     const fiscalYearResponse = await page.request.post('/v1/fiscal-years', {
       headers: { 'idempotency-key': randomUUID() },
       data: { fiscalYear },
     });
     expect(
-      fiscalYearResponse.ok(),
+      fiscalYearResponse.ok() || fiscalYearResponse.status() === 409,
       `POST /v1/fiscal-years → ${String(fiscalYearResponse.status())}`,
     ).toBeTruthy();
   });
