@@ -3,10 +3,18 @@ import type { ChangeEvent, FormEvent, ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 
 import { newIdempotencyKey, presentApiError } from '../../api';
-import { Button, ErrorBanner, Field, FieldLabel, TextInput } from '../../components';
+import {
+  Button,
+  ConfirmDialog,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  TextInput,
+  useToast,
+} from '../../components';
 import { fetchBranding, patchBranding, uploadBrandingLogo } from './branding-client';
 import type { OrgBranding, UpdateOrgBrandingRequest } from './branding-client';
-import { Notice, SettingsSection } from './section';
+import { SettingsSection } from './section';
 
 /**
  * Branding — the letterhead an org's invoices are printed under (OB-131, Phase 1, S4).
@@ -35,9 +43,9 @@ import { Notice, SettingsSection } from './section';
  */
 const BRANDING_QUERY_KEY = ['settings', 'branding'] as const;
 
-// An example of the value this field accepts — a hex colour is exactly what the org
+// An example of the value this field accepts — a hex color is exactly what the org
 // types here — shown in the hint and placeholder. Not a themed style literal (it never
-// colours anything in the UI), so the token rule (D-24) does not apply to it.
+// colors anything in the UI), so the token rule (D-24) does not apply to it.
 // eslint-disable-next-line openbooks/no-raw-color -- example text for a hex input, not a style
 const BRAND_COLOR_EXAMPLE = '#1a1a1a';
 
@@ -119,6 +127,8 @@ function buildBrandingPatch(
 
 export function BrandingSection(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
 
   const branding = useQuery({ queryKey: BRANDING_QUERY_KEY, queryFn: fetchBranding });
 
@@ -148,6 +158,7 @@ export function BrandingSection(): ReactElement {
     }) => patchBranding(variables.patch, variables.idempotencyKey),
     onSuccess: (updated) => {
       queryClient.setQueryData(BRANDING_QUERY_KEY, updated);
+      toast.success('Branding saved');
     },
   });
 
@@ -156,6 +167,7 @@ export function BrandingSection(): ReactElement {
       uploadBrandingLogo(variables.file, variables.idempotencyKey),
     onSuccess: (updated) => {
       queryClient.setQueryData(BRANDING_QUERY_KEY, updated);
+      toast.success('Logo uploaded');
       setLogoFile(null);
       setLogoPreviewUrl((previous) => {
         if (previous !== null) URL.revokeObjectURL(previous);
@@ -169,6 +181,7 @@ export function BrandingSection(): ReactElement {
       patchBranding({ logoStorageKey: null }, idempotencyKey),
     onSuccess: (updated) => {
       queryClient.setQueryData(BRANDING_QUERY_KEY, updated);
+      toast.success('Logo removed');
     },
   });
 
@@ -202,12 +215,13 @@ export function BrandingSection(): ReactElement {
 
   return (
     <SettingsSection
+      id="branding"
+      group="Sales and purchases"
       title="Branding"
       description={
         <>
-          The letterhead every invoice is printed and hosted under — the org&rsquo;s name, address,
-          contact details, accent colour and logo. Changes here are not retroactive: a sent invoice
-          keeps the letterhead it was sent with, frozen at send time.
+          The name, address, color and logo on your invoices. Invoices already sent keep the
+          letterhead they went out with.
         </>
       }
     >
@@ -224,8 +238,9 @@ export function BrandingSection(): ReactElement {
 
       {branding.data !== undefined && state !== null && (
         <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <h3 className="text-sm font-semibold text-text">Identity</h3>
           <div className="flex flex-wrap gap-4">
-            <Field className="min-w-64 flex-1" error={fieldErrors['displayName']}>
+            <Field required className="min-w-64 flex-1" error={fieldErrors['displayName']}>
               <FieldLabel>Display name</FieldLabel>
               <TextInput
                 value={state.displayName}
@@ -236,7 +251,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-48 flex-1" error={fieldErrors['taxNumber']} hint="Optional.">
+            <Field className="min-w-48 flex-1" error={fieldErrors['taxNumber']}>
               <FieldLabel>Tax number</FieldLabel>
               <TextInput
                 value={state.taxNumber}
@@ -248,8 +263,9 @@ export function BrandingSection(): ReactElement {
             </Field>
           </div>
 
+          <h3 className="text-sm font-semibold text-text">Address</h3>
           <div className="flex flex-wrap gap-4">
-            <Field className="min-w-64 flex-1" error={fieldErrors['addressLine1']} hint="Optional.">
+            <Field className="min-w-64 flex-1" error={fieldErrors['addressLine1']}>
               <FieldLabel>Address line 1</FieldLabel>
               <TextInput
                 value={state.addressLine1}
@@ -260,7 +276,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-64 flex-1" error={fieldErrors['addressLine2']} hint="Optional.">
+            <Field className="min-w-64 flex-1" error={fieldErrors['addressLine2']}>
               <FieldLabel>Address line 2</FieldLabel>
               <TextInput
                 value={state.addressLine2}
@@ -273,7 +289,7 @@ export function BrandingSection(): ReactElement {
           </div>
 
           <div className="flex flex-wrap gap-4">
-            <Field className="min-w-40 flex-1" error={fieldErrors['city']} hint="Optional.">
+            <Field className="min-w-40 flex-1" error={fieldErrors['city']}>
               <FieldLabel>City</FieldLabel>
               <TextInput
                 value={state.city}
@@ -284,7 +300,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-40 flex-1" error={fieldErrors['region']} hint="Optional.">
+            <Field className="min-w-40 flex-1" error={fieldErrors['region']}>
               <FieldLabel>Region</FieldLabel>
               <TextInput
                 value={state.region}
@@ -295,7 +311,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-32 flex-1" error={fieldErrors['postalCode']} hint="Optional.">
+            <Field className="min-w-32 flex-1" error={fieldErrors['postalCode']}>
               <FieldLabel>Postal code</FieldLabel>
               <TextInput
                 value={state.postalCode}
@@ -306,7 +322,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-40 flex-1" error={fieldErrors['country']} hint="Optional.">
+            <Field className="min-w-40 flex-1" error={fieldErrors['country']}>
               <FieldLabel>Country</FieldLabel>
               <TextInput
                 value={state.country}
@@ -318,8 +334,9 @@ export function BrandingSection(): ReactElement {
             </Field>
           </div>
 
+          <h3 className="text-sm font-semibold text-text">Contact</h3>
           <div className="flex flex-wrap gap-4">
-            <Field className="min-w-64 flex-1" error={fieldErrors['email']} hint="Optional.">
+            <Field className="min-w-64 flex-1" error={fieldErrors['email']}>
               <FieldLabel>Email</FieldLabel>
               <TextInput
                 type="email"
@@ -331,7 +348,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-48 flex-1" error={fieldErrors['phone']} hint="Optional.">
+            <Field className="min-w-48 flex-1" error={fieldErrors['phone']}>
               <FieldLabel>Phone</FieldLabel>
               <TextInput
                 value={state.phone}
@@ -342,7 +359,7 @@ export function BrandingSection(): ReactElement {
               />
             </Field>
 
-            <Field className="min-w-48 flex-1" error={fieldErrors['website']} hint="Optional.">
+            <Field className="min-w-48 flex-1" error={fieldErrors['website']}>
               <FieldLabel>Website</FieldLabel>
               <TextInput
                 value={state.website}
@@ -354,13 +371,14 @@ export function BrandingSection(): ReactElement {
             </Field>
           </div>
 
+          <h3 className="text-sm font-semibold text-text">Appearance</h3>
           <div className="flex flex-wrap items-end gap-4">
             <Field
               className="w-40"
               error={fieldErrors['brandColor']}
-              hint={`Six-digit hex, e.g. ${BRAND_COLOR_EXAMPLE}. Optional.`}
+              hint={`Six-digit hex, e.g. ${BRAND_COLOR_EXAMPLE}.`}
             >
-              <FieldLabel>Brand colour</FieldLabel>
+              <FieldLabel>Brand color</FieldLabel>
               <TextInput
                 value={state.brandColor}
                 placeholder={BRAND_COLOR_EXAMPLE}
@@ -379,7 +397,7 @@ export function BrandingSection(): ReactElement {
             )}
           </div>
 
-          <Field className="max-w-2xl" error={fieldErrors['invoiceFooter']} hint="Optional.">
+          <Field className="max-w-form" error={fieldErrors['invoiceFooter']}>
             <FieldLabel>Invoice footer</FieldLabel>
             <TextInput
               value={state.invoiceFooter}
@@ -392,15 +410,19 @@ export function BrandingSection(): ReactElement {
           </Field>
 
           {presented !== null && <ErrorBanner error={save.error} fieldsHighlighted />}
-          {save.isSuccess && !dirty && <Notice tone="success">Saved.</Notice>}
 
           <div className="flex items-center gap-2 border-t border-border pt-4">
             <span className="text-sm text-text-subtle">
               {dirty ? 'Unsaved changes' : 'All changes saved'}
             </span>
             <div className="flex-1" />
-            <Button type="submit" variant="primary" disabled={busy || !dirty}>
-              {save.isPending ? 'Saving…' : 'Save changes'}
+            <Button
+              type="submit"
+              variant="primary"
+              loading={save.isPending}
+              disabled={busy || !dirty}
+            >
+              Save changes
             </Button>
           </div>
         </form>
@@ -425,7 +447,7 @@ export function BrandingSection(): ReactElement {
               <img
                 src={logoPreviewUrl}
                 alt="Selected logo preview"
-                className="h-12 w-auto max-w-40 rounded-md border border-border object-contain"
+                className="h-12 w-auto rounded-md border border-border object-contain"
               />
             )}
 
@@ -435,32 +457,45 @@ export function BrandingSection(): ReactElement {
             </Field>
 
             <Button
+              loading={uploadLogo.isPending}
               disabled={busy || logoFile === null}
               onClick={() => {
                 if (logoFile === null) return;
                 uploadLogo.mutate({ file: logoFile, idempotencyKey: newIdempotencyKey() });
               }}
             >
-              {uploadLogo.isPending ? 'Uploading…' : 'Upload logo'}
+              Upload logo
             </Button>
 
             {branding.data.logoStorageKey !== null && (
               <Button
-                variant="danger"
+                variant="secondary"
                 disabled={busy}
                 onClick={() => {
-                  removeLogo.mutate(newIdempotencyKey());
+                  removeLogo.reset();
+                  setConfirmRemoveLogo(true);
                 }}
               >
-                {removeLogo.isPending ? 'Removing…' : 'Remove logo'}
+                Remove logo
               </Button>
             )}
           </div>
 
           {uploadLogo.isError && <ErrorBanner error={uploadLogo.error} />}
-          {removeLogo.isError && <ErrorBanner error={removeLogo.error} />}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmRemoveLogo}
+        onOpenChange={setConfirmRemoveLogo}
+        title="Remove logo"
+        tone="danger"
+        confirmLabel="Remove logo"
+        consequence="Remove the logo from future invoices? Invoices already sent keep it."
+        onConfirm={async () => {
+          await removeLogo.mutateAsync(newIdempotencyKey());
+        }}
+      />
     </SettingsSection>
   );
 }

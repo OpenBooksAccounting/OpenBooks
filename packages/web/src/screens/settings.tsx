@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement } from 'react';
 import { useLocation } from 'react-router-dom';
 
 import { permissionSet, useIdentity } from '../auth/identity';
@@ -32,24 +32,6 @@ import type { SectionNavItem } from './settings/section-nav';
  * keeps this file a composition and means a section is testable on its own, which is what
  * the tests next to them do.
  */
-
-/**
- * Sections that do not yet take an `id` of their own are wrapped here so every one of them
- * is addressable. `tabIndex={-1}` lets the anchor move keyboard position onto the wrapper.
- */
-function Anchor({
-  id,
-  children,
-}: {
-  readonly id: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <div id={id} tabIndex={-1} className="scroll-mt-4 focus:outline-none">
-      {children}
-    </div>
-  );
-}
 
 export function SettingsScreen(): ReactElement {
   // Advisory, exactly as the nav filter is (D-25): the catalog section is hidden from a
@@ -89,23 +71,11 @@ export function SettingsScreen(): ReactElement {
         <div className="flex min-w-0 flex-1 flex-col gap-6">
           <FiscalPeriodsSection />
           <DimensionsSection />
-          <Anchor id="discount-accounts">
-            <DiscountAccountsSection />
-          </Anchor>
-          <Anchor id="payment-terms">
-            <PaymentTermsSection />
-          </Anchor>
-          {showCatalog && (
-            <Anchor id="items">
-              <CatalogSection />
-            </Anchor>
-          )}
-          <Anchor id="branding">
-            <BrandingSection />
-          </Anchor>
-          <Anchor id="people">
-            <MembersSection />
-          </Anchor>
+          <DiscountAccountsSection />
+          <PaymentTermsSection />
+          {showCatalog && <CatalogSection />}
+          <BrandingSection />
+          <MembersSection />
         </div>
       </div>
     </div>

@@ -3,15 +3,19 @@ import { useState } from 'react';
 
 import { newIdempotencyKey } from '../../api';
 import {
+  ActionMenu,
   Button,
+  EmptyState,
   ErrorBanner,
   Field,
   FieldLabel,
+  FilterPanel,
   Pill,
   ResponsiveTable,
   Select,
   TextInput,
   formatMoney,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
 import { CatalogItemDialog } from './catalog-item-dialog';
@@ -21,7 +25,7 @@ import {
   useDeactivateCatalogItem,
   useReactivateCatalogItem,
 } from './catalog-queries';
-import { EmptyRow, SettingsSection, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from './section';
+import { SettingsSection, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from './section';
 
 /**
  * The item catalog (initiative Catalog, D-CAT-1…5): a list-plus-form of reusable, priced
@@ -33,8 +37,8 @@ import { EmptyRow, SettingsSection, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from
  *
  * An item any line already cites cannot be deleted — the FK is `ON DELETE RESTRICT` (D-CAT-5)
  * — so the only removal offered is deactivation, which keeps every line that named it and
- * stops the item being offered for a new one. It is reversible (Reactivate), so it needs no
- * confirmation the way an irreversible delete would.
+ * stops the item being offered for a new one. It is reversible (Reactivate), so it toasts with
+ * Undo instead of asking first (DS-F1).
  */
 
 type DirectionFilter = 'all' | CatalogDirection;
@@ -65,6 +69,7 @@ export function CatalogSection(): ReactElement {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [search, setSearch] = useState('');
   const [dialog, setDialog] = useState<CatalogDialog | null>(null);
+  const toast = useToast();
 
   const filters: CatalogItemFilters = {
     direction: directionFilter === 'all' ? null : directionFilter,
@@ -77,15 +82,52 @@ export function CatalogSection(): ReactElement {
   const reactivate = useReactivateCatalogItem();
 
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
+  const activeFilterCount =
+    (directionFilter === 'all' ? 0 : 1) +
+    (statusFilter === 'active' ? 0 : 1) +
+    (search === '' ? 0 : 1);
+
+  function archive(item: CatalogItem): void {
+    deactivate.mutate(
+      { catalogItemId: item.id, idempotencyKey: newIdempotencyKey() },
+      {
+        onSuccess: () => {
+          toast.success(`${item.name} archived`, {
+            undo: {
+              run: async () => {
+                await reactivate.mutateAsync({
+                  catalogItemId: item.id,
+                  idempotencyKey: newIdempotencyKey(),
+                });
+              },
+            },
+          });
+        },
+      },
+    );
+  }
+
+  function restore(item: CatalogItem): void {
+    reactivate.mutate(
+      { catalogItemId: item.id, idempotencyKey: newIdempotencyKey() },
+      {
+        onSuccess: () => {
+          toast.success(`${item.name} reactivated`);
+        },
+      },
+    );
+  }
 
   return (
     <SettingsSection
+      id="items"
+      group="Sales and purchases"
       title="Items"
       description={
         <>
-          Reusable, priced items a document line can be selected from &mdash; a convenience that
-          seeds the line&rsquo;s description, price, account and tax, and never binds it. A thing
-          you both buy and sell is two items, one per direction.
+          Reusable items you can pick on a document line. Picking one fills in the description,
+          price, account and tax, and you can still change them. Something you both buy and sell is
+          two items.
         </>
       }
       actions={
@@ -110,7 +152,7 @@ export function CatalogSection(): ReactElement {
       {deactivate.isError && <ErrorBanner error={deactivate.error} />}
       {reactivate.isError && <ErrorBanner error={reactivate.error} />}
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
+      <FilterPanel activeCount={activeFilterCount}>
         <Field className="w-56">
           <FieldLabel>Direction</FieldLabel>
           <Select
@@ -143,107 +185,104 @@ export function CatalogSection(): ReactElement {
             }}
           />
         </Field>
-      </div>
+      </FilterPanel>
 
-      <ResponsiveTable>
-        <table className={TABLE_CLASSES}>
-          <caption className="sr-only">Catalog items</caption>
-          <thead>
-            <tr>
-              <th scope="col" className={TH_CLASSES}>
-                Name
-              </th>
-              <th scope="col" className={TH_CLASSES}>
-                Code
-              </th>
-              <th scope="col" className={TH_CLASSES}>
-                Direction
-              </th>
-              <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
-                Default price
-              </th>
-              <th scope="col" className={TH_CLASSES}>
-                Status
-              </th>
-              <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 && (
-              <EmptyRow columns={6}>
-                {list.isPending
-                  ? 'Loading…'
-                  : 'No items yet. Lines are typed by hand until one exists.'}
-              </EmptyRow>
-            )}
-            {items.map((item) => (
-              <tr key={item.id}>
-                <td className={TD_CLASSES}>{item.name}</td>
-                <td className={cx(TD_CLASSES, 'font-mono')}>
-                  {item.code === null ? <span className="text-text-subtle">—</span> : item.code}
-                </td>
-                <td className={TD_CLASSES}>{DIRECTION_LABELS[item.direction]}</td>
-                <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
-                  {item.defaultUnitAmount === null ? (
-                    <span className="text-text-subtle">—</span>
-                  ) : (
-                    formatMoney(item.defaultUnitAmount)
-                  )}
-                </td>
-                <td className={TD_CLASSES}>
-                  <Pill tone={item.isActive ? 'positive' : 'muted'}>
-                    {item.isActive ? 'Active' : 'Archived'}
-                  </Pill>
-                </td>
-                <td className={cx(TD_CLASSES, 'text-right')}>
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setDialog({ kind: 'edit', item });
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    {item.isActive ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        aria-label={`Archive ${item.name}`}
-                        disabled={deactivate.isPending}
-                        onClick={() => {
-                          deactivate.mutate({
-                            catalogItemId: item.id,
-                            idempotencyKey: newIdempotencyKey(),
-                          });
-                        }}
-                      >
-                        Archive
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        aria-label={`Reactivate ${item.name}`}
-                        disabled={reactivate.isPending}
-                        onClick={() => {
-                          reactivate.mutate({
-                            catalogItemId: item.id,
-                            idempotencyKey: newIdempotencyKey(),
-                          });
-                        }}
-                      >
-                        Reactivate
-                      </Button>
-                    )}
-                  </div>
-                </td>
+      {items.length === 0 && !list.isPending ? (
+        <EmptyState
+          title="No items yet"
+          body="Document lines are typed by hand until you add one."
+          {...(activeFilterCount > 0
+            ? {
+                filtered: {
+                  onClear: () => {
+                    setDirectionFilter('all');
+                    setStatusFilter('active');
+                    setSearch('');
+                  },
+                },
+              }
+            : {})}
+        />
+      ) : (
+        <ResponsiveTable>
+          <table className={TABLE_CLASSES}>
+            <caption className="sr-only">Catalog items</caption>
+            <thead>
+              <tr>
+                <th scope="col" className={TH_CLASSES}>
+                  Name
+                </th>
+                <th scope="col" className={TH_CLASSES}>
+                  Code
+                </th>
+                <th scope="col" className={TH_CLASSES}>
+                  Direction
+                </th>
+                <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
+                  Default price
+                </th>
+                <th scope="col" className={TH_CLASSES}>
+                  Status
+                </th>
+                <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </ResponsiveTable>
+            </thead>
+            <tbody>
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan={6} className={cx(TD_CLASSES, 'text-text-muted')}>
+                    Loading…
+                  </td>
+                </tr>
+              )}
+              {items.map((item) => (
+                <tr key={item.id}>
+                  <td className={TD_CLASSES}>{item.name}</td>
+                  <td className={TD_CLASSES}>
+                    {item.code === null ? <span className="text-text-subtle">—</span> : item.code}
+                  </td>
+                  <td className={TD_CLASSES}>{DIRECTION_LABELS[item.direction]}</td>
+                  <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
+                    {item.defaultUnitAmount === null ? (
+                      <span className="text-text-subtle">—</span>
+                    ) : (
+                      formatMoney(item.defaultUnitAmount)
+                    )}
+                  </td>
+                  <td className={TD_CLASSES}>
+                    <Pill tone={item.isActive ? 'positive' : 'muted'}>
+                      {item.isActive ? 'Active' : 'Archived'}
+                    </Pill>
+                  </td>
+                  <td className={cx(TD_CLASSES, 'text-right')}>
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setDialog({ kind: 'edit', item });
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <ActionMenu
+                        size="sm"
+                        aria-label={`More actions for ${item.name}`}
+                        items={[
+                          item.isActive
+                            ? { label: 'Archive', onSelect: () => archive(item) }
+                            : { label: 'Reactivate', onSelect: () => restore(item) },
+                        ]}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ResponsiveTable>
+      )}
 
       {list.hasNextPage && (
         <div>

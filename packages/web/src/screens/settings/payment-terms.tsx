@@ -5,7 +5,9 @@ import { useId, useState } from 'react';
 import { api, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
 import {
+  ActionMenu,
   Button,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
@@ -17,6 +19,7 @@ import {
   Select,
   TextInput,
   useFieldControl,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
 import { EmptyRow, SettingsSection, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from './section';
@@ -87,6 +90,7 @@ const TERMS_QUERY_KEY = (includeInactive: boolean) =>
 
 export function PaymentTermsSection(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [filter, setFilter] = useState<ActiveFilter>('active');
   const [dialog, setDialog] = useState<TermDialog | null>(null);
 
@@ -120,6 +124,7 @@ export function PaymentTermsSection(): ReactElement {
       ),
     onSuccess: async () => {
       setDialog(null);
+      toast.success('Payment term created');
       await invalidate();
     },
   });
@@ -138,6 +143,7 @@ export function PaymentTermsSection(): ReactElement {
       ),
     onSuccess: async () => {
       setDialog(null);
+      toast.success('Payment term saved');
       await invalidate();
     },
   });
@@ -154,6 +160,7 @@ export function PaymentTermsSection(): ReactElement {
       ),
     onSuccess: async () => {
       setDialog(null);
+      toast.success('Payment term archived');
       await invalidate();
     },
   });
@@ -162,12 +169,12 @@ export function PaymentTermsSection(): ReactElement {
 
   return (
     <SettingsSection
+      id="payment-terms"
+      group="Sales and purchases"
       title="Payment terms"
       description={
         <>
-          Net days and, optionally, an early-pay discount (D-79) — Net 30, 2/10 Net 30, due on
-          receipt. A contact&rsquo;s default and a document&rsquo;s own override both name one of
-          these; this list is the catalog they pick from.
+          Due-date rules such as Net 30 or 2/10 Net 30. Contacts and documents pick from this list.
         </>
       }
       actions={
@@ -231,18 +238,18 @@ export function PaymentTermsSection(): ReactElement {
               <EmptyRow columns={5}>
                 {terms.isPending
                   ? 'Loading…'
-                  : 'No payment terms yet. Documents and contacts have none to default to until one exists.'}
+                  : 'No payment terms yet. Add one to default due dates on contacts and documents.'}
               </EmptyRow>
             )}
             {items.map((term) => (
               <tr key={term.id}>
                 <td className={TD_CLASSES}>{term.name}</td>
-                <td className={cx(TD_CLASSES, 'font-mono')}>{term.netDays}</td>
+                <td className={cx(TD_CLASSES, 'tabular-nums')}>{term.netDays}</td>
                 <td className={TD_CLASSES}>
                   {term.discountRatePpm === null || term.discountWindowDays === null ? (
                     <span className="text-text-subtle">None — a simple term</span>
                   ) : (
-                    <span className="font-mono">
+                    <span className="tabular-nums">
                       {ppmToPercentText(term.discountRatePpm)}% within {term.discountWindowDays} day
                       {term.discountWindowDays === 1 ? '' : 's'}
                     </span>
@@ -264,18 +271,21 @@ export function PaymentTermsSection(): ReactElement {
                     >
                       Edit
                     </Button>
-                    <Button
+                    <ActionMenu
                       size="sm"
-                      variant="danger"
-                      disabled={!term.isActive}
-                      aria-label={`Archive ${term.name}`}
-                      onClick={() => {
-                        deactivate.reset();
-                        setDialog({ kind: 'deactivate', term });
-                      }}
-                    >
-                      Archive
-                    </Button>
+                      aria-label={`More actions for ${term.name}`}
+                      items={[
+                        {
+                          label: 'Archive',
+                          tone: 'danger',
+                          disabled: !term.isActive,
+                          onSelect: () => {
+                            deactivate.reset();
+                            setDialog({ kind: 'deactivate', term });
+                          },
+                        },
+                      ]}
+                    />
                   </div>
                 </td>
               </tr>
@@ -286,7 +296,7 @@ export function PaymentTermsSection(): ReactElement {
 
       <TermFormDialog
         title="New payment term"
-        description="A net-days figure and, optionally, a paired early-pay discount."
+        description="Net days, with an optional early-pay discount."
         open={dialog?.kind === 'create'}
         submitLabel="Create"
         pending={create.isPending}
@@ -299,7 +309,7 @@ export function PaymentTermsSection(): ReactElement {
 
       <TermFormDialog
         title="Edit payment term"
-        description="A term already referenced by a document keeps its arithmetic — this changes future documents only. There is no control here to remove an existing discount; deactivate this term and create a simple replacement instead."
+        description="Changes apply to future documents only."
         open={dialog?.kind === 'edit'}
         submitLabel="Save"
         pending={update.isPending}
@@ -316,40 +326,23 @@ export function PaymentTermsSection(): ReactElement {
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={dialog?.kind === 'deactivate'}
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}
-      >
-        {dialog?.kind === 'deactivate' && (
-          <DialogContent
-            title="Archive this payment term?"
-            description="It stays on every document and contact that already names it and is never offered for a new one. Not a delete — a term any document or contact still names could not be removed regardless."
-            footer={
-              <>
-                <DialogClose asChild>
-                  <Button disabled={deactivate.isPending}>Cancel</Button>
-                </DialogClose>
-                <Button
-                  variant="danger"
-                  disabled={deactivate.isPending}
-                  onClick={() => {
-                    deactivate.mutate({
-                      paymentTermId: dialog.term.id,
-                      idempotencyKey: newIdempotencyKey(),
-                    });
-                  }}
-                >
-                  {deactivate.isPending ? 'Archiving…' : 'Archive'}
-                </Button>
-              </>
-            }
-          >
-            {deactivate.isError && <ErrorBanner error={deactivate.error} />}
-          </DialogContent>
-        )}
-      </Dialog>
+        title="Archive payment term"
+        tone="danger"
+        confirmLabel="Archive"
+        consequence={`${dialog?.kind === 'deactivate' ? dialog.term.name : 'This term'} is no longer offered for new documents or contacts. Ones already using it keep it.`}
+        onConfirm={async () => {
+          if (dialog?.kind !== 'deactivate') return;
+          await deactivate.mutateAsync({
+            paymentTermId: dialog.term.id,
+            idempotencyKey: newIdempotencyKey(),
+          });
+        }}
+      />
     </SettingsSection>
   );
 }
@@ -451,6 +444,7 @@ function TermFormDialog({
       }}
     >
       <DialogContent
+        error={error}
         title={title}
         description={description}
         footer={
@@ -458,14 +452,20 @@ function TermFormDialog({
             <DialogClose asChild>
               <Button disabled={pending}>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" type="submit" form={formId} disabled={pending || !complete}>
+            <Button
+              variant="primary"
+              type="submit"
+              form={formId}
+              loading={pending}
+              disabled={!complete}
+            >
               {submitLabel}
             </Button>
           </>
         }
       >
         <form id={formId} onSubmit={submit} className="flex flex-col gap-3">
-          <Field hint='Shown in every picker, e.g. "Net 30" or "2/10 Net 30". Unique within the org.'>
+          <Field required hint='Shown in pickers, e.g. "Net 30" or "2/10 Net 30".'>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={name}
@@ -475,7 +475,7 @@ function TermFormDialog({
             />
           </Field>
 
-          <Field hint="Days from issue to due. Zero is due on receipt.">
+          <Field required hint="Days from issue to due. Zero is due on receipt.">
             <FieldLabel>Net days</FieldLabel>
             <TextInput
               type="number"
@@ -498,16 +498,15 @@ function TermFormDialog({
             </div>
           </Field>
           {discountLocked && (
-            <p className="text-xs text-text-subtle">
-              This term already carries a discount a document may have used — its arithmetic cannot
-              be changed back to a simple term here. Deactivate this term and create a simple
-              replacement instead.
+            <p className="text-sm text-text-subtle">
+              A discount can&rsquo;t be removed from an existing term. Archive it and create a
+              simple term instead.
             </p>
           )}
 
           {hasDiscount && (
             <>
-              <Field hint="20000 on the wire is 2% — typed here as a percentage, e.g. 2.">
+              <Field hint="As a percentage, e.g. 2 for 2%.">
                 <FieldLabel>Discount rate (%)</FieldLabel>
                 <TextInput
                   type="number"
@@ -519,7 +518,7 @@ function TermFormDialog({
                   }}
                 />
               </Field>
-              <Field hint="Days from issue in which the discount may still be taken.">
+              <Field hint="Days from issue the discount can still be taken.">
                 <FieldLabel>Discount window (days)</FieldLabel>
                 <TextInput
                   type="number"
@@ -532,8 +531,6 @@ function TermFormDialog({
               </Field>
             </>
           )}
-
-          {error !== null && error !== undefined && <ErrorBanner error={error} />}
         </form>
       </DialogContent>
     </Dialog>
@@ -558,7 +555,7 @@ function DiscountCheckbox({
       type="checkbox"
       checked={checked}
       disabled={disabled}
-      className="size-4 rounded-sm border border-border accent-accent"
+      className="size-4 rounded-sm border border-control accent-accent"
       onChange={(event) => {
         onCheckedChange(event.target.checked);
       }}

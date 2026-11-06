@@ -76,7 +76,7 @@ describe('CatalogSection', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New item' }));
     const dialog = await screen.findByRole('dialog', { name: 'New item' });
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Delivery');
+    await user.type(within(dialog).getByRole('textbox', { name: /^Name/ }), 'Delivery');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -108,7 +108,10 @@ describe('CatalogSection', () => {
     ]);
     renderWithQueryClient(<CatalogSection />);
 
-    await user.click(await screen.findByRole('button', { name: 'Archive Consulting hour' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions for Consulting hour' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
 
     await waitFor(() => {
       expect(

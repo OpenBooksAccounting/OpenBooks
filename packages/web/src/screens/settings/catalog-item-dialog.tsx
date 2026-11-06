@@ -14,6 +14,7 @@ import {
   Select,
   TextInput,
   Dialog,
+  useToast,
 } from '../../components';
 import type { ComboboxOption, SelectOption } from '../../components';
 import type {
@@ -106,6 +107,7 @@ function CatalogItemDialogBody({
   readonly onSaved: ((item: CatalogItem) => void) | undefined;
 }): ReactElement {
   const formId = useId();
+  const toast = useToast();
 
   const editing = item !== null;
   const directionLocked = editing || presetDirection !== undefined;
@@ -156,6 +158,7 @@ function CatalogItemDialogBody({
         { ...body, idempotencyKey: newIdempotencyKey() },
         {
           onSuccess: (created) => {
+            toast.success('Item created');
             onSaved?.(created);
             onDone();
           },
@@ -169,6 +172,7 @@ function CatalogItemDialogBody({
       { catalogItemId: item.id, patch, idempotencyKey: newIdempotencyKey() },
       {
         onSuccess: (updated) => {
+          toast.success('Item saved');
           onSaved?.(updated);
           onDone();
         },
@@ -179,25 +183,31 @@ function CatalogItemDialogBody({
   return (
     <DialogContent
       title={editing ? 'Edit item' : 'New item'}
-      description="A reusable, priced item a document line can be selected from. It seeds the line's description, price, account and tax, and never binds it."
-      className="max-w-xl"
+      description="Picking this item on a line fills in the details below. You can still change them."
+      error={error}
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button variant="primary" type="submit" form={formId} disabled={pending || !complete}>
-            {pending ? 'Saving…' : editing ? 'Save' : 'Create'}
+          <Button
+            variant="primary"
+            type="submit"
+            form={formId}
+            loading={pending}
+            disabled={!complete}
+          >
+            {editing ? 'Save' : 'Create'}
           </Button>
         </>
       }
     >
       <form id={formId} noValidate onSubmit={submit} className="flex flex-col gap-3">
-        {error !== null && error !== undefined && <ErrorBanner error={error} />}
-
         <Field
           hint={
-            directionLocked ? 'Immutable — a thing you both buy and sell is two items.' : undefined
+            directionLocked
+              ? 'Fixed once created. Something you both buy and sell is two items.'
+              : undefined
           }
         >
           <FieldLabel>Direction</FieldLabel>
@@ -216,7 +226,7 @@ function CatalogItemDialogBody({
           />
         </Field>
 
-        <Field>
+        <Field required>
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={name}
@@ -227,7 +237,7 @@ function CatalogItemDialogBody({
           />
         </Field>
 
-        <Field hint="Optional. A short SKU or reference, matched on in the line picker.">
+        <Field hint="A short SKU or reference, matched in the line picker.">
           <FieldLabel>Code</FieldLabel>
           <TextInput
             value={code}
@@ -241,8 +251,8 @@ function CatalogItemDialogBody({
         <Field
           hint={
             direction === 'sales'
-              ? 'The income account a line credits.'
-              : 'The expense account a line debits.'
+              ? 'The income account sales post to.'
+              : 'The expense account purchases post to.'
           }
         >
           <FieldLabel>Default account</FieldLabel>
@@ -256,12 +266,12 @@ function CatalogItemDialogBody({
           />
         </Field>
 
-        <Field hint="Optional. The unit price a line starts from.">
+        <Field hint="The unit price a line starts from.">
           <FieldLabel>Default price</FieldLabel>
           <MoneyInput value={unitAmount} disabled={pending} onValueChange={setUnitAmount} />
         </Field>
 
-        <Field hint="Optional. The tax rate a line starts with.">
+        <Field hint="The tax rate a line starts with.">
           <FieldLabel>Default tax rate</FieldLabel>
           <Combobox
             options={taxRateOptions}

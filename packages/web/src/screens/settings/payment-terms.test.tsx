@@ -81,9 +81,9 @@ describe('PaymentTermsSection', () => {
     await user.click(await screen.findByRole('button', { name: 'New payment term' }));
     const dialog = await screen.findByRole('dialog', { name: 'New payment term' });
 
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Due on receipt');
-    await user.clear(within(dialog).getByRole('spinbutton', { name: 'Net days' }));
-    await user.type(within(dialog).getByRole('spinbutton', { name: 'Net days' }), '0');
+    await user.type(within(dialog).getByRole('textbox', { name: /^Name/ }), 'Due on receipt');
+    await user.clear(within(dialog).getByRole('spinbutton', { name: /^Net days/ }));
+    await user.type(within(dialog).getByRole('spinbutton', { name: /^Net days/ }), '0');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -109,9 +109,9 @@ describe('PaymentTermsSection', () => {
     await user.click(await screen.findByRole('button', { name: 'New payment term' }));
     const dialog = await screen.findByRole('dialog', { name: 'New payment term' });
 
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '2/10 Net 30');
-    await user.clear(within(dialog).getByRole('spinbutton', { name: 'Net days' }));
-    await user.type(within(dialog).getByRole('spinbutton', { name: 'Net days' }), '30');
+    await user.type(within(dialog).getByRole('textbox', { name: /^Name/ }), '2/10 Net 30');
+    await user.clear(within(dialog).getByRole('spinbutton', { name: /^Net days/ }));
+    await user.type(within(dialog).getByRole('spinbutton', { name: /^Net days/ }), '30');
     await user.click(
       within(dialog).getByRole('checkbox', { name: 'Includes an early-pay discount' }),
     );
@@ -146,8 +146,10 @@ describe('PaymentTermsSection', () => {
     ]);
     renderWithQueryClient(<PaymentTermsSection />);
 
-    await user.click(await screen.findByRole('button', { name: 'Archive Net 30' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Archive this payment term?' });
+    await user.click(await screen.findByRole('button', { name: 'More actions for Net 30' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Archive payment term' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
 
     await waitFor(() => {

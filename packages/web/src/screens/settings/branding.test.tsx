@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -30,7 +30,7 @@ const BRANDING = {
   website: null,
   taxNumber: null,
   logoStorageKey: null,
-  // eslint-disable-next-line openbooks/no-raw-color -- fixture: a hex colour value, not a UI style literal
+  // eslint-disable-next-line openbooks/no-raw-color -- fixture: a hex color value, not a UI style literal
   brandColor: '#1a1a1a',
   invoiceFooter: null,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -50,7 +50,7 @@ describe('BrandingSection', () => {
     installApiStub([getRoute()]);
     renderWithQueryClient(<BrandingSection />);
 
-    expect(await screen.findByLabelText('Display name')).toHaveValue('Northwind Books');
+    expect(await screen.findByLabelText(/^Display name/)).toHaveValue('Northwind Books');
     expect(screen.getByLabelText('Address line 1')).toHaveValue('1 Trade Street');
     expect(screen.getByLabelText('City')).toHaveValue('Seattle');
     // A field the org has never set renders empty, not "null" or "undefined" as text.
@@ -122,7 +122,7 @@ describe('BrandingSection', () => {
     installApiStub([getRoute()]);
     renderWithQueryClient(<BrandingSection />);
 
-    await screen.findByLabelText('Display name');
+    await screen.findByLabelText(/^Display name/);
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
@@ -130,8 +130,36 @@ describe('BrandingSection', () => {
     installApiStub([getRoute()]);
     renderWithQueryClient(<BrandingSection />);
 
-    await screen.findByLabelText('Display name');
+    await screen.findByLabelText(/^Display name/);
     expect(screen.queryByRole('button', { name: /remove logo/i })).toBeNull();
+  });
+
+  it('asks before removing the logo and only removes after confirming', async () => {
+    const stub = installApiStub([
+      getRoute({ ...BRANDING, logoStorageKey: 'org-logos/1.png' }),
+      {
+        method: 'PATCH',
+        path: '/v1/branding',
+        reply: () => ({
+          status: 200,
+          body: { ...BRANDING, updatedAt: '2026-01-02T00:00:00.000Z' },
+        }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<BrandingSection />);
+
+    await user.click(await screen.findByRole('button', { name: 'Remove logo' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove logo' });
+    expect(stub.keysFor('PATCH', '/v1/branding')).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Remove logo' }));
+    await waitFor(() => {
+      expect(stub.keysFor('PATCH', '/v1/branding')).toHaveLength(1);
+    });
+    expect(stub.calls.find((entry) => entry.method === 'PATCH')?.body).toEqual({
+      logoStorageKey: null,
+    });
   });
 
   it('uploads a chosen logo as JSON with a base64 body, not multipart', async () => {
@@ -149,7 +177,7 @@ describe('BrandingSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<BrandingSection />);
 
-    await screen.findByLabelText('Display name');
+    await screen.findByLabelText(/^Display name/);
     const file = new File([new Uint8Array([137, 80, 78, 71])], 'logo.png', {
       type: 'image/png',
     });
@@ -191,7 +219,7 @@ describe('BrandingSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<BrandingSection />);
 
-    const displayName = await screen.findByLabelText('Display name');
+    const displayName = await screen.findByLabelText(/^Display name/);
     await user.clear(displayName);
     await user.type(displayName, 'A different name');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));

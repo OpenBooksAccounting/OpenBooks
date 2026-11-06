@@ -88,7 +88,12 @@ describe('MembersSection', () => {
 
     const ada = within(rowFor('Ada'));
     expect(ada.getByRole('combobox', { name: 'Role for Ada' })).toBeDisabled();
-    expect(ada.getByRole('button', { name: 'Remove Ada' })).toBeDisabled();
+    await userEvent.setup().click(ada.getByRole('button', { name: 'Actions for Ada' }));
+    expect(await screen.findByRole('menuitem', { name: 'Remove' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await userEvent.setup().keyboard('{Escape}');
     expect(ada.getByText('The only Owner. Promote someone else first.')).toBeInTheDocument();
 
     // Said once at the top as well, because a disabled control with a caption beside it is
@@ -99,7 +104,7 @@ describe('MembersSection', () => {
     // The rule is about Owners, not about everyone: Bob's controls are live.
     const bob = within(rowFor('Bob'));
     expect(bob.getByRole('combobox', { name: 'Role for Bob' })).toBeEnabled();
-    expect(bob.getByRole('button', { name: 'Remove Bob' })).toBeEnabled();
+    expect(bob.getByRole('button', { name: 'Actions for Bob' })).toBeEnabled();
   });
 
   it('leaves both controls live while the org has two Owners', async () => {
@@ -176,8 +181,8 @@ describe('MembersSection', () => {
     await user.click(screen.getByRole('button', { name: 'Invite someone' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Invite someone' });
-    await user.type(within(dialog).getByLabelText('Email address'), 'carol@example.com');
-    await user.click(within(dialog).getByRole('combobox', { name: 'Role' }));
+    await user.type(within(dialog).getByLabelText(/^Email address/), 'carol@example.com');
+    await user.click(within(dialog).getByRole('combobox', { name: /^Role/ }));
     await user.click(screen.getByRole('option', { name: 'Bookkeeper' }));
     await user.click(within(dialog).getByRole('button', { name: 'Send invitation' }));
 
@@ -216,15 +221,55 @@ describe('MembersSection', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<MembersSection />);
 
+    // Words, not codes or ISO strings (G-9, G-10): the role is its name, the status a label.
+    await screen.findByText('carol@example.com');
+    const carol = within(screen.getByText('carol@example.com').closest('tr') as HTMLElement);
+    expect(carol.getByText('Bookkeeper')).toBeInTheDocument();
+    expect(carol.queryByText('bookkeeper')).toBeNull();
+    expect(carol.getByText('Pending')).toBeInTheDocument();
+    expect(carol.queryByText(/2026-03-01T/)).toBeNull();
+
     await user.click(
       await screen.findByRole('button', {
-        name: 'Revoke the invitation for carol@example.com',
+        name: 'Actions for the invitation to carol@example.com',
       }),
     );
+    await user.click(await screen.findByRole('menuitem', { name: 'Revoke invitation' }));
+
+    // Irreversible, so nothing is sent until the confirmation is answered.
+    const dialog = await screen.findByRole('dialog', { name: 'Revoke invitation' });
+    expect(stub.keysFor('POST', '/v1/invites/:inviteId/revoke')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke invitation' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/invites/:inviteId/revoke')).toHaveLength(1);
     });
     expect(stub.keysFor('POST', '/v1/invites/:inviteId/revoke')[0]).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('asks before removing a member and only removes after confirming', async () => {
+    const stub = installApiStub([
+      {
+        method: 'DELETE',
+        path: '/v1/members/:userId',
+        reply: () => ({ status: 204 }),
+      },
+      ...listRoutes([ADA, BOB]),
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<MembersSection />);
+
+    await screen.findByText('Bob');
+    await user.click(within(rowFor('Bob')).getByRole('button', { name: 'Actions for Bob' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Remove member' });
+    expect(within(dialog).getByText(/Bob loses access/)).toBeInTheDocument();
+    expect(stub.keysFor('DELETE', '/v1/members/:userId')).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Remove member' }));
+    await waitFor(() => {
+      expect(stub.keysFor('DELETE', '/v1/members/:userId')).toHaveLength(1);
+    });
   });
 });

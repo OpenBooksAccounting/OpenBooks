@@ -5,7 +5,9 @@ import { useId, useState } from 'react';
 import { api, expectNoContent, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
 import {
+  ActionMenu,
   Button,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
@@ -16,8 +18,11 @@ import {
   ResponsiveTable,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatTimestamp } from '../../lib/dates';
+import { roleLabel } from '../../lib/vocab';
 import {
   EmptyRow,
   Notice,
@@ -26,7 +31,7 @@ import {
   TD_CLASSES,
   TH_CLASSES,
 } from './section';
-import { formatTimestamp, preconditionOf } from './support';
+import { preconditionOf } from './support';
 
 /**
  * Members and invitations (OB-050; spec §5).
@@ -71,8 +76,10 @@ type IssuedInvitation = components['schemas']['IssuedInvitation'];
 
 export function MembersSection(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<OrgMember | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<Invitation | null>(null);
   const [issued, setIssued] = useState<IssuedInvitation | null>(null);
 
   const members = useQuery({
@@ -103,6 +110,7 @@ export function MembersSection(): ReactElement {
         }),
       ),
     onSuccess: async () => {
+      toast.success('Role changed');
       await queryClient.invalidateQueries({ queryKey: MEMBERS_QUERY_KEY });
     },
   });
@@ -116,7 +124,7 @@ export function MembersSection(): ReactElement {
         }),
       ),
     onSuccess: async () => {
-      setPendingRemoval(null);
+      toast.success('Member removed');
       await queryClient.invalidateQueries({ queryKey: MEMBERS_QUERY_KEY });
     },
   });
@@ -135,6 +143,7 @@ export function MembersSection(): ReactElement {
     onSuccess: async (data) => {
       setIssued(data);
       setInviteOpen(false);
+      toast.success('Invitation created');
       await queryClient.invalidateQueries({ queryKey: INVITES_QUERY_KEY });
     },
   });
@@ -147,6 +156,7 @@ export function MembersSection(): ReactElement {
         }),
       ),
     onSuccess: async () => {
+      toast.success('Invitation revoked');
       await queryClient.invalidateQueries({ queryKey: INVITES_QUERY_KEY });
     },
   });
@@ -167,11 +177,13 @@ export function MembersSection(): ReactElement {
 
   return (
     <SettingsSection
+      id="people"
+      group="Team"
       title="People"
       description={
         <>
-          Who belongs to this organization and what they may do in it. Removing someone leaves every
-          entry they posted naming them — an actor on a posted entry is a fact, not a link.
+          Who belongs to this organization and what they may do in it. Entries a removed person
+          posted keep their name.
         </>
       }
       actions={
@@ -242,7 +254,7 @@ export function MembersSection(): ReactElement {
                 <tr key={person.userId}>
                   <td className={TD_CLASSES}>
                     <span className="text-text">{person.displayName}</span>
-                    <span className="block text-xs text-text-subtle">{person.email}</span>
+                    <span className="block text-sm text-text-subtle">{person.email}</span>
                   </td>
                   <td className={TD_CLASSES}>
                     <Select
@@ -261,7 +273,7 @@ export function MembersSection(): ReactElement {
                       className="w-48"
                     />
                     {sole && (
-                      <span className="mt-1 block text-xs text-text-subtle">
+                      <span className="mt-1 block text-sm text-text-subtle">
                         The only Owner. Promote someone else first.
                       </span>
                     )}
@@ -272,18 +284,21 @@ export function MembersSection(): ReactElement {
                     </Pill>
                   </td>
                   <td className={cx(TD_CLASSES, 'text-right')}>
-                    <Button
+                    <ActionMenu
                       size="sm"
-                      variant="danger"
-                      disabled={sole}
-                      aria-label={`Remove ${person.displayName}`}
-                      onClick={() => {
-                        removeMember.reset();
-                        setPendingRemoval(person);
-                      }}
-                    >
-                      Remove
-                    </Button>
+                      aria-label={`Actions for ${person.displayName}`}
+                      items={[
+                        {
+                          label: 'Remove',
+                          tone: 'danger',
+                          disabled: sole,
+                          onSelect: () => {
+                            removeMember.reset();
+                            setPendingRemoval(person);
+                          },
+                        },
+                      ]}
+                    />
                   </td>
                 </tr>
               );
@@ -298,10 +313,10 @@ export function MembersSection(): ReactElement {
         invites={invites.data?.invites ?? []}
         loading={invites.isPending}
         error={invites.error}
-        revoking={revoke.isPending ? (revoke.variables?.inviteId ?? null) : null}
-        revokeError={revoke.error}
-        onRevoke={(inviteId) => {
-          revoke.mutate({ inviteId, idempotencyKey: newIdempotencyKey() });
+        roles={roles.data?.roles ?? []}
+        onRevoke={(invitation) => {
+          revoke.reset();
+          setPendingRevoke(invitation);
         }}
       />
 
@@ -318,46 +333,41 @@ export function MembersSection(): ReactElement {
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={pendingRemoval !== null}
         onOpenChange={(open) => {
           if (!open) setPendingRemoval(null);
         }}
-      >
-        <DialogContent
-          title="Remove member"
-          description="The membership goes; the user account and everything they posted do not."
-          footer={
-            <>
-              <DialogClose asChild>
-                <Button>Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="danger"
-                disabled={removeMember.isPending}
-                onClick={() => {
-                  if (pendingRemoval === null) return;
-                  removeMember.mutate({
-                    userId: pendingRemoval.userId,
-                    idempotencyKey: newIdempotencyKey(),
-                  });
-                }}
-              >
-                Remove
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-text">
-              {pendingRemoval?.displayName ?? 'This person'} loses access to this organization
-              immediately. Every journal they posted keeps naming them, and they can be invited
-              back.
-            </p>
-            {removeMember.isError && <ErrorBanner error={removeMember.error} />}
-          </div>
-        </DialogContent>
-      </Dialog>
+        title="Remove member"
+        tone="danger"
+        confirmLabel="Remove member"
+        consequence={`${pendingRemoval?.displayName ?? 'This person'} loses access to this organization now. Entries they posted keep their name, and they can be invited back.`}
+        onConfirm={async () => {
+          if (pendingRemoval === null) return;
+          await removeMember.mutateAsync({
+            userId: pendingRemoval.userId,
+            idempotencyKey: newIdempotencyKey(),
+          });
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRevoke(null);
+        }}
+        title="Revoke invitation"
+        tone="danger"
+        confirmLabel="Revoke invitation"
+        consequence={`The invitation link for ${pendingRevoke?.email ?? 'this address'} stops working. You can send a new one.`}
+        onConfirm={async () => {
+          if (pendingRevoke === null) return;
+          await revoke.mutateAsync({
+            inviteId: pendingRevoke.id,
+            idempotencyKey: newIdempotencyKey(),
+          });
+        }}
+      />
     </SettingsSection>
   );
 }
@@ -366,7 +376,7 @@ function IssuedInviteNotice({ issued }: { readonly issued: IssuedInvitation }): 
   if (issued.emailDelivered) {
     return (
       <Notice tone="success" title="Invitation sent">
-        {issued.invitation.email} has been emailed a link. It expires{' '}
+        {issued.invitation.email} has been emailed a link. It expires on{' '}
         {formatTimestamp(issued.invitation.expiresAt)}.
       </Notice>
     );
@@ -374,11 +384,10 @@ function IssuedInviteNotice({ issued }: { readonly issued: IssuedInvitation }): 
 
   return (
     <Notice tone="warning" title="Invitation created — no message went out">
-      The invitation for {issued.invitation.email} is valid and expires{' '}
-      {formatTimestamp(issued.invitation.expiresAt)}, but nobody has been told. This is what a
-      self-hosted install configured with the log email provider does: the message is written to the
-      server log rather than delivered. Take the link from there and pass it on yourself — the token
-      is a credential and is never returned to this page.
+      The invitation for {issued.invitation.email} is valid until{' '}
+      {formatTimestamp(issued.invitation.expiresAt)}, but no email was sent. This install is not set
+      up to send email: take the link from the server log and pass it on yourself. The token is a
+      credential and is never returned to this page.
     </Notice>
   );
 }
@@ -387,24 +396,21 @@ interface InvitesTableProps {
   readonly invites: readonly Invitation[];
   readonly loading: boolean;
   readonly error: unknown;
-  readonly revoking: string | null;
-  readonly revokeError: unknown;
-  readonly onRevoke: (inviteId: string) => void;
+  readonly roles: readonly { readonly id: string; readonly name: string }[];
+  readonly onRevoke: (invitation: Invitation) => void;
 }
 
 function InvitesTable({
   invites,
   loading,
   error,
-  revoking,
-  revokeError,
+  roles,
   onRevoke,
 }: InvitesTableProps): ReactElement {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold text-text">Invitations</h3>
       {error !== null && error !== undefined && <ErrorBanner error={error} />}
-      {revokeError !== null && revokeError !== undefined && <ErrorBanner error={revokeError} />}
       <ResponsiveTable>
         <table className={TABLE_CLASSES}>
           <caption className="sr-only">Invitations</caption>
@@ -431,36 +437,44 @@ function InvitesTable({
             {invites.map((invitation) => (
               <tr key={invitation.id}>
                 <td className={TD_CLASSES}>{invitation.email}</td>
-                <td className={cx(TD_CLASSES, 'font-mono text-xs')}>{invitation.roleCode}</td>
                 <td className={TD_CLASSES}>
-                  <Pill tone={INVITE_TONES[invitation.status]}>{invitation.status}</Pill>
+                  {roles.find((role) => role.id === invitation.roleId)?.name ??
+                    roleLabel(invitation.roleCode)}
+                </td>
+                <td className={TD_CLASSES}>
+                  <Pill tone={INVITE_TONES[invitation.status]}>
+                    {INVITE_LABELS[invitation.status]}
+                  </Pill>
                   {invitation.status === 'pending' && (
-                    <span className="ml-2 text-xs text-text-subtle">
-                      expires {formatTimestamp(invitation.expiresAt)}
+                    <span className="ml-2 text-sm text-text-subtle">
+                      Expires {formatTimestamp(invitation.expiresAt)}
                     </span>
                   )}
                 </td>
                 <td className={cx(TD_CLASSES, 'text-right')}>
                   {invitation.status === 'accepted' ? (
                     /*
-                     * Not a disabled button with no explanation: an accepted invitation is
-                     * not revocable at all — the person is a member now, and the operation
-                     * that undoes that is removing them, which carries the last-Owner rule.
+                     * Not revocable: the person is a member now, and undoing that is removing
+                     * them, which carries the last-Owner rule.
                      */
-                    <span className="text-xs text-text-subtle">
+                    <span className="text-sm text-text-subtle">
                       Accepted — remove the member instead
                     </span>
                   ) : (
-                    <Button
+                    <ActionMenu
                       size="sm"
-                      disabled={invitation.status === 'revoked' || revoking === invitation.id}
-                      aria-label={`Revoke the invitation for ${invitation.email}`}
-                      onClick={() => {
-                        onRevoke(invitation.id);
-                      }}
-                    >
-                      Revoke
-                    </Button>
+                      aria-label={`Actions for the invitation to ${invitation.email}`}
+                      items={[
+                        {
+                          label: 'Revoke invitation',
+                          tone: 'danger',
+                          disabled: invitation.status === 'revoked',
+                          onSelect: () => {
+                            onRevoke(invitation);
+                          },
+                        },
+                      ]}
+                    />
                   )}
                 </td>
               </tr>
@@ -471,6 +485,13 @@ function InvitesTable({
     </div>
   );
 }
+
+const INVITE_LABELS: Readonly<Record<Invitation['status'], string>> = {
+  pending: 'Pending',
+  accepted: 'Accepted',
+  revoked: 'Revoked',
+  expired: 'Expired',
+};
 
 const INVITE_TONES: Readonly<Record<Invitation['status'], 'positive' | 'neutral' | 'muted'>> = {
   pending: 'neutral',
@@ -508,8 +529,9 @@ function InviteDialog({
       }}
     >
       <DialogContent
+        error={error}
         title="Invite someone"
-        description="An address and the role it is invited to hold. The invitation names an address, not an account — whoever accepts must be signed in as that address."
+        description="They must sign in with this email address to accept."
         footer={
           <>
             <DialogClose asChild>
@@ -519,7 +541,8 @@ function InviteDialog({
               variant="primary"
               type="submit"
               form={formId}
-              disabled={pending || roleId === null}
+              loading={pending}
+              disabled={roleId === null}
             >
               Send invitation
             </Button>
@@ -535,7 +558,7 @@ function InviteDialog({
             onSubmit({ email: email.trim(), roleId });
           }}
         >
-          <Field>
+          <Field required>
             <FieldLabel>Email address</FieldLabel>
             <TextInput
               type="email"
@@ -545,7 +568,7 @@ function InviteDialog({
               }}
             />
           </Field>
-          <Field hint="What they may do once they accept.">
+          <Field required hint="What they may do once they accept.">
             <FieldLabel>Role</FieldLabel>
             <Select
               value={roleId}
@@ -555,7 +578,6 @@ function InviteDialog({
               }}
             />
           </Field>
-          {error !== null && error !== undefined && <ErrorBanner error={error} />}
         </form>
       </DialogContent>
     </Dialog>

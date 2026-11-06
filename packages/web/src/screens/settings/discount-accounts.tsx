@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react';
 
 import { api, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
-import { Button, Combobox, ErrorBanner, Field, FieldLabel } from '../../components';
-import { Notice, SettingsSection } from './section';
+import { Button, Combobox, ErrorBanner, Field, FieldLabel, useToast } from '../../components';
+import { SettingsSection } from './section';
 
 /**
  * The org's early-pay discount nominations (OB-136, OB-140; ROADMAP D-79, D-106, D-107).
@@ -62,6 +62,7 @@ async function collectActiveAccounts(): Promise<readonly Account[]> {
 
 export function DiscountAccountsSection(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const discountAccounts = useQuery({
     queryKey: DISCOUNT_ACCOUNTS_QUERY_KEY,
@@ -90,6 +91,7 @@ export function DiscountAccountsSection(): ReactElement {
       ),
     onSuccess: (saved) => {
       queryClient.setQueryData(DISCOUNT_ACCOUNTS_QUERY_KEY, saved);
+      toast.success('Discount accounts saved. Past entries are unchanged.');
     },
   });
 
@@ -128,13 +130,13 @@ export function DiscountAccountsSection(): ReactElement {
 
   return (
     <SettingsSection
+      id="discount-accounts"
+      group="Accounting"
       title="Discount accounts"
       description={
         <>
-          Which of the organization&rsquo;s own accounts an early-pay discount posts to (D-79) — the
-          account it debits when this org gives one to a customer, and the account it credits when a
-          vendor gives one to this org. Either may be left unset; an org that only invoices never
-          needs the second.
+          Where early-pay discounts are recorded. Changing an account affects future discounts only.
+          You can leave either one unset.
         </>
       }
     >
@@ -155,16 +157,11 @@ export function DiscountAccountsSection(): ReactElement {
         />
       )}
       {update.isError && <ErrorBanner error={update.error} />}
-      {update.isSuccess && !dirty && (
-        <Notice tone="success">
-          Saved. This moves future discounts only — nothing already posted is restated.
-        </Notice>
-      )}
 
       <div className="flex flex-wrap gap-4">
         <Field
           className="w-72"
-          hint="Debited when this org gives a customer an early-pay discount. An expense account."
+          hint="Early-pay discounts you give customers are recorded here. Pick an expense account."
         >
           <FieldLabel>Discount given</FieldLabel>
           <Combobox
@@ -177,7 +174,7 @@ export function DiscountAccountsSection(): ReactElement {
         </Field>
         <Field
           className="w-72"
-          hint="Credited when a vendor gives this org an early-pay discount. A revenue account."
+          hint="Early-pay discounts you receive from vendors are recorded here. Pick a revenue account."
         >
           <FieldLabel>Discount received</FieldLabel>
           <Combobox
@@ -193,7 +190,8 @@ export function DiscountAccountsSection(): ReactElement {
       <div>
         <Button
           variant="primary"
-          disabled={!dirty || update.isPending}
+          loading={update.isPending}
+          disabled={!dirty}
           onClick={() => {
             update.mutate({
               discountGivenAccountId: given,
@@ -202,7 +200,7 @@ export function DiscountAccountsSection(): ReactElement {
             });
           }}
         >
-          {update.isPending ? 'Saving…' : 'Save'}
+          Save
         </Button>
       </div>
     </SettingsSection>

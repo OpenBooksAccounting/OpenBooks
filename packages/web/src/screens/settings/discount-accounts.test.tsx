@@ -2,6 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { Toaster, ToastProvider } from '../../components';
 import type { StubRoute } from './test-support';
 import { installApiStub, renderWithQueryClient } from './test-support';
 
@@ -107,7 +108,12 @@ describe('DiscountAccountsSection', () => {
         }),
       },
     ]);
-    renderWithQueryClient(<DiscountAccountsSection />);
+    renderWithQueryClient(
+      <ToastProvider>
+        <DiscountAccountsSection />
+        <Toaster />
+      </ToastProvider>,
+    );
 
     expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
 
@@ -127,7 +133,7 @@ describe('DiscountAccountsSection', () => {
     });
     expect(patched?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
 
-    expect(await screen.findByText(/Saved\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Discount accounts saved/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 });
