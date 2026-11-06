@@ -1,17 +1,27 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
-import { Button, Combobox, ErrorBanner, ResponsiveTable } from '../../components';
+import {
+  Button,
+  Combobox,
+  EmptyState,
+  ErrorBanner,
+  ROW_LINK_ROW_CLASSES,
+  ResponsiveTable,
+  RowLink,
+} from '../../components';
+import { formatDate } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import { Amount, AmountCell } from './cells';
 import type { ReportFilterState } from './filters';
 import { encodeDimensionFilters, rangeQuery } from './filters';
 import { ReportPending, ReportTitle, describeRange } from './layout';
 
 /**
- * The general ledger for one account (OB-044; B4, B6; D-21).
+ * The general ledger for one account (OB-044; D-21).
  *
  * ## This response is not the list envelope
  *
@@ -87,29 +97,40 @@ export function GeneralLedgerView({
     queryFn: async (): Promise<GeneralLedger> =>
       unwrap(await api.GET('/v1/reports/general-ledger', { params: { query } })),
     enabled: accountId !== null,
+    // Keeps the page on screen while the next one loads, so the paging buttons can show
+    // that they are working instead of the whole report blinking away (DS-F2).
+    placeholderData: keepPreviousData,
   });
+
+  const picker = (
+    <Combobox
+      aria-label="Account"
+      value={accountId}
+      onValueChange={onAccountChange}
+      placeholder="Search the chart of accounts…"
+      options={accounts.map((account) => ({
+        value: account.id,
+        label: account.name,
+        detail: account.code,
+      }))}
+    />
+  );
 
   return (
     <div className="flex flex-col gap-3">
-      <label className="flex max-w-form flex-col gap-1">
-        <span className="text-sm font-medium text-text">Account</span>
-        <Combobox
-          aria-label="Account"
-          value={accountId}
-          onValueChange={onAccountChange}
-          placeholder="Search the chart of accounts…"
-          options={accounts.map((account) => ({
-            value: account.id,
-            label: account.name,
-            detail: account.code,
-          }))}
-        />
-      </label>
+      {accountId !== null && (
+        <label className="flex max-w-form flex-col gap-1">
+          <span className="text-sm font-medium text-text">Account</span>
+          {picker}
+        </label>
+      )}
 
       {accountId === null ? (
-        <p className="text-text-muted">
-          Choose an account, or open one from any line of another report.
-        </p>
+        <EmptyState
+          title="Choose an account"
+          body="Pick an account to see its entries, or click any account on another report."
+          action={<div className="w-72 max-w-full text-left">{picker}</div>}
+        />
       ) : page.isPending ? (
         <ReportPending />
       ) : page.isError ? (
@@ -125,6 +146,7 @@ export function GeneralLedgerView({
 
           <div className="flex items-center gap-2">
             <Button
+              loading={page.isPlaceholderData}
               disabled={pageIndex === 0}
               onClick={() => {
                 setPageIndex(pageIndex - 1);
@@ -133,6 +155,7 @@ export function GeneralLedgerView({
               Previous
             </Button>
             <Button
+              loading={page.isPlaceholderData}
               disabled={page.data.nextCursor === null}
               onClick={() => {
                 const next = page.data.nextCursor;
@@ -189,11 +212,11 @@ export function GeneralLedgerPage({
 
       <ResponsiveTable>
         <table aria-label="Balances" className="w-full border-collapse text-base">
-          <caption className="pb-1 text-left text-sm text-text-subtle">
-            Opening plus movement equals closing (B4), recomputed on every page.
+          <caption className="pb-1 text-left text-sm text-text-muted">
+            Opening plus movement equals closing, recalculated on every page.
           </caption>
           <thead>
-            <tr className="border-b border-border text-xs text-text-subtle">
+            <tr className="border-b border-border text-sm text-text-muted">
               <th scope="col" className="px-3 py-1 text-left font-medium" />
               <th scope="col" className="px-3 py-1 text-right font-medium">
                 Debits
@@ -217,7 +240,7 @@ export function GeneralLedgerPage({
       <ResponsiveTable>
         <table aria-label="Entries" className="w-full border-collapse text-base">
           <thead>
-            <tr className="border-b border-border text-xs text-text-subtle">
+            <tr className="border-b border-border text-sm text-text-muted">
               <th scope="col" className="px-3 py-1 text-left font-medium">
                 Date
               </th>
@@ -284,21 +307,24 @@ function EntryRow({ entry }: { readonly entry: GeneralLedgerEntry }): ReactEleme
   const memo = entry.lineMemo ?? entry.journalMemo;
 
   return (
-    <tr className="border-b border-border align-top last:border-0">
-      <td className="px-3 py-1 font-mono text-sm whitespace-nowrap">{entry.date}</td>
-      <td className="px-3 py-1 font-mono text-sm whitespace-nowrap">{entry.sequenceNumber}</td>
+    <tr className={`border-b border-border align-top last:border-0 ${ROW_LINK_ROW_CLASSES}`}>
+      <td className="px-3 py-1 text-sm whitespace-nowrap tabular-nums">{formatDate(entry.date)}</td>
+      <td className="px-3 py-1 text-sm whitespace-nowrap tabular-nums">
+        {/* The way into the journal behind the line (B-13); the row stretches this link. */}
+        <RowLink to={documentRoute('journal', entry.journalId)}>#{entry.sequenceNumber}</RowLink>
+      </td>
       <td className="px-3 py-1">
         <span className="flex flex-col gap-0.5">
           <span>{memo ?? ''}</span>
           {entry.contact !== null && (
-            <span className="text-xs text-text-subtle">{entry.contact.displayName}</span>
+            <span className="text-sm text-text-subtle">{entry.contact.displayName}</span>
           )}
           {entry.tags.length > 0 && (
             <span className="flex flex-wrap gap-1">
               {entry.tags.map((tag) => (
                 <span
                   key={`${tag.dimensionId}:${tag.dimensionValueId}`}
-                  className="rounded-full border border-border px-1.5 text-xs text-text-subtle"
+                  className="rounded-full border border-border px-1.5 text-sm text-text-subtle"
                 >
                   {tag.dimensionCode}: {tag.name}
                 </span>

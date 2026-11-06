@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 
 import type { components } from '../../api';
@@ -59,7 +60,11 @@ function page(overrides: Partial<GeneralLedger> = {}): GeneralLedger {
 
 describe('GeneralLedgerPage — the header', () => {
   it('prints opening, movement and closing for the page that was read', () => {
-    render(<GeneralLedgerPage page={page()} closingLeftBehind={null} />);
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page()} closingLeftBehind={null} />
+      </MemoryRouter>,
+    );
 
     const balances = within(screen.getByRole('table', { name: 'Balances' }));
     expect(balances.getByRole('rowheader', { name: 'Opening' })).toBeInTheDocument();
@@ -68,7 +73,11 @@ describe('GeneralLedgerPage — the header', () => {
   });
 
   it('says nothing about movement when the ledger has not moved', () => {
-    render(<GeneralLedgerPage page={page()} closingLeftBehind="150000" />);
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page()} closingLeftBehind="150000" />
+      </MemoryRouter>,
+    );
 
     expect(screen.queryByRole('status')).toBeNull();
   });
@@ -79,7 +88,11 @@ describe('GeneralLedgerPage — the header', () => {
    * read, and only the reader can decide whether to re-run the report.
    */
   it('reports a closing balance that moved between two page fetches', () => {
-    render(<GeneralLedgerPage page={page()} closingLeftBehind="120000" />);
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page()} closingLeftBehind="120000" />
+      </MemoryRouter>,
+    );
 
     const notice = screen.getByRole('status');
     expect(notice).toHaveTextContent('$1,200.00');
@@ -90,7 +103,11 @@ describe('GeneralLedgerPage — the header', () => {
 
 describe('GeneralLedgerPage — the entries', () => {
   it('names the single account on the opposite side', () => {
-    render(<GeneralLedgerPage page={page()} closingLeftBehind={null} />);
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page()} closingLeftBehind={null} />
+      </MemoryRouter>,
+    );
 
     expect(screen.getByText('1000 Bank')).toBeInTheDocument();
   });
@@ -101,22 +118,24 @@ describe('GeneralLedgerPage — the entries', () => {
    */
   it('shows a split entry as a split, and says when the list was truncated', () => {
     render(
-      <GeneralLedgerPage
-        page={page({
-          entries: [
-            entry({
-              counterparty: {
-                accounts: [
-                  { accountId: 'a', code: '1000', name: 'Bank' },
-                  { accountId: 'b', code: '2000', name: 'Payables' },
-                ],
-                accountCount: 5,
-              },
-            }),
-          ],
-        })}
-        closingLeftBehind={null}
-      />,
+      <MemoryRouter>
+        <GeneralLedgerPage
+          page={page({
+            entries: [
+              entry({
+                counterparty: {
+                  accounts: [
+                    { accountId: 'a', code: '1000', name: 'Bank' },
+                    { accountId: 'b', code: '2000', name: 'Payables' },
+                  ],
+                  accountCount: 5,
+                },
+              }),
+            ],
+          })}
+          closingLeftBehind={null}
+        />
+      </MemoryRouter>,
     );
 
     expect(screen.getByText('— Split — 1000, 2000 +3 more')).toBeInTheDocument();
@@ -124,31 +143,37 @@ describe('GeneralLedgerPage — the entries', () => {
 
   it('carries each line’s dimension tags, qualified by their axis', () => {
     render(
-      <GeneralLedgerPage
-        page={page({
-          entries: [
-            entry({
-              tags: [
-                {
-                  dimensionId: 'dept',
-                  dimensionCode: 'DEPT',
-                  dimensionValueId: 'sales',
-                  code: 'SALES',
-                  name: 'Sales team',
-                },
-              ],
-            }),
-          ],
-        })}
-        closingLeftBehind={null}
-      />,
+      <MemoryRouter>
+        <GeneralLedgerPage
+          page={page({
+            entries: [
+              entry({
+                tags: [
+                  {
+                    dimensionId: 'dept',
+                    dimensionCode: 'DEPT',
+                    dimensionValueId: 'sales',
+                    code: 'SALES',
+                    name: 'Sales team',
+                  },
+                ],
+              }),
+            ],
+          })}
+          closingLeftBehind={null}
+        />
+      </MemoryRouter>,
     );
 
     expect(screen.getByText('DEPT: Sales team')).toBeInTheDocument();
   });
 
   it('runs the balance down the page as debits less credits', () => {
-    render(<GeneralLedgerPage page={page()} closingLeftBehind={null} />);
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page()} closingLeftBehind={null} />
+      </MemoryRouter>,
+    );
 
     const entries = within(screen.getByRole('table', { name: 'Entries' }));
     const cells = entries.getAllByRole('cell');
@@ -157,8 +182,26 @@ describe('GeneralLedgerPage — the entries', () => {
   });
 
   it('says so rather than showing an empty table when the range holds nothing', () => {
-    render(<GeneralLedgerPage page={page({ entries: [] })} closingLeftBehind={null} />);
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page({ entries: [] })} closingLeftBehind={null} />
+      </MemoryRouter>,
+    );
 
     expect(screen.getByText('No entries in this range.')).toBeInTheDocument();
+  });
+
+  it('links each entry to its journal and shows the date as a readable date (B-13)', () => {
+    render(
+      <MemoryRouter>
+        <GeneralLedgerPage page={page()} closingLeftBehind={null} />
+      </MemoryRouter>,
+    );
+
+    const link = within(screen.getByRole('table', { name: 'Entries' })).getByRole('link', {
+      name: '#17',
+    });
+    expect(link).toHaveAttribute('href', '/journals/33333333-3333-4333-8333-333333333333');
+    expect(screen.queryByText(/^\d{4}-\d{2}-\d{2}$/)).toBeNull();
   });
 });

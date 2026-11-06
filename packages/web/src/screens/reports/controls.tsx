@@ -4,10 +4,16 @@ import { useState } from 'react';
 
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
-import { Button, Select } from '../../components';
+import { Button, CONTROL_CLASSES, FilterPanel, Select } from '../../components';
 import { cx } from '../../lib/cx';
-import type { AxisFilterState, ReportFilterState } from './filters';
-import { axisFilterFor, isAxisFilterActive, withAxisFilter } from './filters';
+import type { AxisFilterState, DatePreset, ReportFilterState } from './filters';
+import {
+  DATE_PRESETS,
+  axisFilterFor,
+  isAxisFilterActive,
+  isDatePreset,
+  withAxisFilter,
+} from './filters';
 
 /**
  * The shared controls: one date range, one dimension-filter panel, one slice axis
@@ -105,6 +111,8 @@ export interface ReportControlsProps {
   readonly onChange: (next: ReportFilterState) => void;
   readonly capabilities: ReportCapabilities;
   readonly dimensions: readonly Dimension[];
+  readonly preset: DatePreset;
+  readonly onPresetChange: (preset: DatePreset) => void;
 }
 
 /**
@@ -118,30 +126,44 @@ export function ReportControls({
   onChange,
   capabilities,
   dimensions,
+  preset,
+  onPresetChange,
 }: ReportControlsProps): ReactElement {
   const [panelOpen, setPanelOpen] = useState(false);
+  const activeCount =
+    state.axes.filter(isAxisFilterActive).length + (state.groupBy === null ? 0 : 1);
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
-      <div className="flex flex-wrap items-end gap-3">
+      <FilterPanel activeCount={activeCount}>
+        {capabilities.dates === 'range' && (
+          <div className="flex flex-col gap-1">
+            <span className="text-sm font-medium text-text">Period</span>
+            <Select
+              aria-label="Period"
+              value={preset}
+              options={DATE_PRESETS.map((entry) => ({ value: entry.id, label: entry.label }))}
+              onValueChange={(value) => {
+                if (isDatePreset(value)) onPresetChange(value);
+              }}
+              className="w-44"
+            />
+          </div>
+        )}
         {capabilities.dates === 'range' && (
           <DateControl
             label="From"
             value={state.from}
-            hint="Empty runs from the ledger's beginning."
+            hint={state.from === '' ? 'Blank starts at the first entry.' : undefined}
             onChange={(from) => {
               onChange({ ...state, from });
             }}
           />
         )}
         <DateControl
-          label={capabilities.dates === 'range' ? 'To' : 'As at'}
+          label={capabilities.dates === 'range' ? 'To' : 'As of'}
           value={state.to}
-          hint={
-            capabilities.dates === 'range'
-              ? 'Empty includes every posting to date.'
-              : 'A position at a point in time.'
-          }
+          hint={undefined}
           onChange={(to) => {
             onChange({ ...state, to });
           }}
@@ -162,6 +184,11 @@ export function ReportControls({
               }}
               className="w-40"
             />
+            <span className="max-w-48 text-sm text-text-muted">
+              {state.basis === 'cash'
+                ? 'Counts money when it is paid or received.'
+                : 'Counts income and costs when billed.'}
+            </span>
           </div>
         )}
 
@@ -169,13 +196,13 @@ export function ReportControls({
           // A `<div>` and an `aria-label` rather than a `<label>`: the select's trigger is a
           // button, which `<label>` cannot be associated with, and the name has to reach it.
           <div className="flex flex-col gap-1">
-            <span className="text-sm font-medium text-text">Slice by</span>
+            <span className="text-sm font-medium text-text">Split by</span>
             <Select
-              aria-label="Slice by"
+              aria-label="Split by"
               value={state.groupBy}
-              placeholder="Not sliced"
+              placeholder="No split"
               options={[
-                { value: NO_GROUP, label: 'Not sliced' },
+                { value: NO_GROUP, label: 'No split' },
                 ...dimensions.map((dimension) => ({
                   value: dimension.id,
                   label: `${dimension.code} — ${dimension.name}`,
@@ -186,6 +213,9 @@ export function ReportControls({
               }}
               className="w-56"
             />
+            <span className="max-w-56 text-sm text-text-muted">
+              One column per department, project or other tag.
+            </span>
           </div>
         )}
 
@@ -196,11 +226,11 @@ export function ReportControls({
               setPanelOpen(!panelOpen);
             }}
           >
-            {panelOpen ? 'Hide filters' : 'Filters'}
+            {panelOpen ? 'Hide tag filters' : 'Filter by tag'}
           </Button>
         )}
 
-        <label className="ml-auto flex items-center gap-2 text-base text-text-muted">
+        <label className="flex items-center gap-2 text-base text-text-muted md:ml-auto">
           <input
             type="checkbox"
             className="size-4"
@@ -209,11 +239,9 @@ export function ReportControls({
               onChange({ ...state, hideZeroRows: event.target.checked });
             }}
           />
-          {/* Off by default: the server sends zero rows on purpose, and an account standing
-              at zero is how someone notices the month was posted somewhere else. */}
-          Hide rows standing at zero
+          Hide zero rows
         </label>
-      </div>
+      </FilterPanel>
 
       <ActiveFilterSummary state={state} dimensions={dimensions} onChange={onChange} />
 
@@ -243,7 +271,7 @@ function DateControl({
 }: {
   readonly label: string;
   readonly value: string;
-  readonly hint: string;
+  readonly hint: string | undefined;
   readonly onChange: (value: string) => void;
 }): ReactElement {
   return (
@@ -255,12 +283,9 @@ function DateControl({
         onChange={(event) => {
           onChange(event.target.value);
         }}
-        className={cx(
-          'h-9 rounded-md border border-border bg-surface px-2 text-base text-text',
-          'font-mono tabular-nums',
-        )}
+        className={cx(CONTROL_CLASSES, 'w-auto tabular-nums')}
       />
-      <span className="text-xs text-text-subtle">{hint}</span>
+      {hint !== undefined && <span className="text-sm text-text-muted">{hint}</span>}
     </label>
   );
 }
@@ -311,7 +336,7 @@ function AxisFilter({
               toggleValue(dimensionValue.id, event.target.checked);
             }}
           />
-          <span className="font-mono text-xs text-text-subtle">{dimensionValue.code}</span>
+          <span className="text-sm tabular-nums text-text-subtle">{dimensionValue.code}</span>
           {dimensionValue.name}
         </label>
       ))}
@@ -325,6 +350,7 @@ function AxisFilter({
           }}
         />
         Unassigned
+        <span className="text-sm text-text-subtle">(no value set)</span>
       </label>
     </fieldset>
   );
@@ -366,7 +392,7 @@ function ActiveFilterSummary({
             <button
               type="button"
               aria-label={`Clear the ${dimension?.name ?? 'axis'} filter`}
-              className="text-text-subtle hover:text-text"
+              className="flex size-6 items-center justify-center text-text-subtle hover:text-text"
               onClick={() => {
                 onChange(
                   withAxisFilter(state, {
@@ -405,8 +431,9 @@ export function UnusedControlNotice({
   if (!capabilities.dimensions && state.axes.some(isAxisFilterActive)) {
     ignored.push('the dimension filters');
   }
-  if (!capabilities.groupBy && state.groupBy !== null) ignored.push('the slice axis');
-  if (capabilities.dates === 'asOf' && state.from !== '') ignored.push('the start date');
+  if (!capabilities.groupBy && state.groupBy !== null) ignored.push('the split');
+  // The start date is not listed for as-of reports: a period preset always sets one, and a
+  // position at a date has no start to ignore.
   if (ignored.length === 0) return null;
 
   return (

@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement, ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ApiModule from '../../api';
@@ -123,7 +124,11 @@ const { AuditView } = await import('./audit');
 
 function Providers({ children }: { readonly children: ReactNode }): ReactElement {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
 describe('AuditView', () => {
@@ -170,10 +175,10 @@ describe('AuditView', () => {
       </Providers>,
     );
 
-    expect(await screen.findByText(/needs its own/)).toBeInTheDocument();
+    expect(await screen.findByText(/can’t view the audit trail/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     // The toolbar — including the actor picker — still renders around the notice.
-    expect(screen.getByRole('combobox', { name: 'Actor' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Done by' })).toBeInTheDocument();
   });
 
   it('still renders the trail when only the actor picker lacks its permission', async () => {
@@ -187,5 +192,21 @@ describe('AuditView', () => {
     expect(await screen.findByText('Adjusting entry No. 128')).toBeInTheDocument();
     // The picker offers only the "everyone" sentinel — no crash, no error banner for it.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows readable action and actor labels and links a journal row to its entry', async () => {
+    render(
+      <Providers>
+        <AuditView />
+      </Providers>,
+    );
+
+    const row = (await screen.findByText('Adjusting entry No. 128')).closest('tr');
+    expect(row?.textContent).toContain('Posted');
+    expect(row?.textContent).not.toContain('posted');
+    expect(within(row as HTMLElement).getByRole('link', { name: /^.128$/ })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/journals\//),
+    );
   });
 });

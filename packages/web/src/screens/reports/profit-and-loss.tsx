@@ -114,7 +114,7 @@ export function ProfitAndLossReport({
         <ResponsiveTable>
           <table className="w-full border-collapse text-base">
             <caption className="pt-2 pb-1 text-left text-sm font-semibold text-text">
-              Every slice, including unassigned
+              Every group, including Unassigned
             </caption>
             <tbody>
               <TotalRow label="Revenue" value={report.totals.revenue} />
@@ -126,9 +126,8 @@ export function ProfitAndLossReport({
       )}
 
       {groupBy !== null && (
-        <p className="text-xs text-text-subtle">
-          These totals equal the same statement run without a slice — tagging never moves money
-          (B6), which is why the unassigned bucket is always one of the groups above.
+        <p className="max-w-prose text-sm text-text-muted">
+          Totals include every group plus Unassigned.
         </p>
       )}
     </div>
@@ -217,7 +216,7 @@ function ReviewNotice({
       role="status"
       className="rounded-md border border-border bg-surface-sunken px-3 py-2 text-sm text-text-muted"
     >
-      <p className="font-medium text-text">Some entries are not recognised and need review</p>
+      <p className="font-medium text-text">Some entries are not recognized and need review</p>
       <ul className="mt-1 list-disc pl-5">
         {review.map((flag) => (
           <li key={flag.kind}>{flag.detail}</li>

@@ -1,5 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
+import { formatDate, formatDateRange } from '../../lib/dates';
+
 /**
  * The chrome every viewer shares: a heading, the applied period, and the basis.
  */
@@ -17,7 +19,7 @@ export function ReportTitle({
     <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border-strong pb-2">
       <div className="flex flex-col">
         <h2 className="text-lg font-semibold text-text">{title}</h2>
-        <p className="text-sm text-text-muted">{subtitle}</p>
+        <p className="max-w-prose text-sm text-text-muted">{subtitle}</p>
       </div>
       {aside}
     </div>
@@ -34,7 +36,7 @@ export function ReportTitle({
  */
 export function BasisBadge({ basis }: { readonly basis: 'accrual' | 'cash' }): ReactElement {
   return (
-    <span className="rounded-full border border-border bg-surface-sunken px-2 py-0.5 text-xs text-text-muted">
+    <span className="rounded-full border border-border bg-surface-sunken px-2 py-0.5 text-sm text-text-muted">
       {basis === 'cash' ? 'Cash basis' : 'Accrual basis'}
     </span>
   );
@@ -42,9 +44,10 @@ export function BasisBadge({ basis }: { readonly basis: 'accrual' | 'cash' }): R
 
 /** The bounds the server says it applied, which is not always the ones that were sent. */
 export function describeRange(from: string | null, to: string | null): string {
-  const start = from ?? 'the ledger’s beginning';
-  const end = to ?? 'every posting to date';
-  return `${start} to ${end}, both inclusive`;
+  if (from !== null && to !== null) return formatDateRange(from, to);
+  if (from !== null) return `${formatDate(from)} – today`;
+  if (to !== null) return `Beginning of ledger – ${formatDate(to)}`;
+  return 'All dates';
 }
 
 export function ReportPending(): ReactElement {

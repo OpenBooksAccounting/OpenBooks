@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement, ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type * as ApiModule from '../../api';
 import { ReportsScreen } from '../reports';
+import { presetRange } from './filters';
+import { todayLocal } from '../../lib/dates';
 import { UnusedControlNotice } from './controls';
 import { initialFilterState } from './filters';
 
@@ -48,7 +51,7 @@ describe('UnusedControlNotice', () => {
     );
 
     expect(
-      screen.getByText(/does not take the dimension filters or the slice axis or the start date/),
+      screen.getByText(/does not take the dimension filters or the split/),
     ).toBeInTheDocument();
   });
 
@@ -130,13 +133,49 @@ vi.mock('../../api', async (importOriginal) => {
   };
 });
 
-function Providers({ children }: { readonly children: ReactNode }): ReactElement {
+function Where(): ReactElement {
+  const location = useLocation();
+  return <output data-testid="where">{location.search}</output>;
+}
+
+function Providers({
+  children,
+  at = '/reports',
+}: {
+  readonly children: ReactNode;
+  readonly at?: string;
+}): ReactElement {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[at]}>
+        {children}
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
 describe('ReportsScreen', () => {
-  it('opens on the trial balance and reaches the other three', async () => {
+  it('opens on profit and loss for this month, hiding zero rows', async () => {
+    render(
+      <Providers>
+        <ReportsScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Profit and loss' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Profit and loss' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByLabelText('From')).toHaveValue(presetRange('this-month', todayLocal()).from);
+    expect(screen.getByRole('checkbox', { name: 'Hide zero rows' })).toBeChecked();
+    // The default view has no URL spelling at all.
+    expect(screen.getByTestId('where')).toHaveTextContent('');
+  });
+
+  it('reaches the other reports and keeps the choice in the URL', async () => {
     const user = userEvent.setup();
     render(
       <Providers>
@@ -144,27 +183,56 @@ describe('ReportsScreen', () => {
       </Providers>,
     );
 
+    await user.click(screen.getByRole('button', { name: 'Trial balance' }));
     expect(await screen.findByRole('table', { name: 'Trial balance' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Profit and loss' }));
-    expect(await screen.findByRole('heading', { name: 'Profit and loss' })).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('report=trial-balance');
 
     await user.click(screen.getByRole('button', { name: 'General ledger' }));
-    expect(
-      await screen.findByText(/Choose an account, or open one from any line/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Choose an account')).toBeInTheDocument();
+  });
+
+  it('restores the report and the range from the URL', () => {
+    render(
+      <Providers at="/reports?report=balance-sheet&preset=custom&from=2026-01-01&to=2026-03-31&basis=cash&showZero=1">
+        <ReportsScreen />
+      </Providers>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Balance sheet' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByLabelText('As of')).toHaveValue('2026-03-31');
+    expect(screen.getByRole('checkbox', { name: 'Hide zero rows' })).not.toBeChecked();
+  });
+
+  it('writes a typed range and a preset change back to the URL', async () => {
+    const user = userEvent.setup();
+    render(
+      <Providers>
+        <ReportsScreen />
+      </Providers>,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Period' }));
+    await user.click(await screen.findByRole('option', { name: 'Last year' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('preset=last-year');
+    expect(screen.getByLabelText('To')).toHaveValue(presetRange('last-year', todayLocal()).to);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Hide zero rows' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('showZero=1');
   });
 
   /** The trial balance is M1's endpoint: one upper bound, no range. */
   it('offers only the controls the current report accepts', async () => {
     const user = userEvent.setup();
     render(
-      <Providers>
+      <Providers at="/reports?report=trial-balance">
         <ReportsScreen />
       </Providers>,
     );
 
-    expect(screen.getByText('As at')).toBeInTheDocument();
+    expect(screen.getByText('As of')).toBeInTheDocument();
     expect(screen.queryByText('From')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Profit and loss' }));

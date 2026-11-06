@@ -7,7 +7,7 @@ import type { HierarchyRow } from './tree';
 import { buildRowTree, pruneZeroRows } from './tree';
 
 /**
- * The section table both statements are built from (OB-052; B7).
+ * The section table both statements are built from (OB-052).
  *
  * The P&L's rows and the balance sheet's are the same shape — a code, a name, the
  * account's **own** amount, and the subtotal of its subtree — so they get one renderer.
@@ -59,13 +59,13 @@ export function StatementSection<Row extends StatementRow>({
 
   return (
     <section className="flex flex-col gap-1">
-      <h4 className="text-sm font-semibold tracking-wide text-text-muted uppercase">{title}</h4>
+      <h4 className="text-sm font-medium text-text-muted">{title}</h4>
       {/* Named, because a statement puts two or three of these on one page with identical
           column headers, and an unnamed table is "table" three times to a screen reader. */}
       <ResponsiveTable>
         <table aria-label={title} className="w-full border-collapse text-base">
           <thead>
-            <tr className="border-b border-border text-xs text-text-subtle">
+            <tr className="border-b border-border text-sm text-text-muted">
               <th scope="col" className="px-3 py-1 text-left font-medium">
                 Account
               </th>
@@ -94,7 +94,7 @@ export function StatementSection<Row extends StatementRow>({
                     // class per depth: a chart may nest deeper than any fixed set of classes.
                     style={{ paddingInlineStart: `calc(var(--spacing) * ${String(depth * 4)})` }}
                   >
-                    <span className="font-mono text-xs text-text-subtle">{row.code}</span>
+                    <span className="text-sm tabular-nums text-text-subtle">{row.code}</span>
                     <DrillLink
                       onClick={() => {
                         onDrillThrough(row.accountId);
@@ -103,7 +103,7 @@ export function StatementSection<Row extends StatementRow>({
                     >
                       <span className={cx(hasChildren && 'font-medium')}>{row.name}</span>
                     </DrillLink>
-                    {!row.isActive && <span className="text-xs text-text-subtle">(inactive)</span>}
+                    {!row.isActive && <span className="text-sm text-text-subtle">(inactive)</span>}
                   </span>
                 </th>
                 <AmountCell value={row.amount} />
@@ -137,11 +137,8 @@ export function StatementSection<Row extends StatementRow>({
  */
 export function SubtotalNote(): ReactElement {
   return (
-    <p className="text-xs text-text-subtle">
-      <strong className="font-medium">Amount</strong> is the account&rsquo;s own postings;{' '}
-      <strong className="font-medium">Subtotal</strong> adds every account beneath it (B7). A
-      section total is the sum of the Amount column — adding the subtotals would count each subtree
-      once per level.
+    <p className="max-w-prose text-sm text-text-muted">
+      Subtotal includes all accounts beneath this one.
     </p>
   );
 }

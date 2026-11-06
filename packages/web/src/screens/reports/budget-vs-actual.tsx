@@ -5,10 +5,11 @@ import { useState } from 'react';
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
 import { ErrorBanner, ResponsiveTable, Select } from '../../components';
+import { formatDateRange, todayLocal } from '../../lib/dates';
 import { cx } from '../../lib/cx';
 import { AmountCell, GroupHeading, isZeroAmount } from './cells';
 import type { ReportFilterState } from './filters';
-import { basisQuery, sliceQuery, todayCalendarDate } from './filters';
+import { basisQuery, sliceQuery } from './filters';
 import { BasisBadge, ReportPending, ReportTitle, describeRange } from './layout';
 
 /**
@@ -59,9 +60,9 @@ const PERIODS_QUERY_KEY = ['reports', 'budget-vs-actual', 'periods'] as const;
  * periods are all in the future) the earliest one. Never a blank selection when periods
  * exist — a reader opening this tab wants this month's budget, not an empty report.
  */
-function defaultPeriodId(periods: readonly FiscalPeriod[]): string | null {
+export function defaultPeriodId(periods: readonly FiscalPeriod[]): string | null {
   if (periods.length === 0) return null;
-  const today = todayCalendarDate();
+  const today = todayLocal();
   const byRecency = [...periods].sort((left, right) =>
     right.startDate.localeCompare(left.startDate),
   );
@@ -117,8 +118,7 @@ export function BudgetVsActualView({ state }: BudgetVsActualViewProps): ReactEle
 
       {periods.isSuccess && periodList.length === 0 && (
         <p className="text-text-subtle">
-          No fiscal periods exist yet. Generate one from Settings before running this report — every
-          budget and every posting belongs to a period, and nothing creates one on your behalf.
+          No fiscal periods yet. Create one in Settings before running this report.
         </p>
       )}
 
@@ -166,7 +166,7 @@ function PeriodControl({
           disabled={periods.length === 0}
           options={byRecency.map((period) => ({
             value: period.id,
-            label: `${period.name} (${period.startDate} – ${period.endDate})`,
+            label: `${period.name} (${formatDateRange(period.startDate, period.endDate)})`,
           }))}
           onValueChange={onChange}
           className="w-72"
@@ -204,8 +204,8 @@ export function BudgetVsActualReport({
 
       {groupBy !== null && (
         <TripletTable
-          ariaLabel="Every slice, including unassigned"
-          caption="Every slice, including unassigned"
+          ariaLabel="Every group, including Unassigned"
+          caption="Every group, including Unassigned"
           rows={[
             { label: 'Revenue', triplet: report.totals.revenue },
             { label: 'Expenses', triplet: report.totals.expenses },
@@ -215,9 +215,8 @@ export function BudgetVsActualReport({
       )}
 
       {groupBy !== null && (
-        <p className="text-xs text-text-subtle">
-          These totals equal the same report run without a slice — tagging never moves money (B6),
-          which is why the unassigned bucket is always one of the groups above.
+        <p className="max-w-prose text-sm text-text-muted">
+          Totals include every group plus Unassigned.
         </p>
       )}
     </div>
@@ -273,11 +272,11 @@ function BudgetVsActualSectionTable({
 
   return (
     <section className="flex flex-col gap-1">
-      <h4 className="text-sm font-semibold tracking-wide text-text-muted uppercase">{title}</h4>
+      <h4 className="text-sm font-medium text-text-muted">{title}</h4>
       <ResponsiveTable>
         <table aria-label={title} className="w-full border-collapse text-base">
           <thead>
-            <tr className="border-b border-border text-xs text-text-subtle">
+            <tr className="border-b border-border text-sm text-text-muted">
               <th scope="col" className="px-3 py-1 text-left font-medium">
                 Account
               </th>
@@ -307,15 +306,14 @@ function BudgetVsActualSectionTable({
               <tr key={row.accountId} className="border-b border-border last:border-0">
                 <th scope="row" className="px-3 py-1 text-left font-normal">
                   <span className="flex items-baseline gap-2">
-                    <span className="font-mono text-xs text-text-subtle">{row.code}</span>
+                    <span className="text-sm tabular-nums text-text-subtle">{row.code}</span>
                     {row.name}
                   </span>
                 </th>
                 <AmountCell value={row.budget} />
                 <AmountCell value={row.actual} />
                 {/* Signed to the section the same way `ProfitAndLossRow`'s amounts are — a
-                    positive variance is favourable, and `AmountCell` colors it accordingly
-                    with no sign flip in this layer (`cells.tsx`). */}
+                    positive variance is favorable; the sign carries it, not a color (DS-C3). */}
                 <AmountCell value={row.variance} />
                 <VariancePercentCell value={row.variancePercent} />
               </tr>
@@ -341,8 +339,7 @@ function BudgetVsActualSectionTable({
 /**
  * `variancePercent` arrives as a plain number (`variance / budget × 100`) rather than a
  * wire cents string, because it is a ratio and not an amount — so it takes its own cell
- * rather than `AmountCell`, which formats minor units. It borrows the same two amount
- * tokens `AmountCell`/`Amount` use (`cells.tsx`) rather than a color invented here, and
+ * rather than `AmountCell`, which formats minor units. Plain text, signed (DS-C3), and
  * `null` — a zero budget, which the section header comment says rows are still included
  * for — prints as a dash instead of a claimed 0%.
  */
@@ -354,12 +351,7 @@ function VariancePercentCell({ value }: { readonly value: number | null }): Reac
           —
         </span>
       ) : (
-        <span
-          className={cx(
-            'font-mono tabular-nums',
-            value < 0 ? 'text-amount-negative' : 'text-amount-positive',
-          )}
-        >
+        <span className="font-mono tabular-nums">
           {value > 0 ? '+' : ''}
           {value.toFixed(1)}%
         </span>
@@ -390,7 +382,7 @@ function TripletTable({
           </caption>
         )}
         <thead>
-          <tr className="border-b border-border text-xs text-text-subtle">
+          <tr className="border-b border-border text-sm text-text-muted">
             <th scope="col" className="px-3 py-1 text-left font-medium">
               <span className="sr-only">Line</span>
             </th>

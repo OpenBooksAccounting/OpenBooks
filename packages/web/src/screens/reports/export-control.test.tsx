@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { Toaster, ToastProvider } from '../../components';
 import { buildExportUrl, ExportControl } from './export-control';
 import { initialFilterState } from './filters';
 
@@ -77,7 +78,9 @@ describe('buildExportUrl', () => {
   it('carries `from`/`to` for cash flow, with no basis or account', () => {
     const url = buildExportUrl('cash-flow', 'xlsx', initialFilterState('2026-06-30'), null);
 
-    expect(url).toBe('/v1/reports/export?report=cash-flow&to=2026-06-30&format=xlsx');
+    expect(url).toBe(
+      '/v1/reports/export?report=cash-flow&from=2026-06-01&to=2026-06-30&format=xlsx',
+    );
   });
 
   it('returns null for the tabs the export endpoint does not cover', () => {
@@ -101,7 +104,8 @@ describe('ExportControl', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('disables both buttons on the general ledger until an account is chosen', () => {
+  it('disables both formats on the general ledger until an account is chosen', async () => {
+    const user = userEvent.setup();
     render(
       <ExportControl
         view="general-ledger"
@@ -110,39 +114,48 @@ describe('ExportControl', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Export Excel' })).toBeDisabled();
     expect(screen.getByText('Choose an account to export')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(screen.getByRole('menuitem', { name: 'CSV' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: 'Excel' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 
-  it('enables the buttons once an account is chosen, and downloads on click', async () => {
+  it('downloads on choosing a format and confirms with a toast', async () => {
     const user = userEvent.setup();
 
     render(
-      <ExportControl
-        view="general-ledger"
-        filters={initialFilterState('2026-06-30')}
-        ledgerAccountId="acct-1"
-      />,
+      <ToastProvider>
+        <ExportControl
+          view="general-ledger"
+          filters={initialFilterState('2026-06-30')}
+          ledgerAccountId="acct-1"
+        />
+        <Toaster />
+      </ToastProvider>,
     );
 
-    const button = screen.getByRole('button', { name: 'Export CSV' });
-    expect(button).not.toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    const item = screen.getByRole('menuitem', { name: 'CSV' });
 
-    // Spied only for the click, so rendering itself still uses jsdom's real
-    // `createElement` — mocking it earlier would make every host element in the tree
-    // the same anchor node.
-    const anchor = document.createElement('a');
-    const clicked = vi.spyOn(anchor, 'click').mockImplementation(() => {});
-    const createElement = vi.spyOn(document, 'createElement').mockReturnValue(anchor);
+    // The download is a momentary anchor click; capture its href instead of navigating.
+    const hrefs: string[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      hrefs.push(this.href);
+    });
 
-    await user.click(button);
+    await user.click(item);
 
     expect(clicked).toHaveBeenCalledOnce();
-    expect(anchor.href).toContain('/v1/reports/export?report=general-ledger');
-    expect(anchor.href).toContain('accountId=acct-1');
-    expect(anchor.href).toContain('format=csv');
+    expect(hrefs[0]).toContain('/v1/reports/export?report=general-ledger');
+    expect(hrefs[0]).toContain('accountId=acct-1');
+    expect(hrefs[0]).toContain('format=csv');
 
-    createElement.mockRestore();
+    clicked.mockRestore();
+    expect(await screen.findByText('CSV export started')).toBeInTheDocument();
   });
 });

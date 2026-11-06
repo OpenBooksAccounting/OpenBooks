@@ -74,10 +74,8 @@ export function CashFlowReport({
         subtitle={describeRange(report.range.from, report.range.to)}
         aside={<BasisBadge basis={report.basis} />}
       />
-      <p className="text-xs text-text-subtle">
-        Net income and the reconciliation to it are shown on the basis above; the change in cash
-        itself is always the ledger&rsquo;s cash accounts moving, which is a fact rather than a
-        recognition choice.
+      <p className="max-w-prose text-sm text-text-muted">
+        Net change in cash is always taken from your cash accounts.
       </p>
 
       <ResponsiveTable>
@@ -110,7 +108,7 @@ function ReconciliationNote({ reconciles }: { readonly reconciles: boolean }): R
     <p
       className={
         reconciles
-          ? 'text-xs text-text-subtle'
+          ? 'max-w-prose text-sm text-text-muted'
           : cx(
               'rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm',
               'text-warning-text',
@@ -118,14 +116,9 @@ function ReconciliationNote({ reconciles }: { readonly reconciles: boolean }): R
       }
     >
       {reconciles
-        ? 'Net income plus adjustments equals the net change in cash, and opening cash plus ' +
-          'that change equals closing cash. This first version reports the reconciliation as ' +
-          'one line rather than a categorized operating/investing/financing split, which a ' +
-          'fixed-asset register and a per-account activity classification would be needed to ' +
-          'derive correctly — a wrong split would be worse than this honest one.'
-        : 'The reconciliation does not hold. That is a data or server fault rather than an ' +
-          'unusual period — adjustments is defined as the figure that makes it hold — and ' +
-          'should be reported rather than trusted.'}
+        ? 'Net income plus adjustments equals the net change in cash. Adjustments are shown as ' +
+          'one line, not split into operating, investing and financing.'
+        : 'These figures do not reconcile. Treat the report as unreliable and contact support.'}
     </p>
   );
 }
@@ -148,7 +141,7 @@ function Row({
       <th scope="row" className="px-3 py-1 text-left font-normal">
         <span className="flex flex-col">
           <span className={emphasis === true ? 'font-semibold' : undefined}>{label}</span>
-          {note !== undefined && <span className="text-xs text-text-subtle">{note}</span>}
+          {note !== undefined && <span className="text-sm text-text-muted">{note}</span>}
         </span>
       </th>
       <AmountCell value={value} emphasis={emphasis ?? false} />

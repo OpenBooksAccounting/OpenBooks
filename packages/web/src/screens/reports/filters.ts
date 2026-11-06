@@ -1,4 +1,5 @@
 import type { components } from '../../api';
+import { todayLocal } from '../../lib/dates';
 
 /**
  * The state behind the shared report controls, and the encoding that turns it into
@@ -34,7 +35,7 @@ export interface AxisFilterState {
 export interface ReportFilterState {
   /** Inclusive lower bound. `''` is the ledger's beginning, which the reports report back. */
   readonly from: string;
-  /** Inclusive upper bound, and the "as at" date of the two point-in-time reports. */
+  /** Inclusive upper bound, and the "as of" date of the two point-in-time reports. */
   readonly to: string;
   /** The dimension axis to slice by, or `null` for one undivided report. */
   readonly groupBy: string | null;
@@ -42,37 +43,92 @@ export interface ReportFilterState {
   /** The recognition basis for reports that offer the choice (K1, D-87). */
   readonly basis: 'accrual' | 'cash';
   /**
-   * Zero rows are included by the server on purpose — an empty bank account is how
-   * someone notices the month's receipts were posted somewhere else — so hiding them is
-   * offered and never applied by default.
+   * Zero rows are sent by the server on purpose, so an empty account is still one click
+   * away; the screen hides them by default because most charts are mostly empty accounts.
    */
   readonly hideZeroRows: boolean;
 }
 
-/**
- * `YYYY-MM-DD` in the reader's own timezone.
- *
- * Not `toISOString().slice(0, 10)`. `calendarDateSchema` is a calendar date and not an
- * instant precisely so that which period an entry lands in does not depend on the
- * reader's clock; slicing a UTC instant would reintroduce that, putting a reader west of
- * UTC on tomorrow's date every evening.
- */
-export function todayCalendarDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+/** The date presets the range controls offer. `custom` means `from`/`to` were typed. */
+export type DatePreset =
+  'this-month' | 'last-month' | 'this-quarter' | 'year-to-date' | 'last-year' | 'custom';
+
+export const DATE_PRESETS: readonly { readonly id: DatePreset; readonly label: string }[] = [
+  { id: 'this-month', label: 'This month' },
+  { id: 'last-month', label: 'Last month' },
+  { id: 'this-quarter', label: 'This quarter' },
+  { id: 'year-to-date', label: 'Year to date' },
+  { id: 'last-year', label: 'Last year' },
+  { id: 'custom', label: 'Custom' },
+];
+
+export const DEFAULT_PRESET: DatePreset = 'this-month';
+
+export function isDatePreset(value: string): value is DatePreset {
+  return DATE_PRESETS.some((preset) => preset.id === value);
 }
 
-export function initialFilterState(today: string = todayCalendarDate()): ReportFilterState {
+function pad(n: number, width = 2): string {
+  return String(n).padStart(width, '0');
+}
+
+function ymd(year: number, month: number, day: number): string {
+  return `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
+}
+
+/** Last day of `month` (1-12), by UTC arithmetic so no zone can move it. */
+function lastDayOfMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * The calendar range a preset names, relative to `today`.
+ *
+ * Current-period presets stop at today rather than at period end: a report "for this month"
+ * read on the 5th is month-to-date, and an as-of report (balance sheet) should show the
+ * position now, not a future date. "Year to date" is the calendar year because the fiscal
+ * year start is a per-org setting this screen has not read (D-17). Date parts are read from
+ * the string, never via `new Date('YYYY-MM-DD')` (DS-D1).
+ */
+export function presetRange(
+  preset: Exclude<DatePreset, 'custom'>,
+  today: string,
+): { readonly from: string; readonly to: string } {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  switch (preset) {
+    case 'this-month':
+      return { from: ymd(year, month, 1), to: today };
+    case 'last-month': {
+      const lastYear = month === 1 ? year - 1 : year;
+      const lastMonth = month === 1 ? 12 : month - 1;
+      return {
+        from: ymd(lastYear, lastMonth, 1),
+        to: ymd(lastYear, lastMonth, lastDayOfMonth(lastYear, lastMonth)),
+      };
+    }
+    case 'this-quarter':
+      return { from: ymd(year, Math.floor((month - 1) / 3) * 3 + 1, 1), to: today };
+    case 'year-to-date':
+      return { from: ymd(year, 1, 1), to: today };
+    case 'last-year':
+      return { from: ymd(year - 1, 1, 1), to: ymd(year - 1, 12, 31) };
+  }
+}
+
+export function initialFilterState(today: string = todayLocal()): ReportFilterState {
   /**
-   * `to` defaults to today and `from` to the ledger's beginning. A default `from` would
-   * have to guess a fiscal-year start, which is a per-org setting (D-17) the screen has
-   * not read — and a P&L run over the wrong year boundary is wrong in a way that still
-   * foots. An unbounded range is instead reported back by every response, so what the
-   * reader sees is what was applied.
+   * Opens on this month, not the ledger's beginning: an unbounded P&L is a lifetime total
+   * that reads like a month (B-14). The server still reports the bounds it applied, so what
+   * the reader sees is what was run.
    */
-  return { from: '', to: today, groupBy: null, axes: [], basis: 'accrual', hideZeroRows: false };
+  return {
+    ...presetRange('this-month', today),
+    groupBy: null,
+    axes: [],
+    basis: 'accrual',
+    hideZeroRows: true,
+  };
 }
 
 /**

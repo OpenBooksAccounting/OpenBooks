@@ -108,13 +108,13 @@ describe('ProfitAndLossReport — a sliced statement', () => {
 
     expect(screen.getByRole('heading', { name: 'SALES — Sales team' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Unassigned' })).toBeInTheDocument();
-    expect(screen.getByText('lines carrying no value on this axis')).toBeInTheDocument();
+    expect(screen.getByText('no value set on this tag')).toBeInTheDocument();
   });
 
   it('prints the cross-slice totals that the groups add back up to', () => {
     render(<ProfitAndLossReport report={SLICED} hideZeroRows={false} onDrillThrough={() => {}} />);
 
-    const totals = within(screen.getByRole('table', { name: /Every slice/ }));
+    const totals = within(screen.getByRole('table', { name: /Every group/ }));
     // 2800.00 tagged + 500.00 untagged = 3300.00, which is the unsliced statement (B6).
     expect(
       within(
@@ -186,18 +186,16 @@ describe('ProfitAndLossReport — an unsliced statement', () => {
     );
 
     expect(screen.queryByRole('heading', { name: 'Unassigned' })).toBeNull();
-    expect(screen.queryByRole('table', { name: /Every slice/ })).toBeNull();
+    expect(screen.queryByRole('table', { name: /Every group/ })).toBeNull();
   });
 
   /** The bounds the server says it applied, not the ones the controls hold. */
-  it('reports an absent lower bound as the ledger’s beginning', () => {
+  it('reports an absent lower bound as the beginning of the ledger', () => {
     render(
       <ProfitAndLossReport report={UNSLICED} hideZeroRows={false} onDrillThrough={() => {}} />,
     );
 
-    expect(
-      screen.getByText('the ledger’s beginning to 2026-03-31, both inclusive'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Beginning of ledger – Mar 31, 2026')).toBeInTheDocument();
     expect(screen.getByText('Accrual basis')).toBeInTheDocument();
   });
 

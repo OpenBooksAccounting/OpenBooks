@@ -5,7 +5,7 @@ import {
   encodeDimensionFilters,
   initialFilterState,
   pinGroupFilter,
-  todayCalendarDate,
+  presetRange,
   withAxisFilter,
 } from './filters';
 
@@ -136,20 +136,47 @@ describe('pinGroupFilter — the drill-through from a bucket', () => {
   });
 });
 
-describe('todayCalendarDate', () => {
-  /**
-   * An accounting date carries no timezone, so it must not be derived from a UTC instant:
-   * `toISOString().slice(0, 10)` puts a reader west of UTC on tomorrow's date every evening.
-   */
-  it('is the reader’s own calendar date, not a sliced UTC instant', () => {
-    const lateEvening = new Date(2026, 5, 30, 23, 30);
-    expect(todayCalendarDate(lateEvening)).toBe('2026-06-30');
+describe('initialFilterState', () => {
+  it('opens on this month to date, hiding zero rows', () => {
+    const initial = initialFilterState('2026-06-30');
+    expect(initial.from).toBe('2026-06-01');
+    expect(initial.to).toBe('2026-06-30');
+    expect(initial.hideZeroRows).toBe(true);
+  });
+});
+
+describe('presetRange', () => {
+  it('resolves each preset against today without a timezone', () => {
+    expect(presetRange('this-month', '2026-11-06')).toEqual({
+      from: '2026-11-01',
+      to: '2026-11-06',
+    });
+    expect(presetRange('last-month', '2026-11-06')).toEqual({
+      from: '2026-10-01',
+      to: '2026-10-31',
+    });
+    expect(presetRange('this-quarter', '2026-11-06')).toEqual({
+      from: '2026-10-01',
+      to: '2026-11-06',
+    });
+    expect(presetRange('year-to-date', '2026-11-06')).toEqual({
+      from: '2026-01-01',
+      to: '2026-11-06',
+    });
+    expect(presetRange('last-year', '2026-11-06')).toEqual({
+      from: '2025-01-01',
+      to: '2025-12-31',
+    });
   });
 
-  it('defaults the upper bound and leaves the lower one at the ledger’s beginning', () => {
-    const initial = initialFilterState('2026-06-30');
-    expect(initial.to).toBe('2026-06-30');
-    expect(initial.from).toBe('');
-    expect(initial.hideZeroRows).toBe(false);
+  it('wraps last month across a year boundary and handles leap February', () => {
+    expect(presetRange('last-month', '2027-01-15')).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+    expect(presetRange('last-month', '2028-03-10')).toEqual({
+      from: '2028-02-01',
+      to: '2028-02-29',
+    });
   });
 });

@@ -16,3 +16,21 @@ export type ReportView =
   | 'cash-flow-projection'
   | 'budget-vs-actual'
   | 'audit';
+
+/** The report the screen opens on: the one people most often want, for the current month. */
+export const DEFAULT_VIEW: ReportView = 'profit-and-loss';
+
+export const REPORT_VIEWS: readonly { readonly id: ReportView; readonly label: string }[] = [
+  { id: 'profit-and-loss', label: 'Profit and loss' },
+  { id: 'balance-sheet', label: 'Balance sheet' },
+  { id: 'cash-flow', label: 'Cash flow' },
+  { id: 'trial-balance', label: 'Trial balance' },
+  { id: 'general-ledger', label: 'General ledger' },
+  { id: 'cash-flow-projection', label: 'Cash-flow projection' },
+  { id: 'budget-vs-actual', label: 'Budget vs actual' },
+  { id: 'audit', label: 'Audit' },
+];
+
+export function isReportView(value: string): value is ReportView {
+  return REPORT_VIEWS.some((view) => view.id === value);
+}

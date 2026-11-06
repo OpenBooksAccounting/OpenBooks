@@ -45,7 +45,7 @@ describe('CashFlowProjectionReport', () => {
   it('prints the opening balance and one row per bucket, oldest first', () => {
     render(<CashFlowProjectionReport report={REPORT} />);
 
-    expect(screen.getByText('Opening cash, at 2026-01-01')).toBeInTheDocument();
+    expect(screen.getByText('Opening cash, as of Jan 1, 2026')).toBeInTheDocument();
 
     const table = within(screen.getByRole('table', { name: 'Cash-flow projection' }));
     const rows = table.getAllByRole('row');
@@ -66,20 +66,18 @@ describe('CashFlowProjectionReport', () => {
   it('notes that recurring commitments are not included when the server says so', () => {
     render(<CashFlowProjectionReport report={REPORT} />);
 
-    expect(screen.getByText(/does not yet include recurring commitments/)).toBeInTheDocument();
+    expect(screen.getByText(/does not include recurring journal entries/)).toBeInTheDocument();
   });
 
   it('says nothing about recurring commitments once the server includes them', () => {
     render(<CashFlowProjectionReport report={{ ...REPORT, includesRecurringCommitments: true }} />);
 
-    expect(screen.queryByText(/does not yet include recurring commitments/)).toBeNull();
+    expect(screen.queryByText(/does not include recurring journal entries/)).toBeNull();
   });
 
   it('names an empty horizon rather than rendering a table with nothing in it', () => {
     render(<CashFlowProjectionReport report={{ ...REPORT, buckets: [] }} />);
 
-    expect(
-      screen.getByText('Nothing to project — the horizon has no buckets in it.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Nothing to forecast for this range.')).toBeInTheDocument();
   });
 });

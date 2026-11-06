@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 
-import { Button } from '../../components';
+import { ActionMenu, useToast } from '../../components';
 import { API_BASE_URL } from '../../env';
 import type { ReportFilterState } from './filters';
 import type { ReportView } from './views';
@@ -130,6 +130,7 @@ export function ExportControl({
   filters,
   ledgerAccountId,
 }: ExportControlProps): ReactElement | null {
+  const toast = useToast();
   if (!isExportableView(view)) return null;
 
   const awaitingAccount = view === 'general-ledger' && ledgerAccountId === null;
@@ -138,31 +139,36 @@ export function ExportControl({
     const url = buildExportUrl(view, format, filters, ledgerAccountId);
     if (url === null) return;
     triggerDownload(url);
+    // The browser owns the download from here and gives this page no failure signal, so
+    // the toast says it started and promises nothing about finishing.
+    toast.success(format === 'csv' ? 'CSV export started' : 'Excel export started');
   }
 
   return (
     <div className="flex items-center gap-2">
       {awaitingAccount && (
-        <span className="text-xs text-text-subtle">Choose an account to export</span>
+        <span className="text-sm text-text-muted">Choose an account to export</span>
       )}
-      <Button
-        size="sm"
-        disabled={awaitingAccount}
-        onClick={() => {
-          download('csv');
-        }}
-      >
-        Export CSV
-      </Button>
-      <Button
-        size="sm"
-        disabled={awaitingAccount}
-        onClick={() => {
-          download('xlsx');
-        }}
-      >
-        Export Excel
-      </Button>
+      <ActionMenu
+        label="Export"
+        aria-label="Export"
+        items={[
+          {
+            label: 'CSV',
+            disabled: awaitingAccount,
+            onSelect: () => {
+              download('csv');
+            },
+          },
+          {
+            label: 'Excel',
+            disabled: awaitingAccount,
+            onSelect: () => {
+              download('xlsx');
+            },
+          },
+        ]}
+      />
     </div>
   );
 }

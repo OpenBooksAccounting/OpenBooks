@@ -83,7 +83,7 @@ describe('BudgetVsActualReport — a sliced statement', () => {
   it('prints the cross-slice totals under their own table, unedited', () => {
     render(<BudgetVsActualReport report={SLICED} hideZeroRows={false} />);
 
-    const totals = within(screen.getByRole('table', { name: /Every slice/ }));
+    const totals = within(screen.getByRole('table', { name: /Every group/ }));
     expect(
       within(
         totals.getByRole('rowheader', { name: 'Net income' }).closest('tr') ?? document.body,
@@ -120,15 +120,13 @@ describe('BudgetVsActualReport — an unsliced statement', () => {
     render(<BudgetVsActualReport report={UNSLICED} hideZeroRows={false} />);
 
     expect(screen.queryByRole('heading', { name: 'Unassigned' })).toBeNull();
-    expect(screen.queryByRole('table', { name: /Every slice/ })).toBeNull();
+    expect(screen.queryByRole('table', { name: /Every group/ })).toBeNull();
   });
 
   it('states the period name and its date span', () => {
     render(<BudgetVsActualReport report={UNSLICED} hideZeroRows={false} />);
 
-    expect(
-      screen.getByText('2026-03 — 2026-03-01 to 2026-03-31, both inclusive'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('2026-03 — Mar 1 – Mar 31, 2026')).toBeInTheDocument();
     expect(screen.getByText('Accrual basis')).toBeInTheDocument();
   });
 

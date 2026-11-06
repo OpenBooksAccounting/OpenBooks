@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
 
+import { PageHeader, Select } from '../components';
 import { cx } from '../lib/cx';
+import { useIsCompact } from '../lib/use-viewport';
 import { AuditView } from './reports/audit';
 import { BalanceSheetView } from './reports/balance-sheet';
 import { BudgetVsActualView } from './reports/budget-vs-actual';
@@ -10,9 +11,11 @@ import { CashFlowProjectionView } from './reports/cash-flow-projection';
 import type { ReportCapabilities } from './reports/controls';
 import { ReportControls, UnusedControlNotice, useDimensions } from './reports/controls';
 import { ExportControl } from './reports/export-control';
-import type { DrillTarget, ReportFilterState } from './reports/filters';
-import { initialFilterState, pinGroupFilter } from './reports/filters';
+import type { DrillTarget } from './reports/filters';
+import { pinGroupFilter } from './reports/filters';
+import { useReportParams } from './reports/use-report-params';
 import type { ReportView } from './reports/views';
+import { REPORT_VIEWS } from './reports/views';
 import { GeneralLedgerView, generalLedgerKey } from './reports/general-ledger';
 import { ProfitAndLossView } from './reports/profit-and-loss';
 import { TrialBalanceView } from './reports/trial-balance';
@@ -69,17 +72,6 @@ import { TrialBalanceView } from './reports/trial-balance';
 
 export type { ReportView };
 
-const VIEWS: readonly { readonly id: ReportView; readonly label: string }[] = [
-  { id: 'trial-balance', label: 'Trial balance' },
-  { id: 'profit-and-loss', label: 'Profit and loss' },
-  { id: 'balance-sheet', label: 'Balance sheet' },
-  { id: 'general-ledger', label: 'General ledger' },
-  { id: 'cash-flow', label: 'Cash flow' },
-  { id: 'cash-flow-projection', label: 'Cash-flow projection' },
-  { id: 'budget-vs-actual', label: 'Budget vs actual' },
-  { id: 'audit', label: 'Audit' },
-];
-
 /**
  * `cash-flow-projection` carries no entry here on purpose. It takes none of the
  * shared filters — no range, no slice, no `asOf` in the sense the other four share
@@ -110,43 +102,57 @@ const CAPABILITIES: Readonly<Partial<Record<ReportView, ReportCapabilities>>> = 
 };
 
 export function ReportsScreen(): ReactElement {
-  const [view, setView] = useState<ReportView>('trial-balance');
-  const [filters, setFilters] = useState<ReportFilterState>(initialFilterState);
-  const [ledgerAccountId, setLedgerAccountId] = useState<string | null>(null);
+  const { view, filters, preset, ledgerAccountId, ...params } = useReportParams();
+  const compact = useIsCompact();
 
   const dimensions = useDimensions();
   const capabilities = CAPABILITIES[view];
 
   function drillThrough(target: DrillTarget): void {
-    setFilters(target.group === null ? filters : pinGroupFilter(filters, target.group));
-    setLedgerAccountId(target.accountId);
-    setView('general-ledger');
+    params.drillToLedger(
+      target.accountId,
+      target.group === null ? filters : pinGroupFilter(filters, target.group),
+    );
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold text-text">Reports</h1>
+      <PageHeader
+        title="Reports"
+        actions={<ExportControl view={view} filters={filters} ledgerAccountId={ledgerAccountId} />}
+      />
 
-      {/**
-       * A group of buttons rather than a tablist. Radix ships no Tabs primitive here, and a
-       * hand-rolled `role="tablist"` owes a roving-tabindex keyboard model that native
-       * buttons already provide — the same trade `Combobox` documents in the other
-       * direction, where no native control exists.
-       */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {compact ? (
+        <Select
+          aria-label="Report"
+          value={view}
+          options={REPORT_VIEWS.map((entry) => ({ value: entry.id, label: entry.label }))}
+          onValueChange={(value) => {
+            const next = REPORT_VIEWS.find((entry) => entry.id === value);
+            if (next !== undefined) params.setView(next.id);
+          }}
+        />
+      ) : (
+        /**
+         * A group of buttons rather than a tablist. Radix ships no Tabs primitive here, and a
+         * hand-rolled `role="tablist"` owes a roving-tabindex keyboard model that native
+         * buttons already provide — the same trade `Combobox` documents in the other
+         * direction, where no native control exists. On compact the eight buttons wrapped to
+         * four rows, so a Select takes their place.
+         */
         <div role="group" aria-label="Report" className="flex flex-wrap gap-1">
-          {VIEWS.map((entry) => (
+          {REPORT_VIEWS.map((entry) => (
             <button
               key={entry.id}
               type="button"
               aria-pressed={view === entry.id}
               onClick={() => {
-                setView(entry.id);
+                params.setView(entry.id);
               }}
               className={cx(
                 'rounded-md border px-3 py-1 text-base transition-colors',
                 view === entry.id
-                  ? 'border-border bg-surface-selected font-medium text-text'
+                  ? 'border-control bg-surface-selected font-medium text-text'
                   : 'border-transparent text-text-muted hover:bg-surface-hover hover:text-text',
               )}
             >
@@ -154,21 +160,17 @@ export function ReportsScreen(): ReactElement {
             </button>
           ))}
         </div>
-
-        {/* OB-220: download the current report rather than only reading it on screen.
-            `ExportControl` renders nothing for the three tabs the export endpoint does not
-            cover (`cash-flow-projection`, `budget-vs-actual`, `audit`) — see its module
-            comment. */}
-        <ExportControl view={view} filters={filters} ledgerAccountId={ledgerAccountId} />
-      </div>
+      )}
 
       {capabilities !== undefined && (
         <>
           <ReportControls
             state={filters}
-            onChange={setFilters}
+            onChange={params.setFilters}
             capabilities={capabilities}
             dimensions={dimensions}
+            preset={preset}
+            onPresetChange={params.setPreset}
           />
           <UnusedControlNotice state={filters} capabilities={capabilities} />
         </>
@@ -198,7 +200,7 @@ export function ReportsScreen(): ReactElement {
           key={generalLedgerKey(filters, ledgerAccountId)}
           state={filters}
           accountId={ledgerAccountId}
-          onAccountChange={setLedgerAccountId}
+          onAccountChange={params.setLedgerAccountId}
         />
       )}
       {/* No `onDrillThrough`: there is no per-account row behind any of this statement's

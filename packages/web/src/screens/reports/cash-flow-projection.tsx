@@ -4,11 +4,11 @@ import { useState } from 'react';
 
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
-import { ErrorBanner, ResponsiveTable, Select } from '../../components';
+import { CONTROL_CLASSES, ErrorBanner, ResponsiveTable, Select } from '../../components';
 import type { SelectOption } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, formatDateRange, todayLocal } from '../../lib/dates';
 import { AmountCell } from './cells';
-import { todayCalendarDate } from './filters';
 import { ReportPending, ReportTitle } from './layout';
 
 /**
@@ -52,7 +52,7 @@ const HORIZON_MAX = 52;
 const HORIZON_DEFAULT = 12;
 
 export function CashFlowProjectionView(): ReactElement {
-  const [asOf, setAsOf] = useState(todayCalendarDate());
+  const [asOf, setAsOf] = useState(todayLocal());
   const [granularity, setGranularity] = useState<CashFlowGranularity>('monthly');
   const [horizon, setHorizon] = useState(HORIZON_DEFAULT);
 
@@ -113,19 +113,16 @@ function CashFlowProjectionControls({
           onChange={(event) => {
             onAsOfChange(event.target.value);
           }}
-          className={cx(
-            'h-9 rounded-md border border-border bg-surface px-2 text-base text-text',
-            'font-mono tabular-nums',
-          )}
+          className={cx(CONTROL_CLASSES, 'w-auto tabular-nums')}
         />
       </label>
 
       {/* A `<div>` and an `aria-label`, not a `<label>`: `Select`'s trigger is a button,
           which `<label>` cannot be associated with (`controls.tsx`'s `groupBy` control). */}
       <div className="flex flex-col gap-1">
-        <span className="text-sm font-medium text-text">Bucket</span>
+        <span className="text-sm font-medium text-text">Group by</span>
         <Select
-          aria-label="Bucket"
+          aria-label="Group by"
           value={granularity}
           options={GRANULARITY_OPTIONS}
           onValueChange={(value) => {
@@ -135,23 +132,63 @@ function CashFlowProjectionControls({
         />
       </div>
 
-      <label className="flex flex-col gap-1">
-        <span className="text-sm font-medium text-text">Horizon (buckets)</span>
-        <input
-          type="number"
-          min={HORIZON_MIN}
-          max={HORIZON_MAX}
-          value={horizon}
-          onChange={(event) => {
-            const parsed = Number(event.target.value);
-            if (Number.isInteger(parsed) && parsed >= HORIZON_MIN && parsed <= HORIZON_MAX) {
-              onHorizonChange(parsed);
-            }
-          }}
-          className="h-9 w-24 rounded-md border border-border bg-surface px-2 text-base text-text font-mono tabular-nums"
-        />
-      </label>
+      <HorizonControl
+        granularity={granularity}
+        horizon={horizon}
+        onHorizonChange={onHorizonChange}
+      />
     </div>
+  );
+}
+
+/**
+ * The text is held locally and committed only when it parses to an allowed number, so the
+ * field can be cleared and retyped (B-17). A controlled number input that ignores invalid
+ * values snaps back on every backspace; on blur an unfinished entry reverts to the last
+ * valid one.
+ */
+function HorizonControl({
+  granularity,
+  horizon,
+  onHorizonChange,
+}: {
+  readonly granularity: CashFlowGranularity;
+  readonly horizon: number;
+  readonly onHorizonChange: (value: number) => void;
+}): ReactElement {
+  const [text, setText] = useState(String(horizon));
+  const unit = granularity === 'weekly' ? 'weeks' : 'months';
+
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-sm font-medium text-text">Look ahead</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={HORIZON_MIN}
+        max={HORIZON_MAX}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          const parsed = Number(event.target.value);
+          if (
+            event.target.value !== '' &&
+            Number.isInteger(parsed) &&
+            parsed >= HORIZON_MIN &&
+            parsed <= HORIZON_MAX
+          ) {
+            onHorizonChange(parsed);
+          }
+        }}
+        onBlur={() => {
+          setText(String(horizon));
+        }}
+        className={cx(CONTROL_CLASSES, 'w-24 tabular-nums')}
+      />
+      <span className="text-sm text-text-muted">
+        {String(HORIZON_MIN)}–{String(HORIZON_MAX)} {unit}
+      </span>
+    </label>
   );
 }
 
@@ -164,13 +201,13 @@ export function CashFlowProjectionReport({
     <div className="flex flex-col gap-3">
       <ReportTitle
         title="Cash-flow projection"
-        subtitle={`Forecast from ${report.asOf}, ${report.granularity} buckets`}
+        subtitle={`Forecast from ${formatDate(report.asOf)}, by ${report.granularity === 'weekly' ? 'week' : 'month'}`}
       />
 
       <ResponsiveTable>
         <table aria-label="Cash-flow projection" className="w-full border-collapse text-base">
           <thead>
-            <tr className="border-b border-border text-xs text-text-subtle">
+            <tr className="border-b border-border text-sm text-text-muted">
               <th scope="col" className="px-3 py-1 text-left font-medium">
                 Period
               </th>
@@ -191,7 +228,7 @@ export function CashFlowProjectionReport({
           <tbody>
             <tr className="border-b border-border bg-surface-sunken">
               <th scope="row" className="px-3 py-1 text-left font-semibold" colSpan={4}>
-                Opening cash, at {report.asOf}
+                Opening cash, as of {formatDate(report.asOf)}
               </th>
               <AmountCell value={report.openingCash} emphasis />
             </tr>
@@ -203,14 +240,13 @@ export function CashFlowProjectionReport({
       </ResponsiveTable>
 
       {report.buckets.length === 0 && (
-        <p className="text-text-subtle">Nothing to project — the horizon has no buckets in it.</p>
+        <p className="text-text-muted">Nothing to forecast for this range.</p>
       )}
 
       {!report.includesRecurringCommitments && (
-        <p className="text-xs text-text-subtle">
-          This forecast is built from outstanding invoice and bill due dates only. It does not yet
-          include recurring commitments — a rent payment or a payroll run with no invoice or bill
-          behind it — because recurring journals do not exist in OpenBooks yet.
+        <p className="max-w-prose text-sm text-text-muted">
+          This forecast uses the due dates of open invoices and bills only. It does not include
+          recurring journal entries or other scheduled payments.
         </p>
       )}
     </div>
@@ -221,7 +257,7 @@ function BucketRow({ bucket }: { readonly bucket: CashFlowProjectionBucket }): R
   return (
     <tr className="border-b border-border last:border-0">
       <th scope="row" className="px-3 py-1 text-left font-normal">
-        {bucket.periodStart} – {bucket.periodEnd}
+        {formatDateRange(bucket.periodStart, bucket.periodEnd)}
       </th>
       <AmountCell value={bucket.expectedInflows} />
       <AmountCell value={bucket.expectedOutflows} />

@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
 import { ErrorBanner, ResponsiveTable } from '../../components';
+import { formatDate, formatDateRange } from '../../lib/dates';
 import { AmountCell, GroupHeading, isZeroAmount } from './cells';
 import type { DrillTarget, ReportFilterState } from './filters';
 import { sliceQuery } from './filters';
@@ -112,7 +113,7 @@ export function BalanceSheetReport({
     <div className="flex flex-col gap-4">
       <ReportTitle
         title="Balance sheet"
-        subtitle={`As at ${report.asOf}`}
+        subtitle={`As of ${formatDate(report.asOf)}`}
         aside={<BasisBadge basis={report.basis} />}
       />
       <SubtotalNote />
@@ -135,13 +136,10 @@ export function BalanceSheetReport({
 
       {groupBy !== null && (
         <div className="flex flex-col gap-1">
-          <h3 className="text-md font-semibold text-text">Every slice, including unassigned</h3>
+          <h3 className="text-md font-semibold text-text">Every group, including Unassigned</h3>
           <FootingTable totals={report.totals} fiscalYear={report.fiscalYear} />
-          <p className="text-xs text-text-subtle">
-            One slice may be out of balance on its own: tags are per line (D-18), so a single
-            journal&rsquo;s debit and credit can carry different values and a bucket then holds one
-            side of an entry. It is the report as a whole that must foot, and these totals equal the
-            same sheet run without a slice (B6).
+          <p className="max-w-prose text-sm text-text-muted">
+            A single group may not balance; the whole sheet does.
           </p>
         </div>
       )}
@@ -221,12 +219,12 @@ function FootingTable({
           <FootingRow label="Total equity accounts" value={totals.equity} />
           <FootingRow
             label="Prior-year earnings"
-            note={`Derived, not an account — revenue less expenses for every fiscal year before ${fiscalYear.startDate}.`}
+            note={`Calculated: revenue minus expenses for years before ${formatDate(fiscalYear.startDate)}.`}
             value={totals.priorYearEarnings}
           />
           <FootingRow
             label="Current-year earnings"
-            note={`Derived, not an account — revenue less expenses over fiscal year ${String(fiscalYear.year)} (${fiscalYear.startDate} to ${fiscalYear.endDate}).`}
+            note={`Calculated: revenue minus expenses for fiscal year ${String(fiscalYear.year)} (${formatDateRange(fiscalYear.startDate, fiscalYear.endDate)}).`}
             value={totals.currentYearEarnings}
           />
           <FootingRow
@@ -240,8 +238,8 @@ function FootingTable({
             label="Difference"
             note={
               balanced
-                ? 'Assets less liabilities and equity. The sheet balances without a closing journal (B3).'
-                : 'Assets less liabilities and equity. Reported rather than asserted, so a discrepancy is visible.'
+                ? 'Assets minus liabilities and equity. The sheet balances.'
+                : 'Assets minus liabilities and equity. This should be zero.'
             }
             value={totals.difference}
             emphasis={!balanced}
@@ -270,7 +268,7 @@ function FootingRow({
       <th scope="row" className="px-3 py-1 text-left font-normal">
         <span className="flex flex-col">
           <span className={emphasis === true ? 'font-semibold' : undefined}>{label}</span>
-          {note !== undefined && <span className="text-xs text-text-subtle">{note}</span>}
+          {note !== undefined && <span className="text-sm text-text-muted">{note}</span>}
         </span>
       </th>
       <AmountCell value={value} emphasis={emphasis ?? false} />

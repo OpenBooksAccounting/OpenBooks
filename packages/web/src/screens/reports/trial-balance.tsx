@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
 import { ErrorBanner, ResponsiveTable } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { AmountCell, DrillLink } from './cells';
 import type { ReportFilterState } from './filters';
 import { ReportPending, ReportTitle } from './layout';
@@ -70,13 +71,15 @@ export function TrialBalanceReport({
     <div className="flex flex-col gap-3">
       <ReportTitle
         title="Trial balance"
-        subtitle={report.asOf === null ? 'Every posting to date' : `As at ${report.asOf}`}
+        subtitle={
+          report.asOf === null ? 'Every posting to date' : `As of ${formatDate(report.asOf)}`
+        }
       />
 
       <ResponsiveTable>
         <table aria-label="Trial balance" className="w-full border-collapse text-base">
           <thead>
-            <tr className="border-b border-border text-xs text-text-subtle">
+            <tr className="border-b border-border text-sm text-text-muted">
               <th scope="col" className="px-3 py-1 text-left font-medium">
                 Account
               </th>
@@ -96,7 +99,7 @@ export function TrialBalanceReport({
               <tr key={row.accountId} className="border-b border-border last:border-0">
                 <th scope="row" className="px-3 py-1 text-left font-normal">
                   <span className="flex items-baseline gap-2">
-                    <span className="font-mono text-xs text-text-subtle">{row.code}</span>
+                    <span className="text-sm tabular-nums text-text-subtle">{row.code}</span>
                     <DrillLink
                       onClick={() => {
                         onDrillThrough(row.accountId);
@@ -134,9 +137,8 @@ export function TrialBalanceReport({
         </table>
       </ResponsiveTable>
 
-      <p className="text-xs text-text-subtle">
-        A consistent ledger has a difference of 0.00. It is reported rather than asserted, so a
-        discrepancy is visible instead of being turned into an error.
+      <p className="max-w-prose text-sm text-text-muted">
+        Debits and credits should match; any difference is shown above.
       </p>
     </div>
   );

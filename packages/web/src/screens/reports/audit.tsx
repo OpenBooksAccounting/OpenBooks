@@ -4,8 +4,21 @@ import { useMemo, useState } from 'react';
 
 import { api, presentApiError, unwrap } from '../../api';
 import type { components } from '../../api';
-import { Button, ErrorBanner, ResponsiveTable, Select } from '../../components';
+import {
+  Button,
+  CONTROL_CLASSES,
+  EmptyState,
+  ErrorBanner,
+  FilterPanel,
+  ROW_LINK_ROW_CLASSES,
+  ResponsiveTable,
+  RowLink,
+  Select,
+} from '../../components';
 import { cx } from '../../lib/cx';
+import { formatTimestamp } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
+import { enumLabel } from '../../lib/vocab';
 import { ReportPending, ReportTitle } from './layout';
 
 /**
@@ -113,6 +126,12 @@ export function AuditView(): ReactElement {
   const actors = useActorOptions();
   const report = useAuditReport(filters);
 
+  const filtered = filters.from !== '' || filters.to !== '' || filters.actorId !== null;
+  const memberNames = useMemo(
+    () => new Map(actors.map((member) => [member.userId, member.displayName])),
+    [actors],
+  );
+
   const rows = useMemo(
     () => report.data?.pages.flatMap((page) => page.entries) ?? [],
     [report.data],
@@ -132,48 +151,58 @@ export function AuditView(): ReactElement {
     <div className="flex flex-col gap-4">
       <ReportTitle
         title="Audit trail"
-        subtitle="Postings and period closes, newest first — who did it, and when."
+        subtitle="Journal postings, reversals and period closes, newest first."
       />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <DateControl
-          label="From"
-          value={filters.from}
-          onChange={(from) => {
-            setFilters((current) => ({ ...current, from }));
-          }}
-        />
-        <DateControl
-          label="To"
-          value={filters.to}
-          onChange={(to) => {
-            setFilters((current) => ({ ...current, to }));
-          }}
-        />
-
-        <div className="flex flex-col gap-1">
-          <span className="text-sm font-medium text-text">Actor</span>
-          <Select
-            aria-label="Actor"
-            value={filters.actorId ?? NO_ACTOR}
-            options={[
-              { value: NO_ACTOR, label: 'Everyone' },
-              ...actors.map((actor) => ({ value: actor.userId, label: actor.displayName })),
-            ]}
-            onValueChange={(value) => {
-              setFilters((current) => ({ ...current, actorId: value === NO_ACTOR ? null : value }));
+      <div className="rounded-lg border border-border bg-surface p-3">
+        <FilterPanel
+          activeCount={
+            (filters.from === '' ? 0 : 1) +
+            (filters.to === '' ? 0 : 1) +
+            (filters.actorId === null ? 0 : 1)
+          }
+        >
+          <DateControl
+            label="From"
+            value={filters.from}
+            onChange={(from) => {
+              setFilters((current) => ({ ...current, from }));
             }}
-            className="w-56"
           />
-        </div>
+          <DateControl
+            label="To"
+            value={filters.to}
+            onChange={(to) => {
+              setFilters((current) => ({ ...current, to }));
+            }}
+          />
+
+          <div className="flex flex-col gap-1">
+            <span className="text-sm font-medium text-text">Done by</span>
+            <Select
+              aria-label="Done by"
+              value={filters.actorId ?? NO_ACTOR}
+              options={[
+                { value: NO_ACTOR, label: 'Everyone' },
+                ...actors.map((actor) => ({ value: actor.userId, label: actor.displayName })),
+              ]}
+              onValueChange={(value) => {
+                setFilters((current) => ({
+                  ...current,
+                  actorId: value === NO_ACTOR ? null : value,
+                }));
+              }}
+              className="w-56"
+            />
+          </div>
+        </FilterPanel>
       </div>
 
       {deniedAudit ? (
-        <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-          The audit trail needs its own <code className="font-mono">audit.read</code> permission —
-          separate from the reports you can already run here. Ask an administrator to grant it if
-          you expect to see this.
-        </p>
+        <EmptyState
+          title="You can’t view the audit trail"
+          body="Viewing it takes its own permission, separate from the other reports. Ask an administrator for access if you need it."
+        />
       ) : report.isPending ? (
         <ReportPending />
       ) : report.isError ? (
@@ -186,9 +215,19 @@ export function AuditView(): ReactElement {
       ) : (
         <>
           {rows.length === 0 ? (
-            <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-              No activity in this window.
-            </p>
+            <EmptyState
+              title="No activity yet"
+              body="The audit trail lists every journal posting, reversal and period close, and who did it."
+              {...(filtered
+                ? {
+                    filtered: {
+                      onClear: () => {
+                        setFilters(INITIAL_FILTERS);
+                      },
+                    },
+                  }
+                : {})}
+            />
           ) : (
             <ResponsiveTable>
               <table aria-label="Audit trail" className="w-full border-collapse text-base">
@@ -198,7 +237,7 @@ export function AuditView(): ReactElement {
                       When
                     </th>
                     <th scope="col" className="py-2 pr-3 font-medium">
-                      Actor
+                      Done by
                     </th>
                     <th scope="col" className="py-2 pr-3 font-medium">
                       Action
@@ -213,7 +252,7 @@ export function AuditView(): ReactElement {
                 </thead>
                 <tbody>
                   {rows.map((entry) => (
-                    <EntryRow key={entry.id} entry={entry} />
+                    <EntryRow key={entry.id} entry={entry} memberNames={memberNames} />
                   ))}
                 </tbody>
               </table>
@@ -225,12 +264,12 @@ export function AuditView(): ReactElement {
           {report.hasNextPage && (
             <div>
               <Button
-                disabled={report.isFetchingNextPage}
+                loading={report.isFetchingNextPage}
                 onClick={() => {
                   void report.fetchNextPage();
                 }}
               >
-                {report.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                Load more
               </Button>
             </div>
           )}
@@ -240,11 +279,20 @@ export function AuditView(): ReactElement {
   );
 }
 
-function actorLabel(actor: AuditActor): string {
+function actorLabel(actor: AuditActor, memberNames: ReadonlyMap<string, string>): string {
   if (actor.name !== null) return actor.name;
   if (actor.type === 'automation') return 'Automation';
-  return actor.type === 'agent' ? 'Agent' : 'Removed user';
+  if (actor.type === 'agent') return 'AI agent';
+  return (actor.id === null ? undefined : memberNames.get(actor.id)) ?? 'Removed user';
 }
+
+/** The server sends these four verbs (`audit.repository.ts`); anything else reads as Unknown. */
+const ACTION_LABELS: Readonly<Record<string, string>> = {
+  posted: 'Posted',
+  reversed: 'Reversed',
+  closed: 'Period closed',
+  reopened: 'Period reopened',
+};
 
 /**
  * `source` is null for a period-close event and the journal's origin string otherwise
@@ -253,42 +301,51 @@ function actorLabel(actor: AuditActor): string {
  * manual entry or a reversal is not called out, because calling out everything is the same
  * as calling out nothing.
  */
-function EntryRow({ entry }: { readonly entry: AuditEntry }): ReactElement {
+function EntryRow({
+  entry,
+  memberNames,
+}: {
+  readonly entry: AuditEntry;
+  readonly memberNames: ReadonlyMap<string, string>;
+}): ReactElement {
   const flagged = entry.source === 'adjusting' || entry.source === 'reclassifying';
 
   return (
-    <tr className="border-b border-border align-top last:border-0">
-      <td className="py-2 pr-3 font-mono text-sm whitespace-nowrap text-text-muted">
+    <tr
+      className={cx(
+        'border-b border-border align-top last:border-0',
+        entry.kind === 'journal' && ROW_LINK_ROW_CLASSES,
+      )}
+    >
+      <td className="py-2 pr-3 text-sm whitespace-nowrap text-text-muted tabular-nums">
         {formatTimestamp(entry.occurredAt)}
       </td>
       <td className="py-2 pr-3">
-        <span className="text-text">{actorLabel(entry.actor)}</span>
-        <span className="block text-xs text-text-subtle">{entry.actor.type}</span>
+        <span className="text-text">{actorLabel(entry.actor, memberNames)}</span>
       </td>
-      <td className="py-2 pr-3 text-sm text-text-muted">{entry.action}</td>
+      <td className="py-2 pr-3 text-sm text-text-muted">
+        {enumLabel(ACTION_LABELS, entry.action)}
+      </td>
       <td className="py-2 pr-3 text-sm">
         <span className="flex flex-wrap items-center gap-2">
           {entry.summary}
           {flagged && (
-            <span className="rounded-full border border-border bg-surface-sunken px-2 py-0.5 text-xs text-text-muted">
+            <span className="rounded-full border border-border bg-surface-sunken px-2 py-0.5 text-sm text-text-muted">
               {entry.source === 'adjusting' ? 'Adjusting' : 'Reclassifying'}
             </span>
           )}
         </span>
       </td>
-      <td className="py-2 font-mono text-sm text-text-subtle">{entry.reference ?? '—'}</td>
+      <td className="py-2 text-sm text-text-subtle tabular-nums">
+        {/* Journal rows open the entry (B-13); a period close has no page to open. */}
+        {entry.kind === 'journal' && entry.reference !== null ? (
+          <RowLink to={documentRoute('journal', entry.id)}>#{entry.reference}</RowLink>
+        ) : (
+          (entry.reference ?? '—')
+        )}
+      </td>
     </tr>
   );
-}
-
-/**
- * A real instant (`occurredAt`) in the reader's own zone — `settings/support.ts`'s
- * `formatTimestamp`, copied rather than imported for the self-containment reason every
- * screen folder in this package gives.
- */
-function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
 }
 
 /** `reports/controls.tsx`'s own `DateControl`, copied for the same reason. */
@@ -310,10 +367,7 @@ function DateControl({
         onChange={(event) => {
           onChange(event.target.value);
         }}
-        className={cx(
-          'h-9 rounded-md border border-border bg-surface px-2 text-base text-text',
-          'font-mono tabular-nums',
-        )}
+        className={cx(CONTROL_CLASSES, 'w-auto tabular-nums')}
       />
     </label>
   );

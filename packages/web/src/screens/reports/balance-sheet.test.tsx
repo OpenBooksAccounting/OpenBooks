@@ -102,8 +102,8 @@ describe('BalanceSheetReport — the two derived earnings lines', () => {
     const prior = within(footing()).getByRole('rowheader', { name: /Prior-year earnings/ });
     const current = within(footing()).getByRole('rowheader', { name: /Current-year earnings/ });
 
-    expect(prior).toHaveTextContent('Derived, not an account');
-    expect(current).toHaveTextContent('Derived, not an account');
+    expect(prior).toHaveTextContent('Calculated: revenue minus expenses');
+    expect(current).toHaveTextContent('Calculated: revenue minus expenses');
   });
 
   /**
@@ -116,10 +116,10 @@ describe('BalanceSheetReport — the two derived earnings lines', () => {
 
     expect(
       within(footing()).getByRole('rowheader', { name: /Current-year earnings/ }),
-    ).toHaveTextContent('fiscal year 2026 (2026-01-01 to 2026-12-31)');
+    ).toHaveTextContent('fiscal year 2026 (Jan 1 – Dec 31, 2026)');
     expect(
       within(footing()).getByRole('rowheader', { name: /Prior-year earnings/ }),
-    ).toHaveTextContent('before 2026-01-01');
+    ).toHaveTextContent('before Jan 1, 2026');
   });
 
   /**
@@ -163,6 +163,6 @@ describe('BalanceSheetReport — the two derived earnings lines', () => {
     render(<BalanceSheetReport report={SHEET} hideZeroRows={false} onDrillThrough={() => {}} />);
 
     expect(screen.getByText('Accrual basis')).toBeInTheDocument();
-    expect(screen.getByText('As at 2026-06-30')).toBeInTheDocument();
+    expect(screen.getByText('As of Jun 30, 2026')).toBeInTheDocument();
   });
 });

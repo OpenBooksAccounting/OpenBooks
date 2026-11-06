@@ -76,14 +76,14 @@ describe('CashFlowReport', () => {
     render(<CashFlowReport report={REPORT} />);
 
     expect(screen.getByText('Accrual basis')).toBeInTheDocument();
-    expect(screen.getByText('2026-01-01 to 2026-03-31, both inclusive')).toBeInTheDocument();
+    expect(screen.getByText('Jan 1 – Mar 31, 2026')).toBeInTheDocument();
   });
 
   it('reports a reconciled statement without a warning', () => {
     render(<CashFlowReport report={REPORT} />);
 
     expect(screen.getByText(/Net income plus adjustments equals/)).toBeInTheDocument();
-    expect(screen.queryByText(/does not hold/)).toBeNull();
+    expect(screen.queryByText(/do not reconcile/)).toBeNull();
   });
 
   /**
@@ -94,6 +94,6 @@ describe('CashFlowReport', () => {
   it('warns when the server reports a broken reconciliation', () => {
     render(<CashFlowReport report={{ ...REPORT, reconciles: false }} />);
 
-    expect(screen.getByText(/does not hold/)).toBeInTheDocument();
+    expect(screen.getByText(/do not reconcile/)).toBeInTheDocument();
   });
 });

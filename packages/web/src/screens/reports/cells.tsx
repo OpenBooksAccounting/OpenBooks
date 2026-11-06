@@ -11,16 +11,12 @@ import type { ReportGroupKey } from './filters';
  * subtotal, every section total, the difference — arrives from the server already summed
  * in exact `bigint` minor units, and this layer's whole job is to place a string in the
  * right column. That is not only D-13's rule about `cents / 100`; it is also the reason a
- * wrong total cannot originate here (B7).
+ * wrong total cannot originate here.
  */
 
 /** `"0"` and `"-0"` are both canonical on the wire (`src/money/format.ts`). */
 export function isZeroAmount(wireAmount: string): boolean {
   return wireAmount === '0' || wireAmount === '-0';
-}
-
-function isNegativeAmount(wireAmount: string): boolean {
-  return wireAmount.startsWith('-') && wireAmount !== '-0';
 }
 
 export function Amount({
@@ -39,7 +35,8 @@ export function Amount({
          * font makes a mis-keyed magnitude the same width as a correct one.
          */
         'font-mono tabular-nums',
-        isNegativeAmount(value) ? 'text-amount-negative' : 'text-amount-positive',
+        // Negatives are plain text with a minus sign; red-by-sign is gone (DS-C3, B-16).
+        'text-text',
         className,
       )}
     >
@@ -121,7 +118,7 @@ export function GroupHeading({
     <div className="flex items-baseline gap-2 border-b border-border-strong pb-1">
       <h3 className="text-md font-semibold text-text">{groupLabel(groupKey)}</h3>
       {groupKey === null && (
-        <span className="text-xs text-text-subtle">lines carrying no value on this axis</span>
+        <span className="text-sm text-text-subtle">no value set on this tag</span>
       )}
     </div>
   );
