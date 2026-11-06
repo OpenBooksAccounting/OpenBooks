@@ -1,6 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -21,6 +23,7 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
+import { Toaster, ToastProvider } from '../../components';
 import { createQueryClient } from '../../query/client';
 import { ContactsScreen } from '../contacts';
 import type { Contact } from './queries';
@@ -81,12 +84,33 @@ function stubList(items: readonly Contact[], nextCursor: string | null = null): 
   stub('GET', '/v1/contacts', () => json(200, { items, nextCursor }));
 }
 
-function renderScreen(): void {
+function Where(): ReactElement {
+  const location = useLocation();
+  return <div data-testid="where">{location.pathname + location.search}</div>;
+}
+
+function renderScreen(path = '/contacts'): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <ContactsScreen />
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <ContactsScreen />
+          <Where />
+        </MemoryRouter>
+        <Toaster />
+      </ToastProvider>
     </QueryClientProvider>,
   );
+}
+
+async function pickRole(
+  user: ReturnType<typeof userEvent.setup>,
+  form: HTMLElement,
+  ...names: string[]
+): Promise<void> {
+  for (const name of names) {
+    await user.click(within(form).getByRole('checkbox', { name }));
+  }
 }
 
 function requestsTo(method: string, pathname: string): Request[] {
@@ -110,15 +134,12 @@ beforeEach(() => {
 
 describe('ContactsScreen', () => {
   /**
-   * The rule this screen exists to keep legible: neither flag is required, and a contact
-   * that is neither a customer nor a vendor is the ordinary case rather than an incomplete
-   * record. It has to survive the whole round trip — the form must not force a choice, the
-   * request must not invent one, the list must render the state as a state, and reopening
-   * the form must show it back unchanged.
+   * W-4: the role group leads the form, so a contact added from the plain Contacts page
+   * cannot silently save with no role. Employee is a role, so it satisfies the choice.
    */
-  it('round-trips a contact that is neither customer nor vendor through the form', async () => {
+  it('puts Role first and asks for a deliberate choice from plain /contacts', async () => {
     const user = userEvent.setup();
-    const created = contact({ displayName: 'Priya Raman', code: 'EMP-14' });
+    const created = contact({ displayName: 'Priya Raman', code: 'EMP-14', isEmployee: true });
     let listed: readonly Contact[] = [];
 
     stub('GET', '/v1/contacts', () => json(200, { items: listed, nextCursor: null }));
@@ -128,41 +149,86 @@ describe('ContactsScreen', () => {
     });
 
     renderScreen();
-    expect(await screen.findByText('No contacts match these filters.')).toBeInTheDocument();
+    expect(await screen.findByText('No contacts yet')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'New contact' }));
+    await user.click(screen.getAllByRole('button', { name: 'New contact' })[0] as HTMLElement);
     const form = await screen.findByRole('dialog', { name: 'New contact' });
 
-    // Neither checkbox is touched, and neither is required to save.
+    // Role is the first group in the form, and nothing is ticked yet.
+    const groups = within(form).getAllByRole('group');
+    expect(groups[0]).toHaveAccessibleName('Role');
     expect(within(form).getByRole('checkbox', { name: 'Customer' })).not.toBeChecked();
     expect(within(form).getByRole('checkbox', { name: 'Vendor' })).not.toBeChecked();
 
-    await user.type(within(form).getByRole('textbox', { name: 'Name' }), 'Priya Raman');
+    await user.type(within(form).getByRole('textbox', { name: /Name/ }), 'Priya Raman');
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+    expect(await within(form).findByText('Choose at least one role.')).toBeInTheDocument();
+    expect(requestsTo('POST', '/v1/contacts')).toHaveLength(0);
+
+    await pickRole(user, form, 'Employee');
     await user.type(within(form).getByRole('textbox', { name: 'Code' }), 'EMP-14');
     await user.click(within(form).getByRole('button', { name: 'Save' }));
 
     const [posted] = requestsTo('POST', '/v1/contacts');
-    expect(posted).toBeDefined();
     expect(await posted?.clone().json()).toMatchObject({
       displayName: 'Priya Raman',
       code: 'EMP-14',
       isCustomer: false,
       isVendor: false,
+      isEmployee: true,
     });
-    // Every write carries a key, minted at the point the user committed.
     expect(posted?.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
 
-    // The list says what the contact is, rather than leaving the cell blank.
     const row = await screen.findByRole('row', { name: /Priya Raman/ });
-    expect(within(row).getByText('Neither')).toBeInTheDocument();
-    expect(within(row).queryByText('Customer')).toBeNull();
-    expect(within(row).queryByText('Vendor')).toBeNull();
+    expect(within(row).getByText('Employee')).toBeInTheDocument();
+    expect(await screen.findByText('Priya Raman added')).toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole('button', { name: 'Edit Priya Raman' }));
-    const editor = await screen.findByRole('dialog', { name: 'Edit contact' });
-    expect(within(editor).getByRole('textbox', { name: 'Name' })).toHaveValue('Priya Raman');
-    expect(within(editor).getByRole('checkbox', { name: 'Customer' })).not.toBeChecked();
-    expect(within(editor).getByRole('checkbox', { name: 'Vendor' })).not.toBeChecked();
+  it('shows a contact with no role as "No role" rather than a blank cell', async () => {
+    stubList([contact({ displayName: 'Old Entry' })]);
+    renderScreen();
+    const row = await screen.findByRole('row', { name: /Old Entry/ });
+    expect(within(row).getByText('No role')).toBeInTheDocument();
+  });
+
+  describe('entry points (?role=)', () => {
+    it('/contacts?role=customer titles the page, filters, and presets Customer', async () => {
+      const user = userEvent.setup();
+      stubList([]);
+      stub('POST', '/v1/contacts', () => json(201, contact({ isCustomer: true })));
+
+      renderScreen('/contacts?role=customer');
+      expect(
+        await screen.findByRole('heading', { name: 'Customers', level: 1 }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText('No customers yet')).toBeInTheDocument();
+      expect(requestsTo('GET', '/v1/contacts').at(-1)?.url).toContain('isCustomer=true');
+
+      await user.click(screen.getAllByRole('button', { name: 'New customer' })[0] as HTMLElement);
+      const form = await screen.findByRole('dialog', { name: 'New contact' });
+      expect(within(form).getByRole('checkbox', { name: 'Customer' })).toBeChecked();
+      expect(within(form).getByRole('checkbox', { name: 'Vendor' })).not.toBeChecked();
+
+      await user.type(within(form).getByRole('textbox', { name: /Name/ }), 'Acme Co');
+      await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+      const [posted] = requestsTo('POST', '/v1/contacts');
+      expect(await posted?.clone().json()).toMatchObject({ isCustomer: true, isVendor: false });
+    });
+
+    it('/contacts?role=vendor titles the page and presets Vendor', async () => {
+      const user = userEvent.setup();
+      stubList([]);
+
+      renderScreen('/contacts?role=vendor');
+      expect(await screen.findByRole('heading', { name: 'Vendors', level: 1 })).toBeInTheDocument();
+      expect(await screen.findByText('No vendors yet')).toBeInTheDocument();
+
+      await user.click(screen.getAllByRole('button', { name: 'New vendor' })[0] as HTMLElement);
+      const form = await screen.findByRole('dialog', { name: 'New contact' });
+      expect(within(form).getByRole('checkbox', { name: 'Vendor' })).toBeChecked();
+      expect(within(form).getByRole('checkbox', { name: 'Customer' })).not.toBeChecked();
+    });
   });
 
   it('sets both flags on one contact rather than making them alternatives', async () => {
@@ -171,10 +237,12 @@ describe('ContactsScreen', () => {
     stub('POST', '/v1/contacts', () => json(201, contact()));
 
     renderScreen();
-    await user.click(screen.getByRole('button', { name: 'New contact' }));
+    await user.click(
+      (await screen.findAllByRole('button', { name: 'New contact' }))[0] as HTMLElement,
+    );
     const form = await screen.findByRole('dialog', { name: 'New contact' });
 
-    await user.type(within(form).getByRole('textbox', { name: 'Name' }), 'Acme Supplies');
+    await user.type(within(form).getByRole('textbox', { name: /Name/ }), 'Acme Supplies');
     await user.click(within(form).getByRole('checkbox', { name: 'Customer' }));
     await user.click(within(form).getByRole('checkbox', { name: 'Vendor' }));
     await user.click(within(form).getByRole('button', { name: 'Save' }));
@@ -194,7 +262,7 @@ describe('ContactsScreen', () => {
     stub('PATCH', `/v1/contacts/${existing.id}`, () => json(200, { ...existing, code: 'C-200' }));
 
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: 'Edit Acme Supplies' }));
+    await user.click(await screen.findByRole('button', { name: 'Acme Supplies' }));
     const form = await screen.findByRole('dialog', { name: 'Edit contact' });
 
     await user.clear(within(form).getByRole('textbox', { name: 'Code' }));
@@ -211,7 +279,10 @@ describe('ContactsScreen', () => {
     async function openDeleteAndConfirm(): Promise<void> {
       const user = userEvent.setup();
       renderScreen();
-      await user.click(await screen.findByRole('button', { name: 'Delete Acme Supplies' }));
+      await user.click(
+        await screen.findByRole('button', { name: 'More actions for Acme Supplies' }),
+      );
+      await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
       await user.click(
         within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }),
       );
@@ -228,7 +299,7 @@ describe('ContactsScreen', () => {
 
       await openDeleteAndConfirm();
 
-      expect(await screen.findByText('No contacts match these filters.')).toBeInTheDocument();
+      expect(await screen.findByText('No contacts yet')).toBeInTheDocument();
     });
 
     /**
@@ -254,9 +325,9 @@ describe('ContactsScreen', () => {
       await openDeleteAndConfirm();
 
       const refusal = await screen.findByRole('dialog', {
-        name: 'This contact is on posted entries',
+        name: 'This contact has transactions',
       });
-      expect(within(refusal).getByText(/cannot be deleted/)).toBeInTheDocument();
+      expect(within(refusal).getByText(/can't be deleted/)).toBeInTheDocument();
       expect(within(refusal).queryByRole('button', { name: 'Try delete again' })).toBeNull();
 
       await user.click(within(refusal).getByRole('button', { name: 'Deactivate instead' }));
@@ -316,7 +387,7 @@ describe('ContactsScreen', () => {
     });
   });
 
-  describe('filters and ordering', () => {
+  describe('search, filters and ordering', () => {
     it('filters on customer without saying anything about vendor', async () => {
       const user = userEvent.setup();
       stubList([contact({ displayName: 'Acme Supplies', isCustomer: true, isVendor: true })]);
@@ -324,8 +395,8 @@ describe('ContactsScreen', () => {
       renderScreen();
       await screen.findByRole('row', { name: /Acme Supplies/ });
 
-      await user.click(screen.getByRole('combobox', { name: 'Customer' }));
-      await user.click(screen.getByRole('option', { name: 'Yes' }));
+      await user.click(screen.getByRole('combobox', { name: 'Show' }));
+      await user.click(screen.getByRole('option', { name: 'Customers' }));
 
       await vi.waitFor(() => {
         const queries = requestsTo('GET', '/v1/contacts').map(
@@ -334,14 +405,17 @@ describe('ContactsScreen', () => {
         expect(queries.at(-1)).toContain('isCustomer=true');
         expect(queries.at(-1)).not.toContain('isVendor');
       });
+      expect(screen.getByTestId('where')).toHaveTextContent('role=customer');
+      expect(
+        await screen.findByRole('heading', { name: 'Customers', level: 1 }),
+      ).toBeInTheDocument();
     });
 
     /**
-     * D-21/D-28: the server pages `(created_at, id)`, so a name sort can only be a
-     * page-local one. It is offered, and it says what it is.
+     * D-21/D-28: the server pages `(created_at, id)` and has no name order, so A to Z is
+     * page-local. It is the default, and the screen says so when more pages exist.
      */
-    it('sorts by name within the loaded rows and says that is what it did', async () => {
-      const user = userEvent.setup();
+    it('lists A to Z by default', async () => {
       stubList([
         contact({ id: '11111111-1111-4111-8111-111111111111', displayName: 'Zenith Ltd' }),
         contact({ id: '22222222-2222-4222-8222-222222222222', displayName: 'Acme Supplies' }),
@@ -349,13 +423,45 @@ describe('ContactsScreen', () => {
 
       renderScreen();
       await screen.findByRole('row', { name: /Zenith Ltd/ });
-      expect(screen.getAllByRole('row').slice(1).at(0)).toHaveTextContent('Zenith Ltd');
-
-      await user.click(screen.getByRole('combobox', { name: 'Order' }));
-      await user.click(screen.getByRole('option', { name: 'Name (within loaded rows)' }));
-
       expect(screen.getAllByRole('row').slice(1).at(0)).toHaveTextContent('Acme Supplies');
-      expect(screen.getByText(/page-local sort/)).toBeInTheDocument();
+      expect(screen.queryByText(/Oldest first/)).toBeNull();
+    });
+
+    it('searches loaded contacts by name or email, and offers to clear when nothing matches', async () => {
+      const user = userEvent.setup();
+      stubList([
+        contact({ id: '11111111-1111-4111-8111-111111111111', displayName: 'Zenith Ltd' }),
+        contact({
+          id: '22222222-2222-4222-8222-222222222222',
+          displayName: 'Acme Supplies',
+          email: 'billing@acme.test',
+        }),
+      ]);
+
+      renderScreen();
+      await screen.findByRole('row', { name: /Zenith Ltd/ });
+
+      await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'acme.test');
+      expect(screen.queryByRole('row', { name: /Zenith Ltd/ })).toBeNull();
+      expect(screen.getByRole('row', { name: /Acme Supplies/ })).toBeInTheDocument();
+
+      await user.clear(screen.getByRole('searchbox', { name: 'Search' }));
+      await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'nobody');
+      expect(await screen.findByText('No matches for these filters')).toBeInTheDocument();
+      expect(screen.queryByText('No contacts yet')).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(await screen.findByRole('row', { name: /Zenith Ltd/ })).toBeInTheDocument();
+    });
+
+    it('says the search covers only what is loaded while more pages exist', async () => {
+      const user = userEvent.setup();
+      stubList([contact({ displayName: 'First' })], 'cursor-abc');
+
+      renderScreen();
+      await screen.findByRole('row', { name: /First/ });
+      await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'fir');
+      expect(screen.getByText('Searching the 1 loaded so far.')).toBeInTheDocument();
     });
 
     /**
@@ -386,9 +492,9 @@ describe('ContactsScreen', () => {
     });
   });
 
-  it('deactivates from the list and reactivates the same row', async () => {
+  it('deactivates from the row menu after confirming, with an Undo toast', async () => {
     const user = userEvent.setup();
-    let listed = [contact({ displayName: 'Acme Supplies' })];
+    let listed = [contact({ displayName: 'Acme Supplies', isVendor: true })];
     const [first] = listed;
 
     stub('GET', '/v1/contacts', () => json(200, { items: listed, nextCursor: null }));
@@ -396,12 +502,39 @@ describe('ContactsScreen', () => {
       listed = listed.map((row) => ({ ...row, isActive: false }));
       return json(200, listed[0]);
     });
+    stub('POST', `/v1/contacts/${first?.id ?? ''}/reactivate`, () => {
+      listed = listed.map((row) => ({ ...row, isActive: true }));
+      return json(200, listed[0]);
+    });
 
     renderScreen();
-    await user.click(await screen.findByRole('button', { name: 'Deactivate Acme Supplies' }));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Acme Supplies' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
 
-    expect(
-      await screen.findByRole('button', { name: 'Reactivate Acme Supplies' }),
-    ).toBeInTheDocument();
+    // Nothing fires until the confirmation is accepted.
+    expect(requestsTo('POST', `/v1/contacts/${first?.id ?? ''}/deactivate`)).toHaveLength(0);
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Deactivate' }),
+    );
+
+    expect(await screen.findByText('Acme Supplies deactivated')).toBeInTheDocument();
+    expect(await screen.findByText('Inactive')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await vi.waitFor(() => {
+      expect(requestsTo('POST', `/v1/contacts/${first?.id ?? ''}/reactivate`)).toHaveLength(1);
+    });
+  });
+
+  it("opens the customer's invoices from the row menu", async () => {
+    const user = userEvent.setup();
+    const acme = contact({ displayName: 'Acme Supplies', isCustomer: true });
+    stubList([acme]);
+
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: 'More actions for Acme Supplies' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'View invoices' }));
+
+    expect(screen.getByTestId('where')).toHaveTextContent(`/sales?customer=${acme.id}`);
   });
 });

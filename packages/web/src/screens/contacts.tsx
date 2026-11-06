@@ -1,7 +1,26 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
-import { Button, ErrorBanner, Field, FieldLabel, ResponsiveTable, Select } from '../components';
+import {
+  ActionMenu,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Pill,
+  ResponsiveTable,
+  ROW_LINK_ROW_CLASSES,
+  Select,
+  TextInput,
+  useToast,
+} from '../components';
+import { useUrlFilters } from '../lib/use-url-filters';
+import type { ActionMenuItem } from '../components';
 import { ContactFormDialog } from './contacts/contact-form';
 import { DeleteContactDialog } from './contacts/delete-contact-dialog';
 import type { Contact, ContactFilters } from './contacts/queries';
@@ -13,139 +32,210 @@ import {
 } from './contacts/queries';
 
 /**
- * Contacts (OB-049) — the org's directory of the parties its entries name.
+ * Contacts (OB-049) — the org's directory of the parties its entries name, and the page
+ * behind the Customers and Vendors nav entries (`/customers` and `/vendors` redirect here
+ * with `?role=`; D-UX-1).
  *
- * Three rules from the server shape this screen, and the screen's job is to make them
- * legible rather than to restate them:
+ * Rules from the server that shape this screen:
  *
  * 1. **One contact is both customer and vendor, not two records.** The flags are
- *    independent and neither is required, so the filters are three separate tri-states and
- *    the form is two checkboxes — see the header of `contacts/contact-form.tsx`.
+ *    independent, so `role` is a view onto the same list rather than a different list, and
+ *    the form's role group is a set of checkboxes (see `contacts/contact-form.tsx`).
  * 2. **A contact the ledger names cannot be deleted, only deactivated**, and the server
- *    distinguishes a posted reference from a draft one because the remedies differ. That
- *    distinction is the whole of `contacts/delete-contact-dialog.tsx`.
- * 3. **The list is keyset-paged over `(created_at, id)` (D-21)** and is therefore not
- *    alphabetical. `SORT_OPTIONS` below says what this screen does about that and what it
- *    refuses to pretend.
+ *    distinguishes a posted reference from a draft one because the remedies differ — that is
+ *    `contacts/delete-contact-dialog.tsx`.
+ * 3. **The list is keyset-paged over `(created_at, id)` (D-21), and the API has no name
+ *    search or name ordering (D-UX-14).** `displayName` is the most-edited field, and a
+ *    keyset cursor over a mutable column drops rows that move behind it (D-28). So search
+ *    and the A→Z order below run over the pages loaded so far, and the screen says so
+ *    whenever a further page exists, rather than letting a missing name read as a
+ *    nonexistent contact.
  */
 
-type SortMode = 'created' | 'name';
+type RoleView = '' | 'customer' | 'vendor';
+type StatusView = '' | 'active' | 'inactive';
 
-/**
- * ## Ordering, and the sort this screen is careful not to claim
- *
- * The server pages this list oldest-first by creation, and it does so *instead of* by name
- * on purpose: `displayName` is the field most likely to be edited — it is how a business
- * records that a customer rebranded — and a keyset cursor over a mutable column silently
- * drops the rows that move behind it. A contact renamed from `Zenith` to `Acme` mid-paging
- * appears on no page at all. D-27 solved the same problem for the chart of accounts by
- * making the sort key immutable, and that answer is not available here: refusing to rename
- * a customer is not a trade any pagination scheme is worth (D-28).
- *
- * So a name sort is offered and it sorts **only what has been loaded**, and both the option
- * label and the line under the toolbar say so. A silent client-side sort over a paged list
- * is the more expensive lie: it looks alphabetical, so the contact the user cannot find is
- * assumed not to exist rather than assumed to be on a later page.
- */
-const SORT_OPTIONS = [
-  { value: 'created', label: 'Oldest first (as paged)' },
-  { value: 'name', label: 'Name (within loaded rows)' },
+const FILTER_DEFAULTS = { role: '', status: '', q: '' };
+
+const ROLE_OPTIONS = [
+  { value: 'all', label: 'Everyone' },
+  { value: 'customer', label: 'Customers' },
+  { value: 'vendor', label: 'Vendors' },
 ];
 
-/**
- * Three filters, each answerable independently, and none of them a choice *between*
- * customer and vendor. `Any` is the absent parameter rather than `false`, which is a
- * different question the server also answers — "contacts that are not customers".
- */
-const TRISTATE_OPTIONS = [
-  { value: 'any', label: 'Any' },
-  { value: 'yes', label: 'Yes' },
-  { value: 'no', label: 'No' },
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'Active and inactive' },
+  { value: 'active', label: 'Active only' },
+  { value: 'inactive', label: 'Inactive only' },
 ];
 
-const ACTIVE_OPTIONS = [
-  { value: 'any', label: 'Active and inactive' },
-  { value: 'yes', label: 'Active only' },
-  { value: 'no', label: 'Inactive only' },
-];
+const COPY: Readonly<
+  Record<
+    RoleView,
+    { title: string; newLabel: string; emptyTitle: string; emptyBody: string; plural: string }
+  >
+> = {
+  '': {
+    title: 'Contacts',
+    newLabel: 'New contact',
+    emptyTitle: 'No contacts yet',
+    emptyBody: 'Contacts are the customers, vendors and people you do business with.',
+    plural: 'contacts',
+  },
+  customer: {
+    title: 'Customers',
+    newLabel: 'New customer',
+    emptyTitle: 'No customers yet',
+    emptyBody: 'Add the people and companies you sell to, then invoice them.',
+    plural: 'customers',
+  },
+  vendor: {
+    title: 'Vendors',
+    newLabel: 'New vendor',
+    emptyTitle: 'No vendors yet',
+    emptyBody: 'Add the people and companies you buy from, then enter their bills.',
+    plural: 'vendors',
+  },
+};
 
-function toTristate(value: boolean | null): string {
-  if (value === null) return 'any';
-  return value ? 'yes' : 'no';
+function roleOf(value: string): RoleView {
+  return value === 'customer' || value === 'vendor' ? value : '';
 }
 
-function fromTristate(value: string): boolean | null {
-  if (value === 'yes') return true;
-  if (value === 'no') return false;
-  return null;
+function statusOf(value: string): StatusView {
+  return value === 'active' || value === 'inactive' ? value : '';
+}
+
+function toFilters(role: RoleView, status: StatusView): ContactFilters {
+  return {
+    ...NO_CONTACT_FILTERS,
+    isCustomer: role === 'customer' ? true : null,
+    isVendor: role === 'vendor' ? true : null,
+    isActive: status === '' ? null : status === 'active',
+  };
+}
+
+function matchesSearch(contact: Contact, term: string): boolean {
+  return [contact.displayName, contact.legalName, contact.email, contact.phone, contact.code].some(
+    (field) => field !== null && field.toLowerCase().includes(term),
+  );
 }
 
 export function ContactsScreen(): ReactElement {
-  const [filters, setFilters] = useState<ContactFilters>(NO_CONTACT_FILTERS);
-  const [sort, setSort] = useState<SortMode>('created');
+  const [params, setParams] = useUrlFilters(FILTER_DEFAULTS);
+  const role = roleOf(params.role);
+  const status = statusOf(params.status);
+  const search = params.q.trim().toLowerCase();
+  const copy = COPY[role];
+
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Contact | null>(null);
   const [deleting, setDeleting] = useState<Contact | null>(null);
+  const [deactivating, setDeactivating] = useState<Contact | null>(null);
 
-  const list = useContactList(filters);
+  const navigate = useNavigate();
+  const toast = useToast();
+  const list = useContactList(useMemo(() => toFilters(role, status), [role, status]));
   const setActive = useSetContactActive();
   const intentKey = useIntentKey();
 
   const loaded = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
 
   const rows = useMemo(() => {
-    if (sort === 'created') return loaded;
-    /**
-     * A copy, and `localeCompare` rather than `<`. This is the user's own directory of
-     * names, so it must order the way their locale reads it — and sorting the array
-     * TanStack handed back would mutate the cache in place.
-     */
-    return [...loaded].sort((left, right) => left.displayName.localeCompare(right.displayName));
-  }, [loaded, sort]);
+    const matching = search === '' ? loaded : loaded.filter((c) => matchesSearch(c, search));
+    // A copy, and `localeCompare`: the user's own names in their own locale, without
+    // mutating the array TanStack handed back. Page-local, as the header comment says.
+    return [...matching].sort((left, right) => left.displayName.localeCompare(right.displayName));
+  }, [loaded, search]);
 
-  function filter<K extends keyof ContactFilters>(key: K, value: ContactFilters[K]): void {
-    setFilters((current) => ({ ...current, [key]: value }));
+  const filtered = status !== '' || search !== '';
+  const moreToLoad = list.hasNextPage;
+
+  function openForm(contact: Contact | null): void {
+    setEditing(contact);
+    setFormOpen(true);
   }
+
+  function reactivate(contact: Contact): void {
+    setActive.mutate(
+      {
+        contactId: contact.id,
+        active: true,
+        idempotencyKey: intentKey(`reactivate:${contact.id}`),
+      },
+      { onSuccess: () => toast.success(`${contact.displayName} reactivated`) },
+    );
+  }
+
+  function menuItems(contact: Contact): ActionMenuItem[] {
+    const items: ActionMenuItem[] = [];
+    // `customer` / `vendor` are the query names the invoice and bill lists read.
+    if (contact.isCustomer) {
+      items.push({
+        label: 'View invoices',
+        onSelect: () => void navigate(`/sales?customer=${contact.id}`),
+      });
+    }
+    if (contact.isVendor) {
+      items.push({
+        label: 'View bills',
+        onSelect: () => void navigate(`/purchases?vendor=${contact.id}`),
+      });
+    }
+    items.push(
+      contact.isActive
+        ? { label: 'Deactivate', tone: 'danger', onSelect: () => setDeactivating(contact) }
+        : { label: 'Reactivate', onSelect: () => reactivate(contact) },
+      { label: 'Delete', tone: 'danger', onSelect: () => setDeleting(contact) },
+    );
+    return items;
+  }
+
+  const newButton = (
+    <Button
+      variant="primary"
+      onClick={() => {
+        openForm(null);
+      }}
+    >
+      {copy.newLabel}
+    </Button>
+  );
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Contacts</h1>
-          <p className="max-w-form text-text-muted">
-            Customers, vendors, both, or neither — one row per party, whatever it is to you.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          New contact
-        </Button>
-      </div>
+      <PageHeader
+        title={copy.title}
+        subtitle="People and companies you buy from or sell to."
+        actions={newButton}
+      />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <Field className="w-40" hint="A contact can match both.">
-          <FieldLabel>Customer</FieldLabel>
-          <Select
-            value={toTristate(filters.isCustomer)}
-            options={TRISTATE_OPTIONS}
-            onValueChange={(value) => {
-              filter('isCustomer', fromTristate(value));
+      <FilterPanel activeCount={(status !== '' ? 1 : 0) + (search !== '' ? 1 : 0)}>
+        <Field
+          className="w-64"
+          {...(moreToLoad && search !== ''
+            ? { hint: `Searching the ${String(loaded.length)} loaded so far.` }
+            : {})}
+        >
+          <FieldLabel>Search</FieldLabel>
+          <TextInput
+            type="search"
+            value={params.q}
+            placeholder="Name, email or phone"
+            autoComplete="off"
+            onChange={(event) => {
+              setParams({ q: event.target.value });
             }}
           />
         </Field>
 
-        <Field className="w-40">
-          <FieldLabel>Vendor</FieldLabel>
+        <Field className="w-44">
+          <FieldLabel>Show</FieldLabel>
           <Select
-            value={toTristate(filters.isVendor)}
-            options={TRISTATE_OPTIONS}
+            value={role === '' ? 'all' : role}
+            options={ROLE_OPTIONS}
             onValueChange={(value) => {
-              filter('isVendor', fromTristate(value));
+              setParams({ role: value === 'all' ? '' : value });
             }}
           />
         </Field>
@@ -153,33 +243,16 @@ export function ContactsScreen(): ReactElement {
         <Field className="w-52">
           <FieldLabel>Status</FieldLabel>
           <Select
-            value={toTristate(filters.isActive)}
-            options={ACTIVE_OPTIONS}
+            value={status === '' ? 'all' : status}
+            options={STATUS_OPTIONS}
             onValueChange={(value) => {
-              filter('isActive', fromTristate(value));
+              setParams({ status: value === 'all' ? '' : value });
             }}
           />
         </Field>
+      </FilterPanel>
 
-        <Field className="w-56">
-          <FieldLabel>Order</FieldLabel>
-          <Select
-            value={sort}
-            options={SORT_OPTIONS}
-            onValueChange={(value) => {
-              setSort(value === 'name' ? 'name' : 'created');
-            }}
-          />
-        </Field>
-      </div>
-
-      <p className="text-sm text-text-subtle">
-        {sort === 'created'
-          ? 'Oldest first by creation, which is how the server pages it. Renaming a contact does not move it.'
-          : `Sorted by name across the ${String(rows.length)} contacts loaded so far — a page-local sort. The server pages oldest-first, so a later page can still hold an earlier name.`}
-      </p>
-
-      {list.isPending && <p className="text-text-muted">Loading contacts…</p>}
+      {list.isPending && <p className="text-text-muted">Loading {copy.plural}…</p>}
 
       {list.isError && (
         <ErrorBanner
@@ -190,33 +263,41 @@ export function ContactsScreen(): ReactElement {
         />
       )}
 
-      {list.isSuccess && rows.length === 0 && (
-        <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-          No contacts match these filters.
-        </p>
+      {list.isSuccess && rows.length === 0 && !filtered && !moreToLoad && (
+        <EmptyState title={copy.emptyTitle} body={copy.emptyBody} action={newButton} />
+      )}
+
+      {list.isSuccess && rows.length === 0 && (filtered || moreToLoad) && (
+        <EmptyState
+          title={copy.emptyTitle}
+          filtered={{
+            onClear: () => {
+              setParams({ status: '', q: '' });
+            },
+          }}
+          {...(moreToLoad
+            ? { body: 'Not every contact is loaded yet. Load more to keep looking.' }
+            : {})}
+        />
       )}
 
       {rows.length > 0 && (
         <ResponsiveTable>
           <table className="w-full border-collapse text-base">
-            <caption className="sr-only">
-              {sort === 'created'
-                ? 'Contacts, oldest first by creation'
-                : 'Contacts, sorted by name within the rows loaded'}
-            </caption>
+            <caption className="sr-only">{copy.title}, sorted by name</caption>
             <thead>
               <tr className="border-b border-border text-left text-sm text-text-muted">
-                <th scope="col" className="py-2 pr-3 font-medium">
-                  Code
-                </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
                   Name
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  Roles
+                  Role
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  Contact
+                  Email / phone
+                </th>
+                <th scope="col" className="py-2 pr-3 font-medium">
+                  Address
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
                   Status
@@ -228,14 +309,28 @@ export function ContactsScreen(): ReactElement {
             </thead>
             <tbody>
               {rows.map((contact) => (
-                <tr key={contact.id} className="border-b border-border align-top">
-                  <td className="py-2 pr-3 font-mono text-sm text-text-muted">
-                    {contact.code ?? '—'}
-                  </td>
+                <tr
+                  key={contact.id}
+                  className={`border-b border-border align-top ${ROW_LINK_ROW_CLASSES}`}
+                >
                   <td className="py-2 pr-3">
-                    <span className="text-text">{contact.displayName}</span>
+                    {/* No contact page yet, so the whole row opens the edit dialog (DS-P2). */}
+                    <button
+                      type="button"
+                      className="text-left text-accent-text after:absolute after:inset-0 after:content-[''] hover:underline"
+                      onClick={() => {
+                        openForm(contact);
+                      }}
+                    >
+                      {contact.displayName}
+                    </button>
                     {contact.legalName !== null && (
-                      <span className="block text-xs text-text-subtle">{contact.legalName}</span>
+                      <span className="block text-sm text-text-subtle">{contact.legalName}</span>
+                    )}
+                    {contact.code !== null && (
+                      <span className="block text-sm text-text-subtle tabular-nums">
+                        {contact.code}
+                      </span>
                     )}
                   </td>
                   <td className="py-2 pr-3">
@@ -244,51 +339,21 @@ export function ContactsScreen(): ReactElement {
                   <td className="py-2 pr-3 text-sm text-text-muted">
                     {contact.email ?? contact.phone ?? '—'}
                   </td>
-                  <td className="py-2 pr-3 text-sm">
-                    {contact.isActive ? (
-                      <span className="text-text-muted">Active</span>
-                    ) : (
-                      <span className="text-warning-text">Inactive</span>
-                    )}
+                  <td className="py-2 pr-3 text-sm text-text-muted">
+                    <PostalBlock contact={contact} />
                   </td>
-                  <td className="py-2">
-                    <div className="flex justify-end gap-1">
-                      <Button
+                  <td className="py-2 pr-3 text-sm">
+                    <Pill tone={contact.isActive ? 'neutral' : 'muted'}>
+                      {contact.isActive ? 'Active' : 'Inactive'}
+                    </Pill>
+                  </td>
+                  <td className="relative py-2">
+                    <div className="flex justify-end">
+                      <ActionMenu
                         size="sm"
-                        aria-label={`Edit ${contact.displayName}`}
-                        onClick={() => {
-                          setEditing(contact);
-                          setFormOpen(true);
-                        }}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={setActive.isPending}
-                        aria-label={`${contact.isActive ? 'Deactivate' : 'Reactivate'} ${contact.displayName}`}
-                        onClick={() => {
-                          setActive.mutate({
-                            contactId: contact.id,
-                            active: !contact.isActive,
-                            idempotencyKey: intentKey(
-                              `${contact.isActive ? 'deactivate' : 'reactivate'}:${contact.id}`,
-                            ),
-                          });
-                        }}
-                      >
-                        {contact.isActive ? 'Deactivate' : 'Reactivate'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Delete ${contact.displayName}`}
-                        onClick={() => {
-                          setDeleting(contact);
-                        }}
-                      >
-                        Delete
-                      </Button>
+                        aria-label={`More actions for ${contact.displayName}`}
+                        items={menuItems(contact)}
+                      />
                     </div>
                   </td>
                 </tr>
@@ -308,27 +373,63 @@ export function ContactsScreen(): ReactElement {
       )}
 
       {/* The button exists only when the server handed back a cursor. Presence is the only
-          signal that more exists — a full page does not imply another — so deriving this
-          from the row count would ask for a page that is not there. */}
-      {list.hasNextPage && (
-        <div>
+          signal that more exists — a full page does not imply another. */}
+      {moreToLoad && (
+        <div className="flex flex-wrap items-center gap-3">
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
+          <span className="text-sm text-text-subtle">
+            Sorted A to Z across the {String(loaded.length)} loaded so far.
+          </span>
         </div>
       )}
 
       <ContactFormDialog
         contact={editing}
         open={formOpen}
+        initialIsCustomer={role === 'customer'}
+        initialIsVendor={role === 'vendor'}
+        requireRole={role === ''}
         onOpenChange={(open) => {
           setFormOpen(open);
           if (!open) setEditing(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={deactivating !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeactivating(null);
+        }}
+        title="Deactivate contact"
+        tone="danger"
+        confirmLabel="Deactivate"
+        consequence={`${deactivating?.displayName ?? 'This contact'} keeps its history but drops out of the pickers, so it can't be used on anything new.`}
+        onConfirm={async () => {
+          if (deactivating === null) return;
+          const target = deactivating;
+          await setActive.mutateAsync({
+            contactId: target.id,
+            active: false,
+            idempotencyKey: intentKey(`deactivate:${target.id}`),
+          });
+          toast.success(`${target.displayName} deactivated`, {
+            undo: {
+              run: async () => {
+                await setActive.mutateAsync({
+                  contactId: target.id,
+                  active: true,
+                  idempotencyKey: intentKey(`reactivate:${target.id}`),
+                });
+              },
+            },
+          });
         }}
       />
 
@@ -343,35 +444,46 @@ export function ContactsScreen(): ReactElement {
 }
 
 /**
- * Both badges when both, and a named state when neither — not a blank cell.
- *
- * A contact in no subledger is an ordinary contact rather than an incomplete one, so the
- * cell says what it is instead of leaving a gap that reads as missing data.
+ * Pills for the roles held; a contact with none says so rather than leaving a blank cell
+ * that reads as missing data (W-4 — it is how a mis-saved contact becomes noticeable).
  */
 function Roles({ contact }: { readonly contact: Contact }): ReactElement {
-  if (!contact.isCustomer && !contact.isVendor) {
+  if (!contact.isCustomer && !contact.isVendor && !contact.isEmployee) {
     return (
-      <span
-        className="text-sm text-text-subtle"
-        title="Named on journal lines without taking part in a subledger."
-      >
-        Neither
+      <span title="Employees and others who aren't customers or vendors.">
+        <Pill tone="muted">No role</Pill>
       </span>
     );
   }
 
   return (
     <span className="flex flex-wrap gap-1">
-      {contact.isCustomer && <Badge>Customer</Badge>}
-      {contact.isVendor && <Badge>Vendor</Badge>}
+      {contact.isCustomer && <Pill tone="neutral">Customer</Pill>}
+      {contact.isVendor && <Pill tone="neutral">Vendor</Pill>}
+      {contact.isEmployee && <Pill tone="neutral">Employee</Pill>}
     </span>
   );
 }
 
-function Badge({ children }: { readonly children: string }): ReactElement {
+/** Postal order, one part per line (DS-D4); empty parts are skipped, nothing shows as a dash. */
+function PostalBlock({ contact }: { readonly contact: Contact }): ReactElement {
+  const cityLine = [
+    [contact.city, contact.region].filter((p) => p !== null && p !== '').join(', '),
+    contact.postalCode ?? '',
+  ]
+    .filter((p) => p !== '')
+    .join(' ');
+  const lines = [contact.addressLine1, contact.addressLine2, cityLine, contact.country].filter(
+    (line): line is string => line !== null && line !== '',
+  );
+  if (lines.length === 0) return <span>—</span>;
   return (
-    <span className="rounded-full border border-border bg-surface-sunken px-2 py-0.5 text-xs text-text-muted">
-      {children}
-    </span>
+    <address className="not-italic">
+      {lines.map((line, index) => (
+        <span key={index} className="block">
+          {line}
+        </span>
+      ))}
+    </address>
   );
 }

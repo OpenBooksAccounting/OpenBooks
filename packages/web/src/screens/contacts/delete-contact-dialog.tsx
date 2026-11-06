@@ -1,6 +1,15 @@
 import type { ReactElement, ReactNode } from 'react';
+import { useRef, useState } from 'react';
 
-import { Button, Dialog, DialogClose, DialogContent, ErrorBanner } from '../../components';
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  ErrorBanner,
+  useToast,
+} from '../../components';
 import type { Contact } from './queries';
 import {
   CONTACT_HAS_POSTINGS,
@@ -30,8 +39,9 @@ import {
  *   permanent remedy for a temporary obstacle is precisely the confusion the two tokens
  *   exist to prevent.
  *
- * Anything else falls through to `ErrorBanner`, which already knows what every other code
- * means and must not be second-guessed here.
+ * Anything else is raised inside the `ConfirmDialog` (DS-F4), which already knows how to
+ * present every other code and must not be second-guessed here. The plain "are you sure" step
+ * is `ConfirmDialog` (DS-A3); only the two refusals stay bespoke.
  */
 export interface DeleteContactDialogProps {
   readonly contact: Contact | null;
@@ -41,152 +51,156 @@ export interface DeleteContactDialogProps {
 export function DeleteContactDialog({
   contact,
   onOpenChange,
-}: DeleteContactDialogProps): ReactElement {
-  return (
-    <Dialog open={contact !== null} onOpenChange={onOpenChange}>
-      {contact !== null && (
-        <DeleteContactContent
-          key={contact.id}
-          contact={contact}
-          onDone={() => {
-            onOpenChange(false);
-          }}
-        />
-      )}
-    </Dialog>
-  );
+}: DeleteContactDialogProps): ReactElement | null {
+  if (contact === null) return null;
+  return <DeleteContactFlow key={contact.id} contact={contact} onOpenChange={onOpenChange} />;
 }
 
-function DeleteContactContent({
+function DeleteContactFlow({
   contact,
-  onDone,
+  onOpenChange,
 }: {
   readonly contact: Contact;
-  readonly onDone: () => void;
+  readonly onOpenChange: (open: boolean) => void;
 }): ReactElement {
   const remove = useDeleteContact();
   const deactivate = useSetContactActive();
   const intentKey = useIntentKey();
+  const toast = useToast();
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // `ConfirmDialog` closes itself after a resolved `onConfirm`; when that resolution is a
+  // refusal we are about to show, closing the whole flow would swallow it.
+  const refused = useRef(false);
 
-  const precondition = preconditionOf(remove.error);
   const pending = remove.isPending || deactivate.isPending;
 
   /**
    * The same key for every attempt at this one deletion, including the retry offered after
    * `contact_on_draft`. A failed claim rolls back rather than poisoning the key (see the
-   * idempotency service), and the request body never changes — the intent is "delete this
-   * contact", and it is the same intent after the user has gone and emptied the draft.
+   * idempotency service), and the request body never changes.
    */
-  function requestDelete(): void {
-    remove.mutate(
-      { contactId: contact.id, idempotencyKey: intentKey(`delete:${contact.id}`) },
-      { onSuccess: onDone },
+  async function requestDelete(): Promise<void> {
+    try {
+      await remove.mutateAsync({
+        contactId: contact.id,
+        idempotencyKey: intentKey(`delete:${contact.id}`),
+      });
+    } catch (error) {
+      const token = preconditionOf(error);
+      if (token === CONTACT_HAS_POSTINGS || token === CONTACT_ON_DRAFT) {
+        refused.current = true;
+        setRefusal(token);
+        return;
+      }
+      throw error;
+    }
+    toast.success(`${contact.displayName} deleted`);
+  }
+
+  if (refusal === CONTACT_HAS_POSTINGS) {
+    return (
+      <Dialog open onOpenChange={onOpenChange}>
+        <Refusal
+          title="This contact has transactions"
+          body={
+            <>
+              <p>
+                <strong className="font-medium text-text">{contact.displayName}</strong> has
+                transactions, so it can&apos;t be deleted. Deactivate it instead.
+              </p>
+              <p>
+                A deactivated contact keeps its history and drops out of the pickers, so it
+                can&apos;t be used on anything new.
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <DialogClose asChild>
+                <Button disabled={pending}>Cancel</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                loading={deactivate.isPending}
+                onClick={() => {
+                  deactivate.mutate(
+                    {
+                      contactId: contact.id,
+                      active: false,
+                      idempotencyKey: intentKey(`deactivate:${contact.id}`),
+                    },
+                    {
+                      onSuccess: () => {
+                        toast.success(`${contact.displayName} deactivated`);
+                        onOpenChange(false);
+                      },
+                    },
+                  );
+                }}
+              >
+                Deactivate instead
+              </Button>
+            </>
+          }
+          error={deactivate.error}
+        />
+      </Dialog>
     );
   }
 
-  if (precondition === CONTACT_HAS_POSTINGS) {
+  if (refusal === CONTACT_ON_DRAFT) {
     return (
-      <Refusal
-        title="This contact is on posted entries"
-        body={
-          <>
-            <p>
-              <strong className="font-medium text-text">{contact.displayName}</strong> is named by
-              at least one posted journal line, so it cannot be deleted — the entries that point at
-              it would stop saying who the amount was with.
-            </p>
-            <p>
-              Deactivating is the removal available here: the contact keeps its history, disappears
-              from the pickers, and cannot be named on a new entry.
-            </p>
-          </>
-        }
-        actions={
-          <>
-            <DialogClose asChild>
-              <Button disabled={pending}>Cancel</Button>
-            </DialogClose>
-            <Button
-              variant="primary"
-              disabled={pending}
-              onClick={() => {
-                deactivate.mutate(
-                  {
-                    contactId: contact.id,
-                    active: false,
-                    idempotencyKey: intentKey(`deactivate:${contact.id}`),
-                  },
-                  { onSuccess: onDone },
-                );
-              }}
-            >
-              Deactivate instead
-            </Button>
-          </>
-        }
-        error={deactivate.error}
-      />
-    );
-  }
-
-  if (precondition === CONTACT_ON_DRAFT) {
-    return (
-      <Refusal
-        title="This contact is on an unposted draft"
-        body={
-          <>
-            <p>
-              A draft journal names{' '}
-              <strong className="font-medium text-text">{contact.displayName}</strong>. Nothing has
-              been posted, so this is not permanent: remove the contact from the draft line, or
-              discard the draft, and it deletes.
-            </p>
-            <p>There is no need to deactivate it for this.</p>
-          </>
-        }
-        actions={
-          <>
-            <DialogClose asChild>
-              <Button disabled={pending}>Close</Button>
-            </DialogClose>
-            <Button variant="danger" disabled={pending} onClick={requestDelete}>
-              {pending ? 'Deleting…' : 'Try delete again'}
-            </Button>
-          </>
-        }
-        error={null}
-      />
+      <Dialog open onOpenChange={onOpenChange}>
+        <Refusal
+          title="This contact is on an unposted draft"
+          body={
+            <>
+              <p>
+                A draft journal names{' '}
+                <strong className="font-medium text-text">{contact.displayName}</strong>. Nothing
+                has been posted, so this is not permanent: remove the contact from the draft line,
+                or discard the draft, and it deletes.
+              </p>
+              <p>There is no need to deactivate it for this.</p>
+            </>
+          }
+          actions={
+            <>
+              <DialogClose asChild>
+                <Button disabled={pending}>Close</Button>
+              </DialogClose>
+              <Button
+                loading={remove.isPending}
+                onClick={() => {
+                  void requestDelete().catch(() => undefined);
+                }}
+              >
+                Try delete again
+              </Button>
+            </>
+          }
+          error={null}
+        />
+      </Dialog>
     );
   }
 
   return (
-    <DialogContent
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && refused.current) {
+          refused.current = false;
+          return;
+        }
+        onOpenChange(open);
+      }}
       title="Delete contact"
-      description="A directory row, not a record of what happened — deleting one that nothing references restates nothing."
-      footer={
-        <>
-          <DialogClose asChild>
-            <Button disabled={pending}>Cancel</Button>
-          </DialogClose>
-          <Button variant="danger" disabled={pending} onClick={requestDelete}>
-            {pending ? 'Deleting…' : 'Delete'}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3 text-base text-text-muted">
-        <p>
-          Delete <strong className="font-medium text-text">{contact.displayName}</strong>?
-        </p>
-        <p>
-          If the ledger already names this contact the deletion is refused and nothing is lost — the
-          books decide, not this dialog.
-        </p>
-        {/* `precondition === null` here by construction, so this is every failure the two
-            branches above do not claim: a permission failure, a 404, a dropped connection. */}
-        {remove.error !== null && <ErrorBanner error={remove.error} />}
-      </div>
-    </DialogContent>
+      tone="danger"
+      confirmLabel="Delete"
+      consequence={`Delete ${contact.displayName}? If it already has transactions it can't be deleted, and nothing is lost.`}
+      onConfirm={requestDelete}
+    />
   );
 }
 

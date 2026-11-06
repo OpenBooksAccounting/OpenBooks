@@ -13,6 +13,7 @@ import {
   FieldLabel,
   TextInput,
   useFieldControl,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
 import { VendorTaxProfileDialog } from '../../ten99/vendor-tax-profile-dialog';
@@ -22,15 +23,17 @@ import { useCreateContact, useIntentKey, useUpdateContact } from './queries';
 /**
  * The one form for creating and editing a contact.
  *
- * ## The form does not ask what kind of contact this is
+ * ## Role comes first, as independent checkboxes (W-4)
  *
- * `isCustomer` and `isVendor` are two independent checkboxes, both allowed to be off, and
- * there is no "type" control anywhere on this screen. The same legal entity is routinely
- * both — one contact with both flags, which is why the server holds one table and not two
- * — and a party named on a journal line need take part in no subledger at all, an employee
- * expense reimbursement being the ordinary case. The server states this by having no
- * `CHECK (is_customer OR is_vendor)` (migration `0002_ledger`); a radio group here would
- * put the constraint back at the only layer the user meets.
+ * `isCustomer`, `isVendor` and `isEmployee` stay independent checkboxes: the same legal
+ * entity is routinely both customer and vendor, which is why the server holds one table and
+ * not two, and the server has no `CHECK (is_customer OR is_vendor)` (migration
+ * `0002_ledger`). What changed is placement. They used to sit at the bottom of a long form,
+ * unchecked, so a contact added from the Customers page was quietly saved with no role and
+ * vanished from every picker. The group now leads the form and is seeded from the entry
+ * point (`initialIs*`). `requireRole` lets the Contacts page insist on a deliberate choice
+ * when it was opened without one; it is opt-in so the inline-create callers, which always
+ * preset a role, keep their behaviour.
  *
  * ## `code` is an ordinary editable field, and that is deliberate (D-28)
  *
@@ -58,6 +61,8 @@ export interface ContactFormDialogProps {
   readonly initialIsVendor?: boolean;
   readonly initialIsEmployee?: boolean;
   readonly onCreated?: (contact: Contact) => void;
+  /** On create only: refuse to save until at least one role is ticked. */
+  readonly requireRole?: boolean;
 }
 
 interface FormValues {
@@ -189,6 +194,7 @@ export function ContactFormDialog({
   initialIsVendor,
   initialIsEmployee,
   onCreated,
+  requireRole = false,
 }: ContactFormDialogProps): ReactElement {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -198,8 +204,12 @@ export function ContactFormDialog({
           value re-seeds it. */}
       {open && (
         <ContactFormContent
-          key={contact?.id ?? `new:${initialDisplayName ?? ''}`}
+          key={
+            contact?.id ??
+            `new:${initialDisplayName ?? ''}:${String(initialIsCustomer)}:${String(initialIsVendor)}`
+          }
           contact={contact}
+          requireRole={requireRole}
           seed={{
             displayName: initialDisplayName ?? '',
             isCustomer: initialIsCustomer ?? false,
@@ -228,7 +238,9 @@ function ContactFormContent({
   seed,
   onCreated,
   onDone,
+  requireRole,
 }: {
+  readonly requireRole: boolean;
   readonly contact: Contact | null;
   readonly seed: CreateSeed;
   readonly onCreated?: ((contact: Contact) => void) | undefined;
@@ -239,6 +251,8 @@ function ContactFormContent({
     contact === null ? { ...EMPTY_VALUES, ...seed } : valuesOf(contact),
   );
   const [nameError, setNameError] = useState<string | undefined>(undefined);
+  const [roleError, setRoleError] = useState<string | undefined>(undefined);
+  const toast = useToast();
   const [open1099, setOpen1099] = useState(false);
 
   const create = useCreateContact();
@@ -268,12 +282,25 @@ function ContactFormContent({
     }
     setNameError(undefined);
 
+    if (
+      contact === null &&
+      requireRole &&
+      !values.isCustomer &&
+      !values.isVendor &&
+      !values.isEmployee
+    ) {
+      setRoleError('Choose at least one role.');
+      return;
+    }
+    setRoleError(undefined);
+
     if (contact === null) {
       const body = toCreateRequest(values);
       create.mutate(
         { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
         {
           onSuccess: (created) => {
+            toast.success(`${created.displayName} added`);
             onCreated?.(created);
             onDone();
           },
@@ -294,21 +321,26 @@ function ContactFormContent({
         patch,
         idempotencyKey: intentKey(`update:${contact.id}:${JSON.stringify(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: (updated) => {
+          toast.success(`${updated.displayName} saved`);
+          onDone();
+        },
+      },
     );
   }
 
   return (
     <DialogContent
       title={contact === null ? 'New contact' : 'Edit contact'}
-      description="A contact can be a customer, a vendor, both, or neither."
+      description="Choose what this contact is first, then fill in the details."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={pending}>
-            {pending ? 'Saving…' : 'Save'}
+          <Button type="submit" form={formId} variant="primary" loading={pending}>
+            Save
           </Button>
         </>
       }
@@ -325,22 +357,57 @@ function ContactFormContent({
         >
           {error !== undefined && error !== null && <ErrorBanner error={error} />}
 
-          <Field error={nameError ?? fieldErrors['displayName']}>
+          {/* First in the form (W-4). A fieldset so the flags are announced as one group. */}
+          <fieldset className="flex flex-col gap-2 rounded-md border border-control p-3">
+            <legend className="px-1 text-sm font-medium text-text">Role</legend>
+            <p className="text-sm text-text-subtle">Tick everything that applies.</p>
+            <CheckboxField
+              label="Customer"
+              checked={values.isCustomer}
+              onCheckedChange={(next) => {
+                set('isCustomer', next);
+                setRoleError(undefined);
+              }}
+            />
+            <CheckboxField
+              label="Vendor"
+              checked={values.isVendor}
+              onCheckedChange={(next) => {
+                set('isVendor', next);
+                setRoleError(undefined);
+              }}
+            />
+            <CheckboxField
+              label="Employee"
+              checked={values.isEmployee}
+              onCheckedChange={(next) => {
+                set('isEmployee', next);
+                setRoleError(undefined);
+              }}
+            />
+            {roleError !== undefined && (
+              <p role="alert" className="text-sm text-danger-text">
+                {roleError}
+              </p>
+            )}
+          </fieldset>
+
+          <Field required error={nameError ?? fieldErrors['displayName']}>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={values.displayName}
-              aria-required
               autoComplete="off"
               onChange={(event) => {
                 set('displayName', event.target.value);
+                if (nameError !== undefined) setNameError(undefined);
+              }}
+              onBlur={() => {
+                if (values.displayName.trim() === '') setNameError('Enter a name.');
               }}
             />
           </Field>
 
-          <Field
-            error={fieldErrors['code']}
-            hint="Optional, and editable later — unlike an account code, nothing in the ledger cites it."
-          >
+          <Field error={fieldErrors['code']} hint="Your own reference, if you keep one.">
             <FieldLabel>Code</FieldLabel>
             <TextInput
               value={values.code}
@@ -351,10 +418,7 @@ function ContactFormContent({
             />
           </Field>
 
-          <Field
-            error={fieldErrors['legalName']}
-            hint="The registered name, when it differs from the one above."
-          >
+          <Field error={fieldErrors['legalName']} hint="Only if it differs from the name above.">
             <FieldLabel>Legal name</FieldLabel>
             <TextInput
               value={values.legalName}
@@ -390,7 +454,7 @@ function ContactFormContent({
 
           {/* A fieldset for the same reason the Roles group below is one: the six address
               fields describe one thing and should be announced together. */}
-          <fieldset className="flex flex-col gap-2 rounded-md border border-border p-3">
+          <fieldset className="flex flex-col gap-2 rounded-md border border-control p-3">
             <legend className="px-1 text-sm font-medium text-text">Address</legend>
 
             <Field error={fieldErrors['addressLine1']}>
@@ -415,38 +479,40 @@ function ContactFormContent({
               />
             </Field>
 
-            <Field error={fieldErrors['city']}>
-              <FieldLabel>City</FieldLabel>
-              <TextInput
-                value={values.city}
-                autoComplete="off"
-                onChange={(event) => {
-                  set('city', event.target.value);
-                }}
-              />
-            </Field>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <Field error={fieldErrors['city']}>
+                <FieldLabel>City</FieldLabel>
+                <TextInput
+                  value={values.city}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    set('city', event.target.value);
+                  }}
+                />
+              </Field>
 
-            <Field error={fieldErrors['region']}>
-              <FieldLabel>State / region</FieldLabel>
-              <TextInput
-                value={values.region}
-                autoComplete="off"
-                onChange={(event) => {
-                  set('region', event.target.value);
-                }}
-              />
-            </Field>
+              <Field error={fieldErrors['region']}>
+                <FieldLabel>State / region</FieldLabel>
+                <TextInput
+                  value={values.region}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    set('region', event.target.value);
+                  }}
+                />
+              </Field>
 
-            <Field error={fieldErrors['postalCode']}>
-              <FieldLabel>Postal code</FieldLabel>
-              <TextInput
-                value={values.postalCode}
-                autoComplete="off"
-                onChange={(event) => {
-                  set('postalCode', event.target.value);
-                }}
-              />
-            </Field>
+              <Field error={fieldErrors['postalCode']}>
+                <FieldLabel>Postal code</FieldLabel>
+                <TextInput
+                  value={values.postalCode}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    set('postalCode', event.target.value);
+                  }}
+                />
+              </Field>
+            </div>
 
             <Field error={fieldErrors['country']}>
               <FieldLabel>Country</FieldLabel>
@@ -460,50 +526,17 @@ function ContactFormContent({
             </Field>
           </fieldset>
 
-          {/* A fieldset, so the two flags are announced as one group and the sentence below
-              is read as belonging to both rather than to whichever one focus landed on. */}
-          <fieldset className="flex flex-col gap-2 rounded-md border border-border p-3">
-            <legend className="px-1 text-sm font-medium text-text">Roles</legend>
-            <p className="text-xs text-text-subtle">
-              Independent, and any combination — including none. A contact that is none of these is
-              still named on journal lines without taking part in any subledger. Employee is what an
-              expense may be reimbursed to.
-            </p>
-            <CheckboxField
-              label="Customer"
-              checked={values.isCustomer}
-              onCheckedChange={(next) => {
-                set('isCustomer', next);
-              }}
-            />
-            <CheckboxField
-              label="Vendor"
-              checked={values.isVendor}
-              onCheckedChange={(next) => {
-                set('isVendor', next);
-              }}
-            />
-            <CheckboxField
-              label="Employee"
-              checked={values.isEmployee}
-              onCheckedChange={(next) => {
-                set('isEmployee', next);
-              }}
-            />
-          </fieldset>
-
           {values.isVendor && (
-            <fieldset className="flex flex-col gap-2 rounded-md border border-border p-3">
+            <fieldset className="flex flex-col gap-2 rounded-md border border-control p-3">
               <legend className="px-1 text-sm font-medium text-text">1099 reporting</legend>
               {contact === null ? (
-                <p className="text-xs text-text-subtle">
-                  Save this vendor first, then set up their 1099 eligibility, TIN, and W-9 details.
+                <p className="text-sm text-text-subtle">
+                  Save this vendor first, then set up their 1099 details.
                 </p>
               ) : (
                 <>
-                  <p className="text-xs text-text-subtle">
-                    Mark this vendor 1099-eligible and record their TIN and W-9 details. Eligible
-                    vendors appear on the 1099 Center worksheet.
+                  <p className="text-sm text-text-subtle">
+                    Mark this vendor 1099-eligible and record their tax ID and W-9 details.
                   </p>
                   <div>
                     <Button type="button" onClick={() => setOpen1099(true)}>
@@ -578,7 +611,7 @@ function CheckboxControl({
       {...control}
       type="checkbox"
       checked={checked}
-      className="size-4 rounded-sm border border-border accent-accent"
+      className="size-4 rounded-sm border border-control accent-accent"
       onChange={(event) => {
         onCheckedChange(event.target.checked);
       }}
@@ -599,7 +632,7 @@ function TextArea({
       {...control}
       value={value}
       rows={3}
-      className={cx(CONTROL_CLASSES, 'border-border h-auto py-1.5')}
+      className={cx(CONTROL_CLASSES, 'h-auto py-1.5')}
       onChange={onChange}
     />
   );

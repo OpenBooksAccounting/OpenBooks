@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -104,5 +104,23 @@ describe('ContactFormDialog — 1099 reporting section', () => {
     await screen.findByRole('dialog', { name: 'New contact' });
     expect(screen.getByText(/Save this vendor first/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Set up 1099 profile' })).toBeNull();
+  });
+});
+
+describe('ContactFormDialog — role first (W-4)', () => {
+  it('leads with the Role group and honours the initial role presets', async () => {
+    render(
+      <ContactFormDialog
+        contact={null}
+        open={true}
+        onOpenChange={() => {}}
+        initialIsCustomer={true}
+      />,
+    );
+
+    const form = await screen.findByRole('dialog', { name: 'New contact' });
+    expect(within(form).getAllByRole('group')[0]).toHaveAccessibleName('Role');
+    expect(within(form).getByRole('checkbox', { name: 'Customer' })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: 'Vendor' })).not.toBeChecked();
   });
 });
