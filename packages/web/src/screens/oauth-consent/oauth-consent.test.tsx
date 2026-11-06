@@ -87,8 +87,9 @@ describe('OAuthConsentScreen', () => {
     renderAt(AUTHORIZE_QUERY);
 
     expect(await screen.findByText('Acme Sync is requesting access to:')).toBeInTheDocument();
-    expect(screen.getByText('invoices.read')).toBeInTheDocument();
-    expect(screen.getByText('contacts.read')).toBeInTheDocument();
+    expect(screen.getByText('View invoices')).toBeInTheDocument();
+    expect(screen.getByText('View contacts')).toBeInTheDocument();
+    expect(screen.queryByText('invoices.read')).not.toBeInTheDocument();
   });
 
   it('builds Approve as a native form post carrying the request and approve=true', async () => {

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner } from '../components';
+import { Button, ConfirmDialog, ErrorBanner, PageHeader, useToast } from '../components';
 import { OAuthClientList } from './oauth-clients/list';
 import { RegisterOAuthClientDialog } from './oauth-clients/register-dialog';
 import {
@@ -22,7 +22,8 @@ import type { OAuthClient } from './oauth-clients/queries';
  */
 export function OAuthClientsScreen(): ReactElement {
   const [registerOpen, setRegisterOpen] = useState(false);
-  const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
+  const [deactivating, setDeactivating] = useState<OAuthClient | null>(null);
+  const toast = useToast();
 
   const list = useOAuthClientList();
   const deactivate = useDeactivateOAuthClient();
@@ -30,33 +31,31 @@ export function OAuthClientsScreen(): ReactElement {
 
   const clients = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
 
-  function handleDeactivate(client: OAuthClient): void {
-    setDeactivatingId(client.id);
-    deactivate.mutate(
-      { oauthClientId: client.id, idempotencyKey: intentKey(`deactivate:${client.id}`) },
-      { onSettled: () => setDeactivatingId(null) },
-    );
+  async function confirmDeactivate(): Promise<void> {
+    if (deactivating === null) return;
+    await deactivate.mutateAsync({
+      oauthClientId: deactivating.id,
+      idempotencyKey: intentKey(`deactivate:${deactivating.id}`),
+    });
+    toast.success(`Deactivated ${deactivating.name}`);
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">OAuth clients</h1>
-          <p className="max-w-form text-text-muted">
-            Third-party applications registered to request access on a user's behalf, and the
-            redirect URIs each one may be sent back to.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            setRegisterOpen(true);
-          }}
-        >
-          Register a client
-        </Button>
-      </div>
+      <PageHeader
+        title="OAuth clients"
+        subtitle="For developers connecting their own app. Register it here so people can approve its access to their books."
+        actions={
+          <Button
+            variant="primary"
+            onClick={() => {
+              setRegisterOpen(true);
+            }}
+          >
+            Register a client
+          </Button>
+        }
+      />
 
       {list.error != null && (
         <ErrorBanner
@@ -66,27 +65,40 @@ export function OAuthClientsScreen(): ReactElement {
           }}
         />
       )}
-      {deactivate.isError && <ErrorBanner error={deactivate.error} />}
 
       <OAuthClientList
         clients={clients}
         loading={list.isPending}
-        deactivatingId={deactivatingId}
-        onDeactivate={handleDeactivate}
+        onDeactivate={setDeactivating}
+        onRegister={() => {
+          setRegisterOpen(true);
+        }}
       />
 
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={deactivating !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeactivating(null);
+        }}
+        title="Deactivate this client?"
+        consequence={`Deactivate "${deactivating?.name ?? ''}"? It can no longer ask for new access. Access people already granted keeps working until they revoke it.`}
+        confirmLabel="Deactivate client"
+        tone="danger"
+        onConfirm={confirmDeactivate}
+      />
 
       <RegisterOAuthClientDialog open={registerOpen} onOpenChange={setRegisterOpen} />
     </div>

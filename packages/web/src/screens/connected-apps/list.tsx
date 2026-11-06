@@ -1,8 +1,17 @@
 import type { ReactElement } from 'react';
 
-import { Button, ResponsiveTable } from '../../components';
+import {
+  Button,
+  EmptyState,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  ResponsiveTable,
+} from '../../components';
 import { cx } from '../../lib/cx';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { formatTimestamp } from '../../lib/dates';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { usePermissionWords } from './permission-words';
 import type { ConnectedApp } from './queries';
 
 /**
@@ -14,16 +23,22 @@ import type { ConnectedApp } from './queries';
 export interface ConnectedAppListProps {
   readonly apps: readonly ConnectedApp[];
   readonly loading: boolean;
-  readonly revokingId: string | null;
   readonly onRevoke: (app: ConnectedApp) => void;
 }
 
-export function ConnectedAppList({
-  apps,
-  loading,
-  revokingId,
-  onRevoke,
-}: ConnectedAppListProps): ReactElement {
+export function ConnectedAppList({ apps, loading, onRevoke }: ConnectedAppListProps): ReactElement {
+  const words = usePermissionWords();
+
+  if (apps.length === 0) {
+    if (loading) return <p className="text-text-subtle">Loading…</p>;
+    return (
+      <EmptyState
+        title="No connected apps"
+        body="When an app asks to use your books and you approve it, it shows up here."
+      />
+    );
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
@@ -48,30 +63,21 @@ export function ConnectedAppList({
           </tr>
         </thead>
         <tbody>
-          {apps.length === 0 && (
-            <EmptyRow columns={5}>
-              {loading ? 'Loading…' : 'No apps have been authorized to act on your behalf.'}
-            </EmptyRow>
-          )}
           {apps.map((app) => (
             <tr key={app.clientId}>
               <td className={TD_CLASSES}>{app.name}</td>
               <td className={TD_CLASSES}>
-                <ul className="flex flex-col gap-0.5">
-                  {app.scope.map((permission) => (
-                    <li key={permission} className="font-mono text-xs text-text-muted">
-                      {permission}
-                    </li>
-                  ))}
-                </ul>
+                <AccessSummary scope={app.scope} words={words} />
               </td>
-              <td className={cx(TD_CLASSES, 'text-text-muted')}>{app.lastUsedAt ?? 'Never'}</td>
-              <td className={cx(TD_CLASSES, 'text-text-muted')}>{app.consentedAt}</td>
+              <td className={cx(TD_CLASSES, 'text-text-muted')}>
+                {app.lastUsedAt === null ? 'Never' : formatTimestamp(app.lastUsedAt)}
+              </td>
+              <td className={cx(TD_CLASSES, 'text-text-muted')}>
+                {formatTimestamp(app.consentedAt)}
+              </td>
               <td className={cx(TD_CLASSES, 'text-right')}>
                 <Button
                   size="sm"
-                  variant="danger"
-                  disabled={revokingId === app.clientId}
                   aria-label={`Revoke access for ${app.name}`}
                   onClick={() => {
                     onRevoke(app);
@@ -85,5 +91,37 @@ export function ConnectedAppList({
         </tbody>
       </table>
     </ResponsiveTable>
+  );
+}
+
+/** The first two grants in words, the rest behind a popover (G-9). */
+function AccessSummary({
+  scope,
+  words,
+}: {
+  readonly scope: readonly string[];
+  readonly words: (code: string) => string;
+}): ReactElement {
+  const labels = scope.map(words);
+  if (labels.length <= 2) return <span>{labels.join(', ') || 'No access'}</span>;
+  const rest = labels.length - 2;
+  return (
+    <span>
+      {labels.slice(0, 2).join(', ')} and{' '}
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" className="text-accent-text underline">
+            {rest} more
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="max-w-form">
+          <ul className="flex flex-col gap-1 text-sm text-text">
+            {labels.map((label) => (
+              <li key={label}>{label}</li>
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
+    </span>
   );
 }

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner } from '../components';
+import { Button, ConfirmDialog, ErrorBanner, PageHeader, useToast } from '../components';
 import { CreateApiKeyDialog } from './api-keys/create-dialog';
 import { ApiKeyList } from './api-keys/list';
 import {
@@ -26,7 +26,8 @@ import type { ApiKey } from './api-keys/queries';
  */
 export function ApiKeysScreen(): ReactElement {
   const [createOpen, setCreateOpen] = useState(false);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const toast = useToast();
 
   const roles = useAssignableRoles();
   const list = useApiKeyList();
@@ -39,34 +40,32 @@ export function ApiKeysScreen(): ReactElement {
     [roles.roles],
   );
 
-  function handleRevoke(key: ApiKey): void {
-    setRevokingId(key.id);
-    revoke.mutate(
-      { apiKeyId: key.id, idempotencyKey: intentKey(`revoke:${key.id}`) },
-      { onSettled: () => setRevokingId(null) },
-    );
+  async function confirmRevoke(): Promise<void> {
+    if (revoking === null) return;
+    await revoke.mutateAsync({
+      apiKeyId: revoking.id,
+      idempotencyKey: intentKey(`revoke:${revoking.id}`),
+    });
+    toast.success(`Revoked ${revoking.name}`);
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">API keys</h1>
-          <p className="max-w-form text-text-muted">
-            Role-bound credentials for scripts and integrations — each one authenticates as the role
-            it was issued with, never as whoever issued it.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={roles.roles.length === 0}
-          onClick={() => {
-            setCreateOpen(true);
-          }}
-        >
-          Issue a key
-        </Button>
-      </div>
+      <PageHeader
+        title="API keys"
+        subtitle="Lets a script or integration use your data without a password. Each key acts with the role you pick."
+        actions={
+          <Button
+            variant="primary"
+            disabled={roles.roles.length === 0}
+            onClick={() => {
+              setCreateOpen(true);
+            }}
+          >
+            Issue a key
+          </Button>
+        }
+      />
 
       {roles.error != null && <ErrorBanner error={roles.error} />}
       {list.error != null && (
@@ -77,28 +76,42 @@ export function ApiKeysScreen(): ReactElement {
           }}
         />
       )}
-      {revoke.isError && <ErrorBanner error={revoke.error} />}
 
       <ApiKeyList
         keys={keys}
         rolesById={rolesById}
         loading={list.isPending}
-        revokingId={revokingId}
-        onRevoke={handleRevoke}
+        onRevoke={setRevoking}
+        onIssue={() => {
+          setCreateOpen(true);
+        }}
+        canIssue={roles.roles.length > 0}
       />
 
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevoking(null);
+        }}
+        title="Revoke this API key?"
+        consequence={`Revoke "${revoking?.name ?? ''}"? Apps using this key stop working immediately.`}
+        confirmLabel="Revoke key"
+        tone="danger"
+        onConfirm={confirmRevoke}
+      />
 
       <CreateApiKeyDialog open={createOpen} roles={roles.roles} onOpenChange={setCreateOpen} />
     </div>

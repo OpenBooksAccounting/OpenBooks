@@ -12,9 +12,11 @@ import {
   FieldLabel,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ApiKeyWithSecret, AssignableRole } from './queries';
 import { useCreateApiKey, useIntentKey } from './queries';
+import { SecretReveal } from './secret-reveal';
 
 /**
  * Issuing a key — and the one screen where the full opaque value exists at all (D-61).
@@ -72,6 +74,7 @@ function CreateApiKeyContent({
 
   const create = useCreateApiKey();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const fieldErrors = presentApiError(create.error).fieldErrors;
   const roleOptions = roles.map((role) => ({ value: role.id, label: role.name }));
@@ -83,7 +86,7 @@ function CreateApiKeyContent({
   return (
     <DialogContent
       title="Issue an API key"
-      description="A name to tell it apart by, and the role it authenticates as — not your own role (D-55)."
+      description="Name the key and choose the role it acts with. It never uses your own role."
       footer={
         <>
           <DialogClose asChild>
@@ -93,9 +96,10 @@ function CreateApiKeyContent({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={create.isPending || name.trim() === '' || roleId === null}
+            loading={create.isPending}
+            disabled={name.trim() === '' || roleId === null}
           >
-            {create.isPending ? 'Issuing…' : 'Issue key'}
+            Issue key
           </Button>
         </>
       }
@@ -111,6 +115,7 @@ function CreateApiKeyContent({
             { name: name.trim(), roleId, idempotencyKey: intentKey(`create:${name}:${roleId}`) },
             {
               onSuccess: (issued) => {
+                toast.success(`Issued ${issued.name}`);
                 setCreated(issued);
               },
             },
@@ -119,7 +124,7 @@ function CreateApiKeyContent({
       >
         {create.isError && <ErrorBanner error={create.error} />}
 
-        <Field error={fieldErrors['name']} hint="e.g. Nightly import job.">
+        <Field required error={fieldErrors['name']} hint="For example, Nightly import job.">
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={name}
@@ -131,8 +136,9 @@ function CreateApiKeyContent({
         </Field>
 
         <Field
+          required
           error={fieldErrors['roleId']}
-          hint="The key's effective permissions are exactly this role's."
+          hint="The key can do exactly what this role can."
         >
           <FieldLabel>Role</FieldLabel>
           <Select
@@ -149,11 +155,6 @@ function CreateApiKeyContent({
   );
 }
 
-/**
- * The secret-reveal panel: the full opaque key, shown exactly once, with a plain
- * "copy it now" affordance rather than a confirmation the user has to reason about — the
- * value is gone from every later screen the instant this dialog closes.
- */
 function RevealedKey({
   apiKey,
   onDone,
@@ -161,39 +162,13 @@ function RevealedKey({
   readonly apiKey: ApiKeyWithSecret;
   readonly onDone: () => void;
 }): ReactElement {
-  const [copied, setCopied] = useState(false);
-
   return (
-    <DialogContent
+    <SecretReveal
       title="Key issued"
-      description={`"${apiKey.name}" is ready. Copy the key now — it will not be shown again.`}
-      footer={
-        <Button variant="primary" onClick={onDone}>
-          I've saved it — close
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <div className="rounded-md border border-border bg-surface-sunken p-3">
-          <code className="block font-mono text-sm break-all text-text select-all">
-            {apiKey.key}
-          </code>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            onClick={() => {
-              void navigator.clipboard.writeText(apiKey.key).then(() => {
-                setCopied(true);
-              });
-            }}
-          >
-            {copied ? 'Copied' : 'Copy to clipboard'}
-          </Button>
-          <p className="text-xs text-text-subtle">
-            Losing it means issuing a new one — the server keeps only a hash, never this value.
-          </p>
-        </div>
-      </div>
-    </DialogContent>
+      description={`"${apiKey.name}" is ready. Copy the key now. It will not be shown again.`}
+      fields={[{ label: 'API key', value: apiKey.key }]}
+      footnote="If you lose it, issue a new key."
+      onDone={onDone}
+    />
   );
 }

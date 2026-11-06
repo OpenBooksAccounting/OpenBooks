@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner } from '../components';
+import { Button, ConfirmDialog, ErrorBanner, PageHeader, useToast } from '../components';
 import { ConnectedAppList } from './connected-apps/list';
 import { useConnectedAppList, useIntentKey, useRevokeConnectedApp } from './connected-apps/queries';
 import type { ConnectedApp } from './connected-apps/queries';
@@ -16,7 +16,8 @@ import type { ConnectedApp } from './connected-apps/queries';
  * caller otherwise holds.
  */
 export function ConnectedAppsScreen(): ReactElement {
-  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<ConnectedApp | null>(null);
+  const toast = useToast();
 
   const list = useConnectedAppList();
   const revoke = useRevokeConnectedApp();
@@ -24,23 +25,21 @@ export function ConnectedAppsScreen(): ReactElement {
 
   const apps = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
 
-  function handleRevoke(app: ConnectedApp): void {
-    setRevokingId(app.clientId);
-    revoke.mutate(
-      { clientId: app.clientId, idempotencyKey: intentKey(`revoke:${app.clientId}`) },
-      { onSettled: () => setRevokingId(null) },
-    );
+  async function confirmRevoke(): Promise<void> {
+    if (revoking === null) return;
+    await revoke.mutateAsync({
+      clientId: revoking.clientId,
+      idempotencyKey: intentKey(`revoke:${revoking.clientId}`),
+    });
+    toast.success(`Revoked access for ${revoking.name}`);
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Connected apps</h1>
-        <p className="max-w-form text-text-muted">
-          Third-party applications you have personally authorized, and what each one may do — never
-          more than the permissions you granted at consent time.
-        </p>
-      </div>
+      <PageHeader
+        title="Connected apps"
+        subtitle="Apps you have let into your books, and what each one can do. Revoke an app to cut it off."
+      />
 
       {list.error != null && (
         <ErrorBanner
@@ -50,27 +49,33 @@ export function ConnectedAppsScreen(): ReactElement {
           }}
         />
       )}
-      {revoke.isError && <ErrorBanner error={revoke.error} />}
 
-      <ConnectedAppList
-        apps={apps}
-        loading={list.isPending}
-        revokingId={revokingId}
-        onRevoke={handleRevoke}
-      />
+      <ConnectedAppList apps={apps} loading={list.isPending} onRevoke={setRevoking} />
 
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevoking(null);
+        }}
+        title="Revoke this app?"
+        consequence={`Revoke access for "${revoking?.name ?? ''}"? It stops working with your books immediately, and you will need to approve it again to reconnect.`}
+        confirmLabel="Revoke access"
+        tone="danger"
+        onConfirm={confirmRevoke}
+      />
     </div>
   );
 }

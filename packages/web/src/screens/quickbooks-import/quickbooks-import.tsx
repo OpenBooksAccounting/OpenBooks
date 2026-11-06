@@ -2,9 +2,20 @@ import type { ChangeEvent, ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { Button, ErrorBanner, Field, FieldLabel, TextInput } from '../../components';
 import { newIdempotencyKey } from '../../api';
+import {
+  Button,
+  ConfirmDialog,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  PageHeader,
+  TextInput,
+  formatMoney,
+  useToast,
+} from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, todayLocal } from '../../lib/dates';
 import { QuickBooksImportPreview } from './preview';
 import type {
   QuickBooksImportPreview as QuickBooksImportPreviewData,
@@ -44,7 +55,9 @@ import { useImportQuickBooks, usePreviewQuickBooksImport } from './queries';
  * to the cutover.
  */
 export function QuickBooksImportScreen(): ReactElement {
-  const [asOfDate, setAsOfDate] = useState<string>(todayCalendarDate);
+  const [asOfDate, setAsOfDate] = useState<string>(() => todayLocal());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const toast = useToast();
   const [accounts, setAccounts] = useState<FileState | null>(null);
   const [customers, setCustomers] = useState<FileState | null>(null);
   const [vendors, setVendors] = useState<FileState | null>(null);
@@ -97,9 +110,11 @@ export function QuickBooksImportScreen(): ReactElement {
     previewMutation.mutate({ ...request, idempotencyKey: newIdempotencyKey() });
   }
 
-  function runImport(): void {
+  async function runImport(): Promise<void> {
     if (request === null) return;
-    importMutation.mutate({ ...request, idempotencyKey: newIdempotencyKey() });
+    // The ConfirmDialog owns the pending and error states, so this must reject.
+    await importMutation.mutateAsync({ ...request, idempotencyKey: newIdempotencyKey() });
+    toast.success('Import complete');
   }
 
   function startOver(): void {
@@ -111,45 +126,41 @@ export function QuickBooksImportScreen(): ReactElement {
   }
 
   const blockers = preview === null ? [] : blockingProblems(preview);
-  const canPreview = request !== null && !previewMutation.isPending;
-  const canImport =
-    preview !== null && blockers.length === 0 && request !== null && !importMutation.isPending;
+  const canPreview = request !== null;
+  const canImport = preview !== null && blockers.length === 0 && request !== null;
 
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Import from QuickBooks</h1>
-        <p className="max-w-form text-text-muted">
-          A one-time cutover: bring your chart of accounts, customers, vendors and opening trial
-          balance across from QuickBooks. History stays in QuickBooks — this brings the balances
-          forward so you can start posting here without re-keying.
-        </p>
-      </div>
+    <div className="flex max-w-content flex-col gap-6">
+      <PageHeader
+        title="Import from QuickBooks"
+        subtitle="Bring your accounts, customers, vendors and opening balances across once. History stays in QuickBooks."
+      />
 
       {result === null && (
         <>
           <div className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-3">
             <FileInput
+              required
               label="Chart of accounts"
-              hint="Required. Name, Type, and optionally Number and Description."
+              hint="Name and Type. Number and Description are optional."
               file={accounts}
               onFile={readFile(setAccounts)}
             />
             <FileInput
               label="Customers"
-              hint="Optional. Name, and optionally Number, Email and Phone."
+              hint="Name, plus optional Number, Email and Phone."
               file={customers}
               onFile={readFile(setCustomers)}
             />
             <FileInput
               label="Vendors"
-              hint="Optional. Same columns as customers."
+              hint="Same columns as customers."
               file={vendors}
               onFile={readFile(setVendors)}
             />
             <FileInput
               label="Trial balance"
-              hint="Optional. Account, Debit and Credit — posted as the opening journal."
+              hint="Account, Debit and Credit. Posted as the opening journal."
               file={trialBalance}
               onFile={readFile(setTrialBalance)}
             />
@@ -168,11 +179,23 @@ export function QuickBooksImportScreen(): ReactElement {
           </div>
 
           <div className="flex gap-2">
-            <Button disabled={!canPreview} onClick={runPreview}>
-              {previewMutation.isPending ? 'Reading…' : 'Preview'}
+            {/* One primary per view (DS-A1): Preview until there is one, then Import. */}
+            <Button
+              variant={preview === null ? 'primary' : 'secondary'}
+              loading={previewMutation.isPending}
+              disabled={!canPreview}
+              onClick={runPreview}
+            >
+              Preview
             </Button>
-            <Button variant="primary" disabled={!canImport} onClick={runImport}>
-              {importMutation.isPending ? 'Importing…' : 'Import'}
+            <Button
+              variant={preview === null ? 'secondary' : 'primary'}
+              disabled={!canImport}
+              onClick={() => {
+                setConfirmOpen(true);
+              }}
+            >
+              Import
             </Button>
           </div>
 
@@ -190,11 +213,17 @@ export function QuickBooksImportScreen(): ReactElement {
           {previewMutation.isError && (
             <ErrorBanner error={previewMutation.error} onRetry={runPreview} />
           )}
-          {importMutation.isError && (
-            <ErrorBanner error={importMutation.error} onRetry={runImport} />
-          )}
 
           {preview !== null && <QuickBooksImportPreview preview={preview} />}
+
+          <ConfirmDialog
+            open={confirmOpen}
+            onOpenChange={setConfirmOpen}
+            title="Import from QuickBooks?"
+            consequence={preview === null ? '' : describeImport(preview, asOfDate)}
+            confirmLabel="Import"
+            onConfirm={runImport}
+          />
         </>
       )}
 
@@ -208,20 +237,25 @@ interface FileState {
   readonly content: string;
 }
 
-/**
- * `YYYY-MM-DD` in the reader's own timezone, matching `calendarDateSchema`'s format.
- *
- * Not `toISOString().slice(0, 10)`: an opening-balance date is a calendar date and not an
- * instant, and slicing a UTC instant puts a reader west of UTC on tomorrow's date every
- * evening — the same reasoning `screens/reports/filters.ts`'s `todayCalendarDate` and
- * `screens/money-in/amounts.tsx`'s copy give; duplicated locally rather than imported
- * across screens, matching how those two do it.
- */
-function todayCalendarDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+/** What Import would create, in one sentence (DS-F3). */
+function describeImport(preview: QuickBooksImportPreviewData, asOfDate: string): string {
+  const parts = [
+    `${preview.accounts.toCreate} account${preview.accounts.toCreate === 1 ? '' : 's'}`,
+  ];
+  if (preview.contacts.customers > 0) {
+    parts.push(
+      `${preview.contacts.customers} customer${preview.contacts.customers === 1 ? '' : 's'}`,
+    );
+  }
+  if (preview.contacts.vendors > 0) {
+    parts.push(`${preview.contacts.vendors} vendor${preview.contacts.vendors === 1 ? '' : 's'}`);
+  }
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  const opening =
+    preview.openingBalance === null
+      ? ''
+      : ` and post an opening balance of ${formatMoney(preview.openingBalance.totalDebits)} dated ${formatDate(asOfDate)}`;
+  return `This creates ${list ?? ''}${opening}. It cannot be undone from here.`;
 }
 
 function FileInput({
@@ -229,7 +263,9 @@ function FileInput({
   hint,
   file,
   onFile,
+  required = false,
 }: {
+  readonly required?: boolean;
   readonly label: string;
   readonly hint: string;
   readonly file: FileState | null;
@@ -238,10 +274,14 @@ function FileInput({
   return (
     <div className="flex flex-wrap items-end gap-3">
       <label className="flex flex-col gap-1">
-        <span className="text-sm font-medium text-text">{label}</span>
+        <span className="text-sm font-medium text-text">
+          {label}
+          {required && <span aria-hidden="true"> *</span>}
+        </span>
         <input
           type="file"
           aria-label={label}
+          required={required}
           accept=".csv,text/csv"
           onChange={onFile}
           className={cx(
@@ -250,7 +290,7 @@ function FileInput({
             'file:px-3 file:py-1.5 file:text-text hover:file:bg-surface-hover',
           )}
         />
-        <span className="text-xs text-text-subtle">{hint}</span>
+        <span className="text-sm text-text-subtle">{hint}</span>
       </label>
 
       {file !== null && <p className="text-sm text-text-subtle">{file.filename}</p>}
@@ -323,10 +363,10 @@ function ImportSummary({
         {result.openingJournalId !== null && <li>Opening journal posted</li>}
       </ul>
       <div className="flex flex-wrap gap-3 text-sm">
-        <Link to="/accounts" className="font-medium text-accent hover:underline">
+        <Link to="/accounts" className="font-medium text-accent-text hover:underline">
           View the chart of accounts
         </Link>
-        <Link to="/reports" className="font-medium text-accent hover:underline">
+        <Link to="/reports" className="font-medium text-accent-text hover:underline">
           View reports
         </Link>
       </div>

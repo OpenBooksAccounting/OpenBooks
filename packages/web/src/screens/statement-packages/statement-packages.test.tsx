@@ -2,7 +2,10 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { Toaster, ToastProvider } from '../../components';
 import type { StubRoute } from './test-support';
+import { todayLocal } from '../../lib/dates';
+import { presetRange } from '../reports/filters';
 import { installApiStub, renderWithQueryClient } from './test-support';
 
 /**
@@ -33,7 +36,7 @@ describe('StatementPackagesScreen', () => {
     installApiStub([packagesRoute([])]);
     renderWithQueryClient(<StatementPackagesScreen />);
 
-    expect(await screen.findByText('No packages rendered yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No packages yet')).toBeInTheDocument();
   });
 
   it('shows a rendered package with its own download link and author', async () => {
@@ -54,7 +57,7 @@ describe('StatementPackagesScreen', () => {
     renderWithQueryClient(<StatementPackagesScreen />);
 
     expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: 'Download PDF' });
+    const link = screen.getByRole('link', { name: 'Download PDF for Mar 1 – Mar 31, 2026' });
     expect(link).toHaveAttribute(
       'href',
       'https://storage.example/statement-packages/march.pdf?sig=abc',
@@ -82,12 +85,17 @@ describe('StatementPackagesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<StatementPackagesScreen />);
+    renderWithQueryClient(
+      <ToastProvider>
+        <StatementPackagesScreen />
+        <Toaster />
+      </ToastProvider>,
+    );
 
-    await screen.findByText('No packages rendered yet.');
+    await screen.findByText('No packages yet');
 
-    fireEvent.change(screen.getByLabelText('Period start'), { target: { value: '2026-03-01' } });
-    fireEvent.change(screen.getByLabelText('Period end'), { target: { value: '2026-03-31' } });
+    fireEvent.change(screen.getByLabelText(/^Period start/), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText(/^Period end/), { target: { value: '2026-03-31' } });
 
     const submit = screen.getByRole('button', { name: 'Generate package' });
     await waitFor(() => {
@@ -101,6 +109,25 @@ describe('StatementPackagesScreen', () => {
     const posted = stub.calls.find((call) => call.method === 'POST');
     expect(posted?.body).toEqual({ periodStart: '2026-03-01', periodEnd: '2026-03-31' });
     expect(posted?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await screen.findByText('Package ready for Mar 1 – Mar 31, 2026')).toBeInTheDocument();
+  });
+
+  it('opens on last month and a preset fills both dates', async () => {
+    installApiStub([packagesRoute([])]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<StatementPackagesScreen />);
+    await screen.findByText('No packages yet');
+
+    const start = screen.getByLabelText(/^Period start/);
+    const end = screen.getByLabelText(/^Period end/);
+    expect(start).toHaveValue(presetRange('last-month', todayLocal()).from);
+    expect(end).toHaveValue(presetRange('last-month', todayLocal()).to);
+    expect(screen.getByRole('button', { name: 'Generate package' })).toBeEnabled();
+
+    await user.click(screen.getByRole('combobox', { name: 'Period' }));
+    await user.click(await screen.findByRole('option', { name: 'Last year' }));
+    expect(start).toHaveValue(presetRange('last-year', todayLocal()).from);
+    expect(end).toHaveValue(presetRange('last-year', todayLocal()).to);
   });
 
   it('sends the chosen basis when it is not the org default', async () => {
@@ -125,10 +152,10 @@ describe('StatementPackagesScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<StatementPackagesScreen />);
 
-    await screen.findByText('No packages rendered yet.');
+    await screen.findByText('No packages yet');
 
-    fireEvent.change(screen.getByLabelText('Period start'), { target: { value: '2026-03-01' } });
-    fireEvent.change(screen.getByLabelText('Period end'), { target: { value: '2026-03-31' } });
+    fireEvent.change(screen.getByLabelText(/^Period start/), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText(/^Period end/), { target: { value: '2026-03-31' } });
 
     await user.click(screen.getByRole('combobox', { name: 'Basis' }));
     await user.click(await screen.findByRole('option', { name: 'Cash' }));

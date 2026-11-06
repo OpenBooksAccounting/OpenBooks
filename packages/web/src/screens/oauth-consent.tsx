@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ReactElement, ReactNode } from 'react';
+import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
 import { api, unwrap } from '../api';
 import { Button } from '../components';
+import { usePermissionWords } from './connected-apps/permission-words';
 
 /**
  * The OAuth consent screen — `GET /oauth/authorize` (server, `oauth-flow.ts`) 302-redirects
@@ -109,7 +111,7 @@ function toDetailsQuery(params: AuthorizeParams): {
 function ConsentShell({ children }: { readonly children: ReactNode }): ReactElement {
   return (
     <div className="min-h-screen bg-canvas p-4 text-text sm:p-8">
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4">{children}</div>
+      <div className="mx-auto flex w-full max-w-form flex-col gap-4">{children}</div>
     </div>
   );
 }
@@ -191,15 +193,17 @@ function ConsentForm({
   readonly params: AuthorizeParams;
   readonly details: AuthorizationDetails;
 }): ReactElement {
+  const words = usePermissionWords();
+  const [submitting, setSubmitting] = useState(false);
   return (
     <ConsentShell>
       <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-6">
         <div className="flex flex-col gap-1">
-          <h1 className="text-lg font-semibold text-text">
+          <h1 className="text-xl font-semibold text-text">
             {details.clientName} is requesting access to:
           </h1>
           {details.alreadyConsented && (
-            <p className="text-xs text-text-subtle">
+            <p className="text-sm text-text-subtle">
               You have already granted at least this much access to this application.
             </p>
           )}
@@ -207,20 +211,32 @@ function ConsentForm({
 
         <ul className="flex flex-col gap-1">
           {details.scope.map((permission) => (
-            <li key={permission} className="font-mono text-sm text-text-muted">
-              {permission}
+            <li key={permission} className="text-base text-text">
+              {words(permission)}
             </li>
           ))}
         </ul>
 
         <div className="flex justify-end gap-2 border-t border-border pt-4">
-          <ConsentDecisionForm params={params} approve={false}>
-            <Button type="submit" variant="secondary">
+          <ConsentDecisionForm
+            params={params}
+            approve={false}
+            onSubmit={() => {
+              setSubmitting(true);
+            }}
+          >
+            <Button type="submit" variant="secondary" disabled={submitting}>
               Deny
             </Button>
           </ConsentDecisionForm>
-          <ConsentDecisionForm params={params} approve>
-            <Button type="submit" variant="primary">
+          <ConsentDecisionForm
+            params={params}
+            approve
+            onSubmit={() => {
+              setSubmitting(true);
+            }}
+          >
+            <Button type="submit" variant="primary" loading={submitting}>
               Approve
             </Button>
           </ConsentDecisionForm>
@@ -240,14 +256,16 @@ function ConsentForm({
 function ConsentDecisionForm({
   params,
   approve,
+  onSubmit,
   children,
 }: {
   readonly params: AuthorizeParams;
   readonly approve: boolean;
+  readonly onSubmit: () => void;
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <form method="POST" action="/oauth/consent">
+    <form method="POST" action="/oauth/consent" onSubmit={onSubmit}>
       <input type="hidden" name="responseType" value={params.responseType} />
       <input type="hidden" name="clientId" value={params.clientId} />
       <input type="hidden" name="redirectUri" value={params.redirectUri} />

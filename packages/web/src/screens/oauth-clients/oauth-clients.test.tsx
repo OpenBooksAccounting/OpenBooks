@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { Toaster, ToastProvider } from '../../components';
 import type { StubRoute } from './test-support';
 import { installApiStub, renderWithQueryClient } from './test-support';
 
@@ -66,16 +67,21 @@ describe('OAuthClientsScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<OAuthClientsScreen />);
+    renderWithQueryClient(
+      <ToastProvider>
+        <OAuthClientsScreen />
+        <Toaster />
+      </ToastProvider>,
+    );
 
     await user.click(await screen.findByRole('button', { name: 'Register a client' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Register an OAuth client' });
-    await user.type(within(dialog).getByLabelText('Name'), 'Acme Sync');
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Acme Sync');
     // `fireEvent.change`, not `user.type`: a multi-line paste has no per-keystroke model in
     // jsdom worth driving one character at a time, the same escape hatch
     // `recurring-invoices.test.tsx` reaches for on the date input.
-    fireEvent.change(within(dialog).getByLabelText('Redirect URIs'), {
+    fireEvent.change(within(dialog).getByLabelText(/^Redirect URIs/), {
       target: {
         value: 'https://acme.example.com/callback\nhttps://acme.example.com/other',
       },
@@ -94,7 +100,10 @@ describe('OAuthClientsScreen', () => {
 
     expect(await screen.findByText('secret_value_xyz')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: "I've saved it — close" }));
+    await user.click(screen.getByRole('button', { name: 'Copy client secret' }));
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => {
       expect(screen.queryByText('secret_value_xyz')).not.toBeInTheDocument();
     });
@@ -118,6 +127,9 @@ describe('OAuthClientsScreen', () => {
     renderWithQueryClient(<OAuthClientsScreen />);
 
     await user.click(await screen.findByRole('button', { name: 'Deactivate Acme Sync' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Deactivate this client?' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(confirm).getByRole('button', { name: 'Deactivate client' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);

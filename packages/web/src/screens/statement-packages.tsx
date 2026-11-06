@@ -1,23 +1,30 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { newIdempotencyKey } from '../api';
 import {
   Button,
+  EmptyState,
   ErrorBanner,
   Field,
   FieldLabel,
+  PageHeader,
+  Pill,
   ResponsiveTable,
   Select,
   TextInput,
+  useToast,
 } from '../components';
 import { cx } from '../lib/cx';
+import { formatDateRange, formatTimestamp, todayLocal } from '../lib/dates';
+import { DATE_PRESETS, presetRange } from './reports/filters';
+import type { DatePreset } from './reports/filters';
 import { useCreateStatementPackage, useStatementPackages } from './statement-packages/queries';
 import type { ReportBasis, StatementPackage } from './statement-packages/queries';
 
 /**
- * Statement packages (initiative P, OB-195; ROADMAP D-96…D-98) — a branded P&L / Balance
- * Sheet / Cash Flow bundle rendered to one PDF for a date range, so an accountant handing a
+ * Statement packages (initiative P, OB-195; ROADMAP D-96…D-98) — a branded P&L / balance
+ * sheet / cash flow bundle rendered to one PDF for a date range, so an accountant handing a
  * client a period's figures does not run three reports and stitch them by hand.
  *
  * ## What this screen is not
@@ -34,7 +41,7 @@ import type { ReportBasis, StatementPackage } from './statement-packages/queries
 const ORG_DEFAULT_BASIS = 'org-default';
 
 const BASIS_OPTIONS = [
-  { value: ORG_DEFAULT_BASIS, label: 'Org default' },
+  { value: ORG_DEFAULT_BASIS, label: 'Organization default' },
   { value: 'accrual', label: 'Accrual' },
   { value: 'cash', label: 'Cash' },
 ];
@@ -44,29 +51,24 @@ function toBasis(value: string): ReportBasis | undefined {
   return value === 'cash' ? 'cash' : undefined;
 }
 
-/** `2026-01-05`, matching the calendar-date formatting every other screen folder repeats. */
-function formatCalendarDate(date: string): string {
-  const [year, month, day] = date.split('-');
-  if (year === undefined || month === undefined || day === undefined) return date;
-  const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  return Number.isNaN(parsed.getTime())
-    ? date
-    : parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
+const PRESET_OPTIONS = DATE_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }));
 
-/** A real instant (`createdAt`) in the reader's own zone — copied for the self-containment
- * reason every screen folder here gives (`settings/support.ts`'s `formatTimestamp`). */
-function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+function isPreset(value: string): value is DatePreset {
+  return DATE_PRESETS.some((preset) => preset.id === value);
 }
 
 export function StatementPackagesScreen(): ReactElement {
   const packages = useStatementPackages();
   const create = useCreateStatementPackage();
 
-  const [periodStart, setPeriodStart] = useState('');
-  const [periodEnd, setPeriodEnd] = useState('');
+  const toast = useToast();
+  // Opens on last month: a statement package is for a finished period, and an empty form
+  // left the Generate button dead with no reason (B-24).
+  const [initial] = useState(() => presetRange('last-month', todayLocal()));
+  const [preset, setPreset] = useState<DatePreset>('last-month');
+  const [periodStart, setPeriodStart] = useState(initial.from);
+  const [periodEnd, setPeriodEnd] = useState(initial.to);
+  const [newId, setNewId] = useState<string | null>(null);
   const [basis, setBasis] = useState(ORG_DEFAULT_BASIS);
 
   const canSubmit = periodStart !== '' && periodEnd !== '' && !create.isPending;
@@ -82,10 +84,9 @@ export function StatementPackagesScreen(): ReactElement {
         idempotencyKey: newIdempotencyKey(),
       },
       {
-        onSuccess: () => {
-          setPeriodStart('');
-          setPeriodEnd('');
-          setBasis(ORG_DEFAULT_BASIS);
+        onSuccess: (pkg) => {
+          setNewId(pkg.id);
+          toast.success(`Package ready for ${formatDateRange(pkg.periodStart, pkg.periodEnd)}`);
         },
       },
     );
@@ -93,35 +94,53 @@ export function StatementPackagesScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Statement packages</h1>
-        <p className="max-w-form text-text-muted">
-          The P&amp;L, Balance Sheet and Cash Flow for a date range, rendered to one branded PDF and
-          kept here so it can be re-downloaded later. Renders nothing new — it stitches together
-          reports you can already run.
-        </p>
-      </div>
+      <PageHeader
+        title="Statement packages"
+        subtitle="A branded PDF of your profit and loss, balance sheet and cash flow for a date range. Past packages stay here to re-download."
+      />
 
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <Field className="w-44">
+        <div className="flex flex-col gap-1">
+          <span className="text-sm font-medium text-text">Period</span>
+          <Select
+            aria-label="Period"
+            value={preset}
+            options={PRESET_OPTIONS}
+            disabled={create.isPending}
+            onValueChange={(value) => {
+              if (!isPreset(value)) return;
+              setPreset(value);
+              if (value !== 'custom') {
+                const range = presetRange(value, todayLocal());
+                setPeriodStart(range.from);
+                setPeriodEnd(range.to);
+              }
+            }}
+            className="w-44"
+          />
+        </div>
+
+        <Field required className="w-44">
           <FieldLabel>Period start</FieldLabel>
           <TextInput
             type="date"
             value={periodStart}
             disabled={create.isPending}
             onChange={(event) => {
+              setPreset('custom');
               setPeriodStart(event.target.value);
             }}
           />
         </Field>
 
-        <Field className="w-44">
+        <Field required className="w-44">
           <FieldLabel>Period end</FieldLabel>
           <TextInput
             type="date"
             value={periodEnd}
             disabled={create.isPending}
             onChange={(event) => {
+              setPreset('custom');
               setPeriodEnd(event.target.value);
             }}
           />
@@ -135,12 +154,18 @@ export function StatementPackagesScreen(): ReactElement {
             options={BASIS_OPTIONS}
             disabled={create.isPending}
             onValueChange={setBasis}
-            className="w-40"
+            className="w-48"
           />
         </div>
 
-        <Button variant="primary" className="ml-auto" disabled={!canSubmit} onClick={submit}>
-          {create.isPending ? 'Rendering…' : 'Generate package'}
+        <Button
+          variant="primary"
+          className="ml-auto"
+          loading={create.isPending}
+          disabled={periodStart === '' || periodEnd === ''}
+          onClick={submit}
+        >
+          Generate package
         </Button>
       </div>
 
@@ -158,9 +183,10 @@ export function StatementPackagesScreen(): ReactElement {
       {packages.isPending && <p className="text-text-muted">Loading…</p>}
 
       {packages.isSuccess && packages.data.packages.length === 0 && (
-        <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-          No packages rendered yet.
-        </p>
+        <EmptyState
+          title="No packages yet"
+          body="Pick a period above and generate your first package. It bundles your profit and loss, balance sheet and cash flow into one PDF."
+        />
       )}
 
       {packages.isSuccess && packages.data.packages.length > 0 && (
@@ -185,7 +211,7 @@ export function StatementPackagesScreen(): ReactElement {
             </thead>
             <tbody>
               {packages.data.packages.map((pkg) => (
-                <PackageRow key={pkg.id} pkg={pkg} />
+                <PackageRow key={pkg.id} pkg={pkg} isNew={pkg.id === newId} />
               ))}
             </tbody>
           </table>
@@ -195,24 +221,45 @@ export function StatementPackagesScreen(): ReactElement {
   );
 }
 
-function PackageRow({ pkg }: { readonly pkg: StatementPackage }): ReactElement {
+function PackageRow({
+  pkg,
+  isNew,
+}: {
+  readonly pkg: StatementPackage;
+  readonly isNew: boolean;
+}): ReactElement {
+  const ref = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (isNew) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [isNew]);
+
   return (
-    <tr className="border-b border-border align-top last:border-0">
-      <td className="py-2 pr-3 font-mono text-sm whitespace-nowrap">
-        {formatCalendarDate(pkg.periodStart)} – {formatCalendarDate(pkg.periodEnd)}
+    <tr
+      ref={ref}
+      className={cx('border-b border-border align-top last:border-0', isNew && 'bg-surface-sunken')}
+    >
+      <td className="py-2 pr-3 text-sm whitespace-nowrap">
+        {formatDateRange(pkg.periodStart, pkg.periodEnd)}
+        {isNew && (
+          <>
+            {' '}
+            <Pill tone="positive">New</Pill>
+          </>
+        )}
       </td>
       <td className="py-2 pr-3 text-sm text-text-muted">
         {pkg.basis === 'cash' ? 'Cash' : 'Accrual'}
       </td>
       <td className="py-2 pr-3 text-sm text-text-muted">
         <span>{formatTimestamp(pkg.createdAt)}</span>
-        <span className="block text-xs text-text-subtle">
-          {pkg.generatedByName ?? 'A user no longer in this organization'}
+        <span className="block text-sm text-text-subtle">
+          {pkg.generatedByName ?? 'Former member'}
         </span>
       </td>
       <td className="py-2 text-right">
         <a
           href={pkg.downloadUrl}
+          aria-label={`Download PDF for ${formatDateRange(pkg.periodStart, pkg.periodEnd)}`}
           target="_blank"
           rel="noreferrer"
           className={cx(

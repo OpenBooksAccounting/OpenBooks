@@ -46,7 +46,7 @@ export function QuickBooksImportPreview({
           {preview.contacts.drafts.length > 0 && (
             <ContactDraftTable drafts={preview.contacts.drafts} />
           )}
-          <p className="text-xs text-text-subtle">
+          <p className="text-sm text-text-subtle">
             {preview.contacts.customers} customer{preview.contacts.customers === 1 ? '' : 's'},{' '}
             {preview.contacts.vendors} vendor{preview.contacts.vendors === 1 ? '' : 's'}.
           </p>
@@ -88,7 +88,7 @@ function DraftCard({
       {conflicts.length > 0 && (
         <p
           role="alert"
-          className="rounded-md border border-danger-border bg-danger-soft p-2 text-xs text-danger-text"
+          className="rounded-md border border-danger-border bg-danger-soft p-2 text-sm text-danger-text"
         >
           Already in use, and blocking the import: {conflicts.join(', ')}.
         </p>
@@ -109,7 +109,7 @@ function AccountDraftTable({
       <table className="w-full border-collapse text-sm">
         <caption className="sr-only">Accounts that would be created</caption>
         <thead>
-          <tr className="border-b border-border text-left text-xs text-text-muted">
+          <tr className="border-b border-border text-left text-sm text-text-muted">
             <th scope="col" className="py-1 pr-2 font-medium">
               Code
             </th>
@@ -126,7 +126,7 @@ function AccountDraftTable({
             // A draft has no id — it is not a persisted thing (`QuickBooksAccountDraft`) —
             // so the index within this preview is a stable enough key for a read-only list.
             <tr key={index} className="border-b border-border align-top">
-              <td className="py-1 pr-2 font-mono text-text-muted">{draft.code}</td>
+              <td className="py-1 pr-2 text-text-muted tabular-nums">{draft.code}</td>
               <td className="py-1 pr-2 text-text">{draft.name}</td>
               <td className="py-1 text-text-muted">{capitalize(draft.type)}</td>
             </tr>
@@ -147,7 +147,7 @@ function ContactDraftTable({
       <table className="w-full border-collapse text-sm">
         <caption className="sr-only">Customers and vendors that would be created</caption>
         <thead>
-          <tr className="border-b border-border text-left text-xs text-text-muted">
+          <tr className="border-b border-border text-left text-sm text-text-muted">
             <th scope="col" className="py-1 pr-2 font-medium">
               Name
             </th>
@@ -190,7 +190,7 @@ function OpeningBalanceCard({
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
         <div className="flex gap-2">
           <dt className="text-text-subtle">Lines</dt>
-          <dd className="font-mono text-text">{lineCount}</dd>
+          <dd className="text-text tabular-nums">{lineCount}</dd>
         </div>
         <div className="flex gap-2">
           <dt className="text-text-subtle">Total debits</dt>
@@ -205,7 +205,7 @@ function OpeningBalanceCard({
       {!balanced && (
         <p
           role="alert"
-          className="rounded-md border border-danger-border bg-danger-soft p-2 text-xs text-danger-text"
+          className="rounded-md border border-danger-border bg-danger-soft p-2 text-sm text-danger-text"
         >
           The trial balance does not balance — debits and credits must be equal before this can be
           imported.
@@ -215,7 +215,7 @@ function OpeningBalanceCard({
       {unmatchedAccounts.length > 0 && (
         <p
           role="alert"
-          className="rounded-md border border-danger-border bg-danger-soft p-2 text-xs text-danger-text"
+          className="rounded-md border border-danger-border bg-danger-soft p-2 text-sm text-danger-text"
         >
           These trial-balance lines name an account the chart does not have:{' '}
           {unmatchedAccounts.join(', ')}.
@@ -223,7 +223,7 @@ function OpeningBalanceCard({
       )}
 
       {!blocked && (
-        <p role="status" className="text-xs text-success-text">
+        <p role="status" className="text-sm text-success-text">
           Balanced — ready to post as the opening journal.
         </p>
       )}
@@ -241,14 +241,14 @@ function IssuesList({
       <h2 className="text-sm font-semibold text-warning-text">
         {issues.length} row{issues.length === 1 ? '' : 's'} skipped
       </h2>
-      <p className="text-xs text-warning-text">
+      <p className="text-sm text-warning-text">
         These rows will not be imported. Everything else on the screen is unaffected — fix the
         source file and re-preview to include them.
       </p>
       <ul className="flex flex-col gap-1 text-sm">
         {issues.map((issue, index) => (
           <li key={index} className="text-warning-text">
-            <span className="font-mono text-xs">
+            <span className="text-sm">
               {FILE_LABELS[issue.file]} row {issue.row}
             </span>
             {' — '}

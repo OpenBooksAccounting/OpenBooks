@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react';
 
-import { Button, Pill, ResponsiveTable } from '../../components';
+import { Button, EmptyState, Pill, ResponsiveTable } from '../../components';
 import { cx } from '../../lib/cx';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { formatTimestamp } from '../../lib/dates';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { ApiKey, AssignableRole } from './queries';
 
 /**
@@ -15,17 +16,40 @@ export interface ApiKeyListProps {
   readonly keys: readonly ApiKey[];
   readonly rolesById: ReadonlyMap<string, AssignableRole>;
   readonly loading: boolean;
-  readonly revokingId: string | null;
   readonly onRevoke: (key: ApiKey) => void;
+  readonly onIssue: () => void;
+  readonly canIssue: boolean;
 }
 
 export function ApiKeyList({
   keys,
   rolesById,
   loading,
-  revokingId,
   onRevoke,
+  onIssue,
+  canIssue,
 }: ApiKeyListProps): ReactElement {
+  if (keys.length === 0) {
+    if (loading) return <p className="text-text-subtle">Loading…</p>;
+    return (
+      <EmptyState
+        title="No API keys yet"
+        body={
+          canIssue
+            ? 'Issue a key to let a script or integration read and write your books.'
+            : 'Keys act with one of your roles, and there are no roles to choose from yet.'
+        }
+        action={
+          canIssue ? (
+            <Button variant="primary" onClick={onIssue}>
+              Issue a key
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
@@ -53,17 +77,16 @@ export function ApiKeyList({
           </tr>
         </thead>
         <tbody>
-          {keys.length === 0 && (
-            <EmptyRow columns={6}>{loading ? 'Loading…' : 'No API keys yet.'}</EmptyRow>
-          )}
           {keys.map((key) => (
             <tr key={key.id}>
               <td className={TD_CLASSES}>{key.name}</td>
-              <td className={cx(TD_CLASSES, 'font-mono text-xs text-text-muted')}>
+              <td className={cx(TD_CLASSES, 'font-mono text-sm text-text-muted')}>
                 {key.keyPrefix}…
               </td>
               <td className={TD_CLASSES}>{rolesById.get(key.roleId)?.name ?? 'Unknown role'}</td>
-              <td className={cx(TD_CLASSES, 'text-text-muted')}>{key.lastUsedAt ?? 'Never'}</td>
+              <td className={cx(TD_CLASSES, 'text-text-muted')}>
+                {key.lastUsedAt === null ? 'Never' : formatTimestamp(key.lastUsedAt)}
+              </td>
               <td className={TD_CLASSES}>
                 <Pill tone={key.revokedAt === null ? 'positive' : 'muted'}>
                   {key.revokedAt === null ? 'Active' : 'Revoked'}
@@ -72,8 +95,7 @@ export function ApiKeyList({
               <td className={cx(TD_CLASSES, 'text-right')}>
                 <Button
                   size="sm"
-                  variant="danger"
-                  disabled={key.revokedAt !== null || revokingId === key.id}
+                  disabled={key.revokedAt !== null}
                   aria-label={`Revoke ${key.name}`}
                   onClick={() => {
                     onRevoke(key);

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -40,8 +40,10 @@ describe('ConnectedAppsScreen', () => {
     renderWithQueryClient(<ConnectedAppsScreen />);
 
     expect(await screen.findByText('Acme Sync')).toBeInTheDocument();
-    expect(screen.getByText('invoices.read')).toBeInTheDocument();
-    expect(screen.getByText('contacts.read')).toBeInTheDocument();
+    // Words, never the permission keys (G-9). No catalog route is stubbed, so this is the
+    // fallback phrasing a user without `roles.read` sees.
+    expect(screen.getByText('View invoices, View contacts')).toBeInTheDocument();
+    expect(screen.queryByText(/invoices\.read/)).not.toBeInTheDocument();
   });
 
   it('revokes access with one idempotency key', async () => {
@@ -57,6 +59,9 @@ describe('ConnectedAppsScreen', () => {
     renderWithQueryClient(<ConnectedAppsScreen />);
 
     await user.click(await screen.findByRole('button', { name: 'Revoke access for Acme Sync' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Revoke this app?' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(confirm).getByRole('button', { name: 'Revoke access' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/connected-apps/:clientId/revoke')).toHaveLength(1);

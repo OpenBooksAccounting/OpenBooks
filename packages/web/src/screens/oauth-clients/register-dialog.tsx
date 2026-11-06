@@ -13,10 +13,12 @@ import {
   FieldLabel,
   TextInput,
   useFieldControl,
+  useToast,
 } from '../../components';
 import { cx } from '../../lib/cx';
 import type { OAuthClientWithSecret } from './queries';
 import { useIntentKey, useRegisterOAuthClient } from './queries';
+import { SecretReveal } from '../api-keys/secret-reveal';
 
 /**
  * Registering a third-party client — and the one screen where `clientSecret` exists at all
@@ -67,6 +69,7 @@ function RegisterOAuthClientContent({ onClose }: { readonly onClose: () => void 
   const [registered, setRegistered] = useState<OAuthClientWithSecret | null>(null);
 
   const register = useRegisterOAuthClient();
+  const toast = useToast();
   const intentKey = useIntentKey();
 
   const fieldErrors = presentApiError(register.error).fieldErrors;
@@ -79,7 +82,7 @@ function RegisterOAuthClientContent({ onClose }: { readonly onClose: () => void 
   return (
     <DialogContent
       title="Register an OAuth client"
-      description="A display name shown on the consent screen, and every redirect URI it may be sent back to."
+      description="A name people see when they approve access, and where the app may send them back."
       footer={
         <>
           <DialogClose asChild>
@@ -89,9 +92,10 @@ function RegisterOAuthClientContent({ onClose }: { readonly onClose: () => void 
             type="submit"
             form={formId}
             variant="primary"
-            disabled={register.isPending || name.trim() === '' || redirectUris.length === 0}
+            loading={register.isPending}
+            disabled={name.trim() === '' || redirectUris.length === 0}
           >
-            {register.isPending ? 'Registering…' : 'Register client'}
+            Register client
           </Button>
         </>
       }
@@ -108,6 +112,7 @@ function RegisterOAuthClientContent({ onClose }: { readonly onClose: () => void 
             { ...body, idempotencyKey: intentKey(`register:${JSON.stringify(body)}`) },
             {
               onSuccess: (issued) => {
+                toast.success(`Registered ${issued.name}`);
                 setRegistered(issued);
               },
             },
@@ -116,7 +121,11 @@ function RegisterOAuthClientContent({ onClose }: { readonly onClose: () => void 
       >
         {register.isError && <ErrorBanner error={register.error} />}
 
-        <Field error={fieldErrors['name']} hint="Shown to a user on the consent screen.">
+        <Field
+          required
+          error={fieldErrors['name']}
+          hint="People see this when they approve access."
+        >
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={name}
@@ -128,8 +137,9 @@ function RegisterOAuthClientContent({ onClose }: { readonly onClose: () => void 
         </Field>
 
         <Field
+          required
           error={fieldErrors['redirectUris']}
-          hint="One per line. A request naming any URI outside this set is refused."
+          hint="One web address per line. The app can only send people back to these."
         >
           <FieldLabel>Redirect URIs</FieldLabel>
           <RedirectUrisTextArea
@@ -162,7 +172,7 @@ function RedirectUrisTextArea({
       disabled={disabled}
       rows={3}
       placeholder={'https://app.example.com/oauth/callback'}
-      className={cx(CONTROL_CLASSES, 'h-auto border-border py-1.5 font-mono text-sm')}
+      className={cx(CONTROL_CLASSES, 'h-auto py-1.5 font-mono text-sm')}
       onChange={onChange}
     />
   );
@@ -175,50 +185,16 @@ function RevealedSecret({
   readonly client: OAuthClientWithSecret;
   readonly onDone: () => void;
 }): ReactElement {
-  const [copied, setCopied] = useState(false);
-
   return (
-    <DialogContent
+    <SecretReveal
       title="Client registered"
-      description={`"${client.name}" is ready. Copy the client secret now — it will not be shown again.`}
-      footer={
-        <Button variant="primary" onClick={onDone}>
-          I've saved it — close
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium text-text">Client ID</p>
-          <div className="rounded-md border border-border bg-surface-sunken p-3">
-            <code className="block font-mono text-sm break-all text-text select-all">
-              {client.clientId}
-            </code>
-          </div>
-        </div>
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium text-text">Client secret</p>
-          <div className="rounded-md border border-border bg-surface-sunken p-3">
-            <code className="block font-mono text-sm break-all text-text select-all">
-              {client.clientSecret}
-            </code>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            onClick={() => {
-              void navigator.clipboard.writeText(client.clientSecret).then(() => {
-                setCopied(true);
-              });
-            }}
-          >
-            {copied ? 'Copied' : 'Copy secret to clipboard'}
-          </Button>
-          <p className="text-xs text-text-subtle">
-            Losing it means re-registering the client — the server keeps no copy.
-          </p>
-        </div>
-      </div>
-    </DialogContent>
+      description={`"${client.name}" is ready. Copy the client secret now. It will not be shown again.`}
+      fields={[
+        { label: 'Client ID', value: client.clientId },
+        { label: 'Client secret', value: client.clientSecret },
+      ]}
+      footnote="If you lose the secret, register the client again."
+      onDone={onDone}
+    />
   );
 }

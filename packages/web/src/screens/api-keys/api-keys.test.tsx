@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { Toaster, ToastProvider } from '../../components';
 import type { StubRoute } from './test-support';
 import { installApiStub, renderWithQueryClient } from './test-support';
 
@@ -97,7 +98,12 @@ describe('ApiKeysScreen', () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
-    renderWithQueryClient(<ApiKeysScreen />);
+    renderWithQueryClient(
+      <ToastProvider>
+        <ApiKeysScreen />
+        <Toaster />
+      </ToastProvider>,
+    );
 
     const issueButton = await screen.findByRole('button', { name: 'Issue a key' });
     await waitFor(() => {
@@ -106,8 +112,8 @@ describe('ApiKeysScreen', () => {
     await user.click(issueButton);
 
     const dialog = await screen.findByRole('dialog', { name: 'Issue an API key' });
-    await user.type(within(dialog).getByLabelText('Name'), 'Nightly import job');
-    await user.click(within(dialog).getByRole('combobox', { name: 'Role' }));
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Nightly import job');
+    await user.click(within(dialog).getByRole('combobox', { name: /^Role/ }));
     await user.click(await screen.findByRole('option', { name: 'Read-only' }));
     await user.click(within(dialog).getByRole('button', { name: 'Issue key' }));
 
@@ -121,10 +127,11 @@ describe('ApiKeysScreen', () => {
     // The full key, and only the full key, appears once the create resolves.
     expect(await screen.findByText('obk_live_ab12cdEFGH34secretvalue')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+    await user.click(screen.getByRole('button', { name: 'Copy api key' }));
     expect(writeText).toHaveBeenCalledWith('obk_live_ab12cdEFGH34secretvalue');
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: "I've saved it — close" }));
+    await user.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => {
       expect(screen.queryByText('obk_live_ab12cdEFGH34secretvalue')).not.toBeInTheDocument();
     });
@@ -133,7 +140,7 @@ describe('ApiKeysScreen', () => {
     else delete (navigator as { clipboard?: unknown }).clipboard;
   });
 
-  it('revokes a key through the revoke route, never a second create', async () => {
+  it('revokes a key only after confirming, through the revoke route, never a second create', async () => {
     const stub = installApiStub([
       rolesRoute(),
       listRoute([apiKey({ revokedAt: null })]),
@@ -144,13 +151,25 @@ describe('ApiKeysScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<ApiKeysScreen />);
+    renderWithQueryClient(
+      <ToastProvider>
+        <ApiKeysScreen />
+        <Toaster />
+      </ToastProvider>,
+    );
 
     await user.click(await screen.findByRole('button', { name: 'Revoke Nightly import job' }));
+    // Nothing is sent until the confirmation names the key and its consequence.
+    const confirm = await screen.findByRole('dialog', { name: 'Revoke this API key?' });
+    expect(within(confirm).getByText(/Nightly import job/)).toBeInTheDocument();
+    expect(within(confirm).getByText(/stop working immediately/)).toBeInTheDocument();
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);
     });
+    expect(await screen.findByText('Revoked Nightly import job')).toBeInTheDocument();
     const revoked = stub.calls.find((call) => call.method === 'POST');
     expect(revoked?.path).toBe(`/v1/api-keys/${KEY_ID}/revoke`);
     expect(revoked?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
