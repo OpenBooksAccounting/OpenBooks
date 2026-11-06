@@ -105,7 +105,7 @@ export function MoneyInput({
         CONTROL_CLASSES,
         // Tabular figures and right alignment: a column of amounts is compared by eye, and
         // proportional digits make a mis-keyed magnitude the same width as a correct one.
-        'border-border text-right font-mono tabular-nums',
+        'text-right font-mono tabular-nums',
         className,
       )}
     />

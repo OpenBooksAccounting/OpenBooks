@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -100,5 +100,36 @@ describe('Dialog', () => {
     // Not an empty description: Radix wires `aria-describedby` from the presence of a
     // `Description`, and an empty one announces a pause where there is nothing to say.
     expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('has a visible close button named "Close dialog" that closes and returns focus', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'New account' });
+
+    await user.click(trigger);
+    // Exact name: a bare "Close" would collide with footer buttons other screens query for.
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('renders a raised error inside the dialog', async () => {
+    const user = userEvent.setup();
+    render(
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button>Open</Button>
+        </DialogTrigger>
+        <DialogContent title="Void" error={new Error('boom')}>
+          Body
+        </DialogContent>
+      </Dialog>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeInTheDocument();
   });
 });

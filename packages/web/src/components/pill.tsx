@@ -11,7 +11,7 @@ const PILL_CLASSES: Readonly<Record<PillTone, string>> = {
   positive: 'border-success-border bg-success-soft text-success-text',
   muted: 'border-border bg-surface-sunken text-text-subtle',
   negative: 'border-danger-border bg-danger-soft text-danger-text',
-  accent: 'border-accent-soft bg-accent-soft text-text',
+  accent: 'border-accent-soft bg-accent-soft text-accent-text',
 };
 
 export function Pill({

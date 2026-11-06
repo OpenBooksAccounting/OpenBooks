@@ -21,6 +21,7 @@ interface FieldContextValue {
   readonly hintId: string;
   readonly errorId: string;
   readonly invalid: boolean;
+  readonly required: boolean;
   readonly describedBy: string | undefined;
 }
 
@@ -40,11 +41,22 @@ export interface FieldProps {
    */
   readonly error?: string | undefined;
   readonly hint?: string | undefined;
+  /**
+   * Marks the field required for sighted users (`*`), screen readers ("(required)" and
+   * `aria-required` on the control) alike (DS-F2). Context-carried so a screen states it once.
+   */
+  readonly required?: boolean | undefined;
   readonly className?: string | undefined;
   readonly children: ReactNode;
 }
 
-export function Field({ error, hint, className, children }: FieldProps): ReactElement {
+export function Field({
+  error,
+  hint,
+  required = false,
+  className,
+  children,
+}: FieldProps): ReactElement {
   const id = useId();
   const controlId = `${id}-control`;
   const hintId = `${id}-hint`;
@@ -59,12 +71,12 @@ export function Field({ error, hint, className, children }: FieldProps): ReactEl
 
   return (
     <FieldContext.Provider
-      value={{ controlId, hintId, errorId, invalid: error !== undefined, describedBy }}
+      value={{ controlId, hintId, errorId, invalid: error !== undefined, required, describedBy }}
     >
       <div className={cx('flex flex-col gap-1', className)}>
         {children}
         {hint !== undefined && (
-          <p id={hintId} className="text-xs text-text-subtle">
+          <p id={hintId} className="text-sm text-text-subtle">
             {hint}
           </p>
         )}
@@ -75,10 +87,18 @@ export function Field({ error, hint, className, children }: FieldProps): ReactEl
 }
 
 export function FieldLabel({ children }: { readonly children: ReactNode }): ReactElement {
-  const { controlId } = useField('FieldLabel');
+  const { controlId, required } = useField('FieldLabel');
   return (
     <LabelPrimitive.Root htmlFor={controlId} className="text-sm font-medium text-text">
       {children}
+      {required && (
+        <>
+          <span aria-hidden className="ml-0.5 text-danger-text">
+            *
+          </span>
+          <span className="sr-only">{' (required)'}</span>
+        </>
+      )}
     </LabelPrimitive.Root>
   );
 }
@@ -103,7 +123,7 @@ export function FieldError({
        * announced, not the region it landed in.
        */
       role="alert"
-      className="text-xs text-danger-text"
+      className="text-sm text-danger-text"
     >
       {children}
     </p>
@@ -119,7 +139,7 @@ export const CONTROL_CLASSES =
   // which a `width: 100%` does not override — most visibly a native `<input type="date">` on
   // mobile Safari, whose picker has an intrinsic min-width that then overflows a phone-width
   // form and scrolls it sideways (Initiative R). With `min-w-0` the control fits instead.
-  'h-9 w-full min-w-0 rounded-md border bg-surface px-2 text-base text-text ' +
+  'h-9 w-full min-w-0 rounded-md border border-control bg-surface px-2 text-base text-text ' +
   'placeholder:text-text-subtle transition-colors ' +
   'disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-text-subtle ' +
   'aria-invalid:border-danger';
@@ -130,13 +150,14 @@ export type TextInputProps = Omit<
 >;
 
 export function TextInput({ className, ...props }: TextInputProps): ReactElement {
-  const { controlId, invalid, describedBy } = useField('TextInput');
+  const { controlId, invalid, required, describedBy } = useField('TextInput');
   return (
     <input
       id={controlId}
       aria-invalid={invalid || undefined}
+      aria-required={required || undefined}
       aria-describedby={describedBy}
-      className={cx(CONTROL_CLASSES, 'border-border', className)}
+      className={cx(CONTROL_CLASSES, className)}
       {...props}
     />
   );
@@ -145,6 +166,7 @@ export function TextInput({ className, ...props }: TextInputProps): ReactElement
 export interface FieldControlProps {
   readonly id: string | undefined;
   readonly 'aria-invalid': true | undefined;
+  readonly 'aria-required': true | undefined;
   readonly 'aria-describedby': string | undefined;
 }
 
@@ -160,11 +182,17 @@ export interface FieldControlProps {
 export function useFieldControl(): FieldControlProps {
   const field = useContext(FieldContext);
   if (field === null) {
-    return { id: undefined, 'aria-invalid': undefined, 'aria-describedby': undefined };
+    return {
+      id: undefined,
+      'aria-invalid': undefined,
+      'aria-required': undefined,
+      'aria-describedby': undefined,
+    };
   }
   return {
     id: field.controlId,
     'aria-invalid': field.invalid || undefined,
+    'aria-required': field.required || undefined,
     'aria-describedby': field.describedBy,
   };
 }

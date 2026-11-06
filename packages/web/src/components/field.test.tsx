@@ -101,4 +101,29 @@ describe('Field', () => {
     );
     logged.mockRestore();
   });
+
+  it('marks a required field visibly, to screen readers, and on the control', () => {
+    render(
+      <Field required>
+        <FieldLabel>Code</FieldLabel>
+        <TextInput />
+      </Field>,
+    );
+
+    const input = screen.getByRole('textbox', { name: /^Code\s*\(required\)$/ });
+    expect(input).toHaveAttribute('aria-required', 'true');
+    expect(screen.getByText('*')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('adds no required marking or aria-required by default', () => {
+    render(
+      <Field>
+        <FieldLabel>Code</FieldLabel>
+        <TextInput />
+      </Field>,
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Code' })).not.toHaveAttribute('aria-required');
+    expect(screen.queryByText('*')).toBeNull();
+  });
 });

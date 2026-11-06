@@ -67,7 +67,7 @@ export function Select({
         {...rest}
         className={cx(
           CONTROL_CLASSES,
-          'border-border flex items-center justify-between gap-2 overflow-hidden text-left',
+          'flex items-center justify-between gap-2 overflow-hidden text-left',
           'data-[placeholder]:text-text-subtle',
           className,
         )}

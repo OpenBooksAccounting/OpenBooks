@@ -270,7 +270,7 @@ export function Combobox({
             onClick={() => {
               if (!disabled) openWith(query);
             }}
-            className={cx(CONTROL_CLASSES, 'border-border')}
+            className={CONTROL_CLASSES}
           />
         </div>
       </PopoverAnchor>

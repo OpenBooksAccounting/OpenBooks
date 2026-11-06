@@ -228,7 +228,7 @@ export function LineItemCombobox({
             onClick={() => {
               if (!disabled) setOpen(true);
             }}
-            className={cx(CONTROL_CLASSES, 'border-border')}
+            className={CONTROL_CLASSES}
           />
         </div>
       </PopoverAnchor>
