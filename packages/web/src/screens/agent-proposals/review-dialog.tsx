@@ -1,13 +1,17 @@
 import type { ReactElement } from 'react';
+import { useState } from 'react';
 
 import {
   Button,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
   ErrorBanner,
   ResponsiveTable,
+  useToast,
 } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { formatMoney } from '../../money/format';
 import type { Account, JournalDraftLine, JournalDraftSummary } from './queries';
 import { useApproveProposal, useIntentKey, useProposalDetail, useRejectProposal } from './queries';
@@ -15,20 +19,13 @@ import { useApproveProposal, useIntentKey, useProposalDetail, useRejectProposal 
 /**
  * Reviewing one proposal — the screen `agents.review` exists for (D-60).
  *
- * ## Approve is a direct button; there is no confirming dialog on top of this one
+ * ## Approve and Reject both confirm (DS-F3, DS-A3)
  *
- * Opening this dialog and reading the lines already *is* the deliberate step — the same
- * shape `journal-entry/draft-editor.tsx`'s own "Post entry" takes, a plain button with no
- * modal in front of it, despite also reaching the ledger permanently. A second
- * confirmation here would ask the reviewer to confirm a decision they have already made by
- * opening this dialog in the first place.
- *
- * ## Reject discards outright and is worded that way
- *
- * `rejectProposal`'s own description: "the same operation a person discarding their own
- * unfinished draft performs" (D-16) — nothing about a rejected proposal is recorded
- * anywhere, so the description here says so rather than implying the proposal is kept
- * somewhere for later.
+ * Approve posts to the ledger permanently, so it asks first, naming the total and the date.
+ * Reject is a secondary button, not a red one beside the primary; the danger styling lives
+ * only in its confirm. `rejectProposal`'s own description: "the same operation a person
+ * discarding their own unfinished draft performs" (D-16) — nothing about a rejected
+ * proposal is recorded anywhere, so the confirm says so.
  */
 export interface ReviewProposalDialogProps {
   readonly proposal: JournalDraftSummary | null;
@@ -63,7 +60,7 @@ function accountLabel(
 ): string {
   if (accountId === null) return '—';
   const account = accountsById.get(accountId);
-  return account === undefined ? accountId : `${account.code} · ${account.name}`;
+  return account === undefined ? 'Unknown account' : `${account.code} · ${account.name}`;
 }
 
 function ReviewProposalContent({
@@ -80,49 +77,46 @@ function ReviewProposalContent({
   const reject = useRejectProposal();
   const intentKey = useIntentKey();
 
-  const pending = approve.isPending || reject.isPending;
+  const toast = useToast();
+  const [confirming, setConfirming] = useState<'approve' | 'reject' | null>(null);
+
+  const total =
+    detail.draft?.lines
+      .filter((line) => line.side === 'debit')
+      .reduce((sum, line) => sum + BigInt(line.amount), 0n) ?? 0n;
+  const dated = proposal.entryDate === null ? '' : ` dated ${formatDate(proposal.entryDate)}`;
 
   return (
     <DialogContent
       title="Review proposal"
       description={proposal.memo ?? 'No memo.'}
-      className="max-w-2xl"
       footer={
         <>
           <DialogClose asChild>
-            <Button disabled={pending}>Close</Button>
+            <Button>Close</Button>
           </DialogClose>
           <Button
-            variant="danger"
-            disabled={pending || detail.draft === null}
+            disabled={detail.draft === null}
             onClick={() => {
-              reject.mutate(
-                { draftId: proposal.id, idempotencyKey: intentKey(`reject:${proposal.id}`) },
-                { onSuccess: onDone },
-              );
+              setConfirming('reject');
             }}
           >
-            {reject.isPending ? 'Rejecting…' : 'Reject'}
+            Reject
           </Button>
           <Button
             variant="primary"
-            disabled={pending || detail.draft === null}
+            disabled={detail.draft === null}
             onClick={() => {
-              approve.mutate(
-                { draftId: proposal.id, idempotencyKey: intentKey(`approve:${proposal.id}`) },
-                { onSuccess: onDone },
-              );
+              setConfirming('approve');
             }}
           >
-            {approve.isPending ? 'Approving…' : 'Approve and post'}
+            Approve and post
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
         {detail.error != null && <ErrorBanner error={detail.error} />}
-        {approve.isError && <ErrorBanner error={approve.error} />}
-        {reject.isError && <ErrorBanner error={reject.error} />}
 
         {detail.isPending && <p className="text-text-subtle">Loading lines…</p>}
 
@@ -155,6 +149,42 @@ function ReviewProposalContent({
           </ResponsiveTable>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirming === 'approve'}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+        title="Approve and post"
+        confirmLabel="Approve and post"
+        consequence={`Post this entry for ${formatMoney(String(total))}${dated}? It goes into your books and can only be undone with a reversing entry.`}
+        onConfirm={async () => {
+          await approve.mutateAsync({
+            draftId: proposal.id,
+            idempotencyKey: intentKey(`approve:${proposal.id}`),
+          });
+          toast.success('Proposal approved and posted');
+          onDone();
+        }}
+      />
+      <ConfirmDialog
+        open={confirming === 'reject'}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+        title="Reject proposal"
+        tone="danger"
+        confirmLabel="Reject"
+        consequence="Reject this proposal? It is discarded and nothing is posted."
+        onConfirm={async () => {
+          await reject.mutateAsync({
+            draftId: proposal.id,
+            idempotencyKey: intentKey(`reject:${proposal.id}`),
+          });
+          toast.success('Proposal rejected');
+          onDone();
+        }}
+      />
     </DialogContent>
   );
 }

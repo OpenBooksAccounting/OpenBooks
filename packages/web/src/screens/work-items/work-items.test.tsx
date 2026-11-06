@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -71,9 +71,9 @@ describe('WorkQueueScreen', () => {
     renderWithQueryClient(<WorkQueueScreen />);
 
     expect(await screen.findByText('Summarize this quarter’s AR aging.')).toBeInTheDocument();
-    expect(screen.getByText('proposed')).toBeInTheDocument();
+    expect(screen.getAllByText('Proposed').length).toBeGreaterThan(0);
     expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText('Yes')).toBeInTheDocument();
+    expect(screen.getByText('Flagged')).toBeInTheDocument();
     expect(screen.getByText('test-model')).toBeInTheDocument();
 
     // No per-item route exists into the review queue, so the link goes to the queue as a
@@ -96,7 +96,7 @@ describe('WorkQueueScreen', () => {
     // Only the queued row's cancel control renders — one "Cancel work item …" button, not
     // two — since the proposed row has left the part of its lifecycle Cancel withdraws it
     // from.
-    expect(screen.getAllByRole('button', { name: /Cancel work item/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Cancel task/ })).toHaveLength(1);
   });
 
   it('cancels a queued item with one idempotency key against the dedicated route', async () => {
@@ -111,7 +111,11 @@ describe('WorkQueueScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<WorkQueueScreen />);
 
-    await user.click(await screen.findByRole('button', { name: `Cancel work item ${QUEUED_ID}` }));
+    await user.click(await screen.findByRole('button', { name: /Cancel task/ }));
+    // Cancelling is irreversible, so it asks first and sends nothing until confirmed.
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel task' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel task' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', `/v1/work-items/${QUEUED_ID}/cancel`)).toHaveLength(1);

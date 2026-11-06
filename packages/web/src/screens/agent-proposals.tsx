@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner } from '../components';
+import { Button, ErrorBanner, PageHeader } from '../components';
 import { ProposalList } from './agent-proposals/list';
 import { useAccounts, useProposalList } from './agent-proposals/queries';
 import type { JournalDraftSummary } from './agent-proposals/queries';
@@ -29,14 +29,10 @@ export function AgentProposalsScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Agent proposals</h1>
-        <p className="max-w-form text-text-muted">
-          Journal entries an agent has proposed and not yet posted. An agent never posts to the
-          ledger itself — approving here is what does, and rejecting discards the proposal outright
-          with nothing recorded.
-        </p>
-      </div>
+      <PageHeader
+        title="Agent proposals"
+        subtitle="Proposals are changes an AI agent suggests. Nothing posts until you approve it."
+      />
 
       {accounts.error != null && <ErrorBanner error={accounts.error} />}
       {list.error != null && (
@@ -59,12 +55,12 @@ export function AgentProposalsScreen(): ReactElement {
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}

@@ -7,11 +7,11 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  ErrorBanner,
   Field,
   FieldLabel,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { SelectOption } from '../../components';
 import { ActionEditor } from './action-editor';
@@ -96,6 +96,7 @@ function AutomationFormContent({
   const create = useCreateAutomation();
   const update = useUpdateAutomation();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const pending = create.isPending || update.isPending;
   const error: unknown = create.error ?? update.error;
@@ -118,7 +119,12 @@ function AutomationFormContent({
       const body = toCreateRequest(state);
       create.mutate(
         { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
-        { onSuccess: onDone },
+        {
+          onSuccess: () => {
+            toast.success('Automation created');
+            onDone();
+          },
+        },
       );
       return;
     }
@@ -130,22 +136,33 @@ function AutomationFormContent({
         patch,
         idempotencyKey: intentKey(`update:${automation.id}:${JSON.stringify(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success('Automation saved');
+          onDone();
+        },
+      },
     );
   }
 
   return (
     <DialogContent
       title={automation === null ? 'New automation' : 'Edit automation'}
-      description="A trigger and an ordered list of actions. Created inactive — enabling it to fire is a separate step, gated by a separate permission."
-      className="max-w-3xl"
+      description="Choose when it runs and what it does. It starts turned off; activate it from the list."
+      error={error}
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={pending || !complete}>
-            {pending ? 'Saving…' : automation === null ? 'Create' : 'Save'}
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            loading={pending}
+            disabled={!complete}
+          >
+            {automation === null ? 'Create' : 'Save'}
           </Button>
         </>
       }
@@ -159,9 +176,7 @@ function AutomationFormContent({
           submit();
         }}
       >
-        {error !== undefined && error !== null && <ErrorBanner error={error} />}
-
-        <Field error={fieldErrors['name']}>
+        <Field required error={fieldErrors['name']}>
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={state.name}
@@ -187,7 +202,7 @@ function AutomationFormContent({
                 editTrigger({ type: 'manual' });
               }}
             />
-            Manual — fires only from “Run now”
+            Manual: runs only when you choose Run now
           </label>
 
           <label className="flex items-center gap-2 text-sm text-text">
@@ -204,10 +219,10 @@ function AutomationFormContent({
                 });
               }}
             />
-            Scheduled — the daily sweep matches a cadence
+            Scheduled: runs on a daily, weekly or monthly schedule
           </label>
           {state.trigger.type === 'scheduled' && (
-            <Field className="ml-6 w-40">
+            <Field required className="ml-6 w-40">
               <FieldLabel>Cadence</FieldLabel>
               <Select
                 options={CADENCE_OPTIONS}
@@ -234,13 +249,14 @@ function AutomationFormContent({
                 });
               }}
             />
-            Event — a change-feed event name fires it
+            Event: runs when something changes in your books
           </label>
           {state.trigger.type === 'event' && (
             <Field
+              required
               className="ml-6 min-w-64"
               error={fieldErrors['trigger.eventName']}
-              hint="e.g. bill.approved.v1"
+              hint="The name of the change that starts it, for example bill.approved.v1."
             >
               <FieldLabel>Event name</FieldLabel>
               <TextInput

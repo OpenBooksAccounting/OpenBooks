@@ -11,6 +11,7 @@ import {
   Field,
   FieldLabel,
   TextInput,
+  useToast,
 } from '../../components';
 import type { PermissionCatalogEntry } from './queries';
 import { useCreateRole, usePermissionCatalog, useRoleDetail, useUpdateRole } from './queries';
@@ -43,6 +44,30 @@ const SENSITIVE_PERMISSION_KEYS: ReadonlySet<string> = new Set([
   'api_keys.write',
   'roles.write',
 ]);
+
+/** Group names are the first segment of a permission key (`api_keys.write` -> `api_keys`);
+ * acronyms need a hand-written label, the rest read fine as sentence case (DS-X). */
+const GROUP_LABELS: Readonly<Record<string, string>> = {
+  api_keys: 'API keys',
+  ten99: '1099s',
+  ar: 'Accounts receivable',
+  ap: 'Accounts payable',
+  mcp: 'AI assistant access',
+};
+
+function groupLabel(group: string): string {
+  const known = GROUP_LABELS[group];
+  if (known !== undefined) return known;
+  const words = group.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The catalog's description is the label (G-9). An empty one falls back to the key spelled
+ * out, never the raw dotted code. */
+function permissionLabel(permission: PermissionCatalogEntry): string {
+  if (permission.description.trim() !== '') return permission.description;
+  return groupLabel(permission.code.replace(/\./g, ' '));
+}
 
 export interface RoleEditorDialogProps {
   readonly open: boolean;
@@ -88,6 +113,7 @@ function RoleEditorContent({
   const create = useCreateRole();
   const update = useUpdateRole();
   const mutation = isEdit ? update : create;
+  const toast = useToast();
 
   const isSystem = detail.data?.isSystem ?? false;
   const readOnly = isEdit && isSystem;
@@ -132,9 +158,10 @@ function RoleEditorContent({
       title={readOnly ? (detail.data?.name ?? 'System role') : isEdit ? 'Edit role' : 'New role'}
       description={
         readOnly
-          ? 'A system role is fixed — its permissions ship with the product and cannot be changed here.'
-          : 'A name, a description, and any set of permissions this organization wants to grant together.'
+          ? 'Built-in roles are fixed and can’t be changed.'
+          : 'Pick a name, then tick what people with this role can do.'
       }
+      error={mutation.error}
       footer={
         readOnly ? (
           <DialogClose asChild>
@@ -149,9 +176,10 @@ function RoleEditorContent({
               type="submit"
               form={formId}
               variant="primary"
-              disabled={mutation.isPending || !prefilled || name.trim() === ''}
+              loading={mutation.isPending}
+              disabled={!prefilled || name.trim() === ''}
             >
-              {mutation.isPending ? 'Saving…' : isEdit ? 'Save changes' : 'Create role'}
+              {isEdit ? 'Save changes' : 'Create role'}
             </Button>
           </>
         )
@@ -175,16 +203,27 @@ function RoleEditorContent({
           if (isEdit && roleId !== null) {
             update.mutate(
               { roleId, ...body, idempotencyKey: newIdempotencyKey() },
-              { onSuccess: onClose },
+              {
+                onSuccess: () => {
+                  toast.success('Role saved');
+                  onClose();
+                },
+              },
             );
           } else {
-            create.mutate({ ...body, idempotencyKey: newIdempotencyKey() }, { onSuccess: onClose });
+            create.mutate(
+              { ...body, idempotencyKey: newIdempotencyKey() },
+              {
+                onSuccess: () => {
+                  toast.success('Role created');
+                  onClose();
+                },
+              },
+            );
           }
         }}
       >
-        {mutation.isError && <ErrorBanner error={mutation.error} />}
-
-        <Field error={fieldErrors['name']}>
+        <Field required error={fieldErrors['name']}>
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={name}
@@ -214,8 +253,8 @@ function RoleEditorContent({
               key={group}
               className="flex flex-col gap-1.5 rounded-md border border-border p-3"
             >
-              <legend className="px-1 text-xs font-semibold tracking-wide text-text-subtle uppercase">
-                {group}
+              <legend className="px-1 text-sm font-medium text-text-muted">
+                {groupLabel(group)}
               </legend>
               {permissions.map((permission) => (
                 <PermissionCheckbox
@@ -255,21 +294,20 @@ function PermissionCheckbox({
         type="checkbox"
         checked={checked}
         disabled={disabled}
-        className="mt-0.5 size-4 shrink-0 rounded-sm border border-border accent-accent"
+        className="mt-0.5 size-4 shrink-0 rounded-sm accent-accent"
         onChange={(event) => {
           onCheckedChange(event.target.checked);
         }}
       />
       <span className="flex min-w-0 flex-col">
-        <span className="text-sm text-text">
-          {permission.code}
+        <span className="text-sm text-text" title={permission.code}>
+          {permissionLabel(permission)}
           {sensitive && (
             <span className="ml-2 rounded-full border border-warning-border bg-warning-soft px-1.5 py-0.5 text-xs font-medium text-warning-text">
               High-privilege
             </span>
           )}
         </span>
-        <span className="text-xs text-text-subtle">{permission.description}</span>
       </span>
     </label>
   );

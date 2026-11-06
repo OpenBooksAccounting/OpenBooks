@@ -115,12 +115,14 @@ describe('RolesScreen', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'New role' });
     expect(within(dialog).getByText('Ledger')).toBeInTheDocument();
+    // Permissions read as words, never the dotted key (G-9).
+    expect(within(dialog).queryByText('journals.read')).not.toBeInTheDocument();
     expect(within(dialog).getByText('Settings')).toBeInTheDocument();
 
-    await user.type(within(dialog).getByLabelText('Name'), 'Reviewer');
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Reviewer');
     await user.type(within(dialog).getByLabelText('Description'), 'Reviews entries.');
-    await user.click(within(dialog).getByRole('checkbox', { name: /journals\.read/ }));
-    await user.click(within(dialog).getByRole('checkbox', { name: /roles\.write/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /Read journal entries/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /Manage roles/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Create role' }));
 
     await waitFor(() => {
@@ -148,13 +150,15 @@ describe('RolesScreen', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Edit role' });
     await waitFor(() => {
-      expect(within(dialog).getByLabelText('Name')).toHaveValue('Reviewer');
+      expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Reviewer');
     });
     expect(within(dialog).getByLabelText('Description')).toHaveValue(
       'Reviews entries before they post.',
     );
-    expect(within(dialog).getByRole('checkbox', { name: /journals\.reverse/ })).toBeChecked();
-    expect(within(dialog).getByRole('checkbox', { name: /journals\.read/ })).not.toBeChecked();
+    expect(within(dialog).getByRole('checkbox', { name: /Reverse a posted entry/ })).toBeChecked();
+    expect(
+      within(dialog).getByRole('checkbox', { name: /Read journal entries/ }),
+    ).not.toBeChecked();
   });
 
   it('renders a system role read-only, with no save action', async () => {
@@ -170,14 +174,23 @@ describe('RolesScreen', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Read-only' });
     await waitFor(() => {
-      expect(within(dialog).getByRole('checkbox', { name: /journals\.read/ })).toBeChecked();
+      expect(within(dialog).getByRole('checkbox', { name: /Read journal entries/ })).toBeChecked();
     });
-    expect(within(dialog).getByLabelText('Name')).toBeDisabled();
-    expect(within(dialog).getByRole('checkbox', { name: /journals\.read/ })).toBeDisabled();
+    expect(within(dialog).getByLabelText(/^Name/)).toBeDisabled();
+    expect(within(dialog).getByRole('checkbox', { name: /Read journal entries/ })).toBeDisabled();
     expect(
       within(dialog).queryByRole('button', { name: /Create role|Save changes/ }),
     ).not.toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
+  });
+
+  it('has exactly one primary action on the list', async () => {
+    installApiStub([rolesRoute(), permissionsRoute()]);
+    renderWithQueryClient(<RolesScreen />);
+    await screen.findByText('Reviewer');
+    expect(screen.getByRole('button', { name: 'Delete Reviewer' }).className).not.toMatch(
+      /bg-danger/,
+    );
   });
 
   it('deletes a custom role through the delete route, after a confirm', async () => {
@@ -196,7 +209,10 @@ describe('RolesScreen', () => {
     await user.click(await screen.findByRole('button', { name: 'Delete Reviewer' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Delete role' });
-    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(within(dialog).getByText(/Delete the role “Reviewer”/)).toBeInTheDocument();
+    // Nothing is sent until the confirm button is pressed.
+    expect(stub.calls.some((call) => call.method === 'DELETE')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Delete role' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'DELETE')).toBe(true);

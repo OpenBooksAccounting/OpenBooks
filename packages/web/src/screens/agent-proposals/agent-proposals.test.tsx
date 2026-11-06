@@ -85,7 +85,9 @@ describe('AgentProposalsScreen', () => {
     renderWithQueryClient(<AgentProposalsScreen />);
 
     expect(await screen.findByText('Monthly accrual')).toBeInTheDocument();
-    expect(screen.getByText('2026-01-15')).toBeInTheDocument();
+    expect(screen.getByText('Jan 15, 2026')).toBeInTheDocument();
+    // DS-A1: a row's Review is not a primary button.
+    expect(screen.getByRole('button', { name: 'Review' }).className).not.toMatch(/bg-accent(?!-)/);
   });
 
   it('reviews a proposal by fetching its lines from the journal-drafts route', async () => {
@@ -144,6 +146,13 @@ describe('AgentProposalsScreen', () => {
     await within(dialog).findByText('4000 · Consulting revenue');
 
     await user.click(within(dialog).getByRole('button', { name: 'Approve and post' }));
+    // Posting to the ledger asks first, naming the total and the date.
+    const confirm = await screen.findByRole('dialog', { name: 'Approve and post' });
+    expect(
+      within(confirm).getByText(/Post this entry for \$1,000\.00 dated Jan 15, 2026\?/),
+    ).toBeInTheDocument();
+    expect(stub.calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
+    await user.click(within(confirm).getByRole('button', { name: 'Approve and post' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/agent-proposals/:draftId/approve')).toHaveLength(1);
@@ -175,6 +184,9 @@ describe('AgentProposalsScreen', () => {
     await within(dialog).findByText('4000 · Consulting revenue');
 
     await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Reject proposal' });
+    expect(stub.calls.some((call) => call.path.endsWith('/reject'))).toBe(false);
+    await user.click(within(confirm).getByRole('button', { name: 'Reject' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/agent-proposals/:draftId/reject')).toHaveLength(1);

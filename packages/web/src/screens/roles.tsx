@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
-import { Button, ErrorBanner } from '../components';
+import { Button, ErrorBanner, PageHeader } from '../components';
 import { RoleList } from './roles/list';
 import { RoleEditorDialog } from './roles/role-editor';
 import { useRoleList } from './roles/queries';
@@ -34,23 +34,20 @@ export function RolesScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Roles</h1>
-          <p className="max-w-form text-text-muted">
-            The seeded system roles are fixed by the product; a custom role composes any set of
-            permissions this organization wants to grant together, under its own name.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            openEditor(null);
-          }}
-        >
-          New role
-        </Button>
-      </div>
+      <PageHeader
+        title="Roles"
+        subtitle="Roles decide what each person can do. Built-in roles are fixed; create your own to fit your team."
+        actions={
+          <Button
+            variant="primary"
+            onClick={() => {
+              openEditor(null);
+            }}
+          >
+            New role
+          </Button>
+        }
+      />
 
       {list.error != null && (
         <ErrorBanner

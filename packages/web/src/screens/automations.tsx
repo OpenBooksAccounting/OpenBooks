@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
-import { Button, ErrorBanner } from '../components';
+import { Button, ConfirmDialog, ErrorBanner, PageHeader, useToast } from '../components';
 import { AutomationFormDialog } from './automations/form-dialog';
 import { AutomationList } from './automations/list';
 import {
@@ -11,8 +11,7 @@ import {
   useIntentKey,
   useRunAutomation,
 } from './automations/queries';
-import type { Automation, AutomationRunResult } from './automations/queries';
-import { Notice } from './settings/section';
+import type { Automation } from './automations/queries';
 
 /**
  * Automations (initiative Q; ROADMAP D-99, D-100, D-119) — a trigger and an ordered list of
@@ -37,44 +36,83 @@ import { Notice } from './settings/section';
  * `permission_denied` `ErrorBanner`, phrased by `presentApiError` as "Not available to you"
  * rather than a control that quietly vanished.
  */
+interface PendingAction {
+  readonly kind: 'run' | 'toggle';
+  readonly automation: Automation;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}
+
+function runConsequence(automation: Automation): string {
+  const notes = automation.actions.filter((action) => action.type === 'annotate').length;
+  const tasks = automation.actions.length - notes;
+  const parts: string[] = [];
+  if (notes > 0) parts.push(`add ${plural(notes, 'note', 'notes')}`);
+  if (tasks > 0) parts.push(`queue ${plural(tasks, 'task', 'tasks')} for your AI assistant`);
+  const what = parts.length === 0 ? 'do nothing' : parts.join(' and ');
+  return `Run “${automation.name}” now? It will ${what}. Nothing is posted to your books.`;
+}
+
 export function AutomationsScreen(): ReactElement {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Automation | null>(null);
-  const [rowPendingId, setRowPendingId] = useState<string | null>(null);
-  const [lastRun, setLastRun] = useState<{
-    readonly automationName: string;
-    readonly result: AutomationRunResult;
-  } | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
 
   const list = useAutomationList();
   const activate = useActivateAutomation();
   const deactivate = useDeactivateAutomation();
   const run = useRunAutomation();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const automations = list.data?.items ?? [];
 
+  async function confirmPending(): Promise<void> {
+    if (pending === null) return;
+    const { kind, automation } = pending;
+    if (kind === 'run') {
+      const result = await run.mutateAsync({
+        automationId: automation.id,
+        idempotencyKey: intentKey(`run:${automation.id}`),
+      });
+      toast.success(
+        `Ran “${automation.name}”: ${plural(result.annotationsWritten, 'note', 'notes')} added, ${plural(result.workItemsEnqueued, 'task', 'tasks')} queued`,
+      );
+      return;
+    }
+    const idempotencyKey = intentKey(
+      `${automation.isActive ? 'deactivate' : 'activate'}:${automation.id}`,
+    );
+    if (automation.isActive) {
+      await deactivate.mutateAsync({ automationId: automation.id, idempotencyKey });
+      toast.success(`“${automation.name}” turned off`);
+    } else {
+      await activate.mutateAsync({ automationId: automation.id, idempotencyKey });
+      toast.success(`“${automation.name}” turned on`);
+    }
+  }
+
+  const turningOff = pending?.kind === 'toggle' && pending.automation.isActive;
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Automations</h1>
-          <p className="max-w-form text-text-muted">
-            A trigger and an ordered list of actions each firing runs. An annotate action writes a
-            note; an agent-task action enqueues a prompt the org’s own agent picks up over MCP —
-            nothing here calls a model or posts to the ledger directly.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          New automation
-        </Button>
-      </div>
+      <PageHeader
+        title="Automations"
+        subtitle="Run steps automatically when something happens or on a schedule. Steps can add notes or queue tasks for your AI assistant."
+        actions={
+          <Button
+            variant="primary"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            New automation
+          </Button>
+        }
+      />
 
       {list.error != null && (
         <ErrorBanner
@@ -84,71 +122,46 @@ export function AutomationsScreen(): ReactElement {
           }}
         />
       )}
-      {activate.isError && <ErrorBanner error={activate.error} />}
-      {deactivate.isError && <ErrorBanner error={deactivate.error} />}
-      {run.isError && <ErrorBanner error={run.error} />}
-
-      {lastRun !== null && (
-        <Notice
-          tone="success"
-          title={`Ran “${lastRun.automationName}”`}
-          actions={
-            <Button
-              size="sm"
-              onClick={() => {
-                setLastRun(null);
-              }}
-            >
-              Dismiss
-            </Button>
-          }
-        >
-          {lastRun.result.annotationsWritten}{' '}
-          {lastRun.result.annotationsWritten === 1 ? 'annotation' : 'annotations'} written,{' '}
-          {lastRun.result.workItemsEnqueued}{' '}
-          {lastRun.result.workItemsEnqueued === 1 ? 'work item' : 'work items'} enqueued.
-        </Notice>
-      )}
 
       <AutomationList
         automations={automations}
         loading={list.isPending}
-        emptyMessage="No automations yet. Actions run in the order composed here — nothing fires until one exists and is activated."
-        rowPendingId={rowPendingId}
         onEdit={(automation) => {
           setEditing(automation);
           setFormOpen(true);
         }}
         onToggleActive={(automation) => {
-          setRowPendingId(automation.id);
-          const idempotencyKey = intentKey(
-            `${automation.isActive ? 'deactivate' : 'activate'}:${automation.id}`,
-          );
-          if (automation.isActive) {
-            deactivate.mutate(
-              { automationId: automation.id, idempotencyKey },
-              { onSettled: () => setRowPendingId(null) },
-            );
-          } else {
-            activate.mutate(
-              { automationId: automation.id, idempotencyKey },
-              { onSettled: () => setRowPendingId(null) },
-            );
-          }
+          setPending({ kind: 'toggle', automation });
         }}
         onRun={(automation) => {
-          setRowPendingId(automation.id);
-          setLastRun(null);
-          run.mutate(
-            { automationId: automation.id, idempotencyKey: intentKey(`run:${automation.id}`) },
-            {
-              onSuccess: (result) => {
-                setLastRun({ automationName: automation.name, result });
-              },
-              onSettled: () => setRowPendingId(null),
-            },
-          );
+          setPending({ kind: 'run', automation });
         }}
+      />
+
+      <ConfirmDialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null);
+        }}
+        title={
+          pending?.kind === 'run'
+            ? 'Run automation now'
+            : turningOff
+              ? 'Turn off automation'
+              : 'Turn on automation'
+        }
+        tone={turningOff ? 'danger' : 'primary'}
+        confirmLabel={pending?.kind === 'run' ? 'Run now' : turningOff ? 'Deactivate' : 'Activate'}
+        consequence={
+          pending === null
+            ? ''
+            : pending.kind === 'run'
+              ? runConsequence(pending.automation)
+              : turningOff
+                ? `Turn off “${pending.automation.name}”? It stops running until you turn it back on.`
+                : `Turn on “${pending.automation.name}”? It will start running whenever its trigger fires.`
+        }
+        onConfirm={confirmPending}
       />
 
       <AutomationFormDialog

@@ -2,12 +2,22 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { newIdempotencyKey } from '../api';
-import { ErrorBanner, Field, FieldLabel, Select } from '../components';
+import {
+  ConfirmDialog,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+  useToast,
+} from '../components';
 import type { SelectOption } from '../components';
 import { Notice } from './settings/section';
 import { WorkItemList } from './work-items/list';
 import { useCancelWorkItem, useWorkItems } from './work-items/queries';
 import type { WorkItem, WorkItemStatus } from './work-items/queries';
+import { WORK_ITEM_STATUS_LABELS } from './work-items/status-labels';
 
 const WORK_ITEM_STATUSES: readonly WorkItemStatus[] = [
   'queued',
@@ -23,11 +33,7 @@ function asWorkItemStatus(value: string): WorkItemStatus | null {
 
 const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
   { value: 'all', label: 'All statuses' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'leased', label: 'Leased' },
-  { value: 'proposed', label: 'Proposed' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'cancelled', label: 'Cancelled' },
+  ...WORK_ITEM_STATUSES.map((value) => ({ value, label: WORK_ITEM_STATUS_LABELS[value] })),
 ];
 
 /**
@@ -53,29 +59,18 @@ const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
  */
 export function WorkQueueScreen(): ReactElement {
   const [status, setStatus] = useState<WorkItemStatus | null>(null);
-  const [cancelPendingId, setCancelPendingId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<WorkItem | null>(null);
 
   const items = useWorkItems(status);
   const cancel = useCancelWorkItem();
-
-  function handleCancel(item: WorkItem): void {
-    setCancelPendingId(item.id);
-    cancel.mutate(
-      { workItemId: item.id, idempotencyKey: newIdempotencyKey() },
-      { onSettled: () => setCancelPendingId(null) },
-    );
-  }
+  const toast = useToast();
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Work queue</h1>
-        <p className="max-w-form text-text-muted">
-          What an automation’s agent-task actions have enqueued for the org’s own agent, and what it
-          has reported back. Nothing here posts to the ledger — a submitted proposal lands as an
-          ordinary journal draft, reviewed on Agent proposals.
-        </p>
-      </div>
+      <PageHeader
+        title="Work queue"
+        subtitle="Tasks waiting for your AI assistant, and what it sent back."
+      />
 
       {items.error != null && (
         <ErrorBanner
@@ -85,25 +80,25 @@ export function WorkQueueScreen(): ReactElement {
           }}
         />
       )}
-      {cancel.isError && <ErrorBanner error={cancel.error} />}
 
-      <Field className="w-56">
-        <FieldLabel>Status</FieldLabel>
-        <Select
-          value={status ?? 'all'}
-          options={STATUS_FILTER_OPTIONS}
-          onValueChange={(value) => {
-            setStatus(asWorkItemStatus(value));
-          }}
-        />
-      </Field>
+      <FilterPanel activeCount={status === null ? 0 : 1}>
+        <Field className="w-56">
+          <FieldLabel>Status</FieldLabel>
+          <Select
+            value={status ?? 'all'}
+            options={STATUS_FILTER_OPTIONS}
+            onValueChange={(value) => {
+              setStatus(asWorkItemStatus(value));
+            }}
+          />
+        </Field>
+      </FilterPanel>
 
       <WorkItemList
         items={items.items}
         loading={items.isPending}
-        emptyMessage="Nothing in the queue."
-        cancelPendingId={cancelPendingId}
-        onCancel={handleCancel}
+        emptyMessage={status === null ? 'Nothing in the queue' : 'No tasks with this status'}
+        onCancel={setCancelling}
       />
 
       {items.truncated && (
@@ -111,6 +106,25 @@ export function WorkQueueScreen(): ReactElement {
           Showing the first page. Narrow the status filter to reach the rest.
         </Notice>
       )}
+
+      <ConfirmDialog
+        open={cancelling !== null}
+        onOpenChange={(open) => {
+          if (!open) setCancelling(null);
+        }}
+        title="Cancel task"
+        tone="danger"
+        confirmLabel="Cancel task"
+        consequence={`Cancel “${cancelling?.prompt.slice(0, 80) ?? 'this task'}”? Your AI assistant won’t pick it up, and anything it is doing for it stops counting.`}
+        onConfirm={async () => {
+          if (cancelling === null) return;
+          await cancel.mutateAsync({
+            workItemId: cancelling.id,
+            idempotencyKey: newIdempotencyKey(),
+          });
+          toast.success('Task cancelled');
+        }}
+      />
     </div>
   );
 }

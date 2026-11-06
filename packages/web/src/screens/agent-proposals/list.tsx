@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 
-import { Button, ResponsiveTable } from '../../components';
+import { Button, EmptyState, ResponsiveTable } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, formatTimestamp } from '../../lib/dates';
 import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { JournalDraftSummary } from './queries';
 
@@ -16,6 +17,15 @@ export interface ProposalListProps {
 }
 
 export function ProposalList({ proposals, loading, onReview }: ProposalListProps): ReactElement {
+  if (!loading && proposals.length === 0) {
+    return (
+      <EmptyState
+        title="Nothing waiting for review"
+        body="When an AI assistant suggests a journal entry, it shows up here. Tasks you have queued for it are on the Work queue page."
+      />
+    );
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
@@ -40,19 +50,18 @@ export function ProposalList({ proposals, loading, onReview }: ProposalListProps
           </tr>
         </thead>
         <tbody>
-          {proposals.length === 0 && (
-            <EmptyRow columns={5}>{loading ? 'Loading…' : 'Nothing waiting on review.'}</EmptyRow>
-          )}
+          {proposals.length === 0 && <EmptyRow columns={5}>Loading…</EmptyRow>}
           {proposals.map((proposal) => (
             <tr key={proposal.id}>
-              <td className={cx(TD_CLASSES, 'font-mono')}>{proposal.entryDate ?? '—'}</td>
+              <td className={cx(TD_CLASSES, 'tabular-nums')}>{formatDate(proposal.entryDate)}</td>
               <td className={TD_CLASSES}>{proposal.reference ?? '—'}</td>
               <td className={TD_CLASSES}>{proposal.memo ?? '—'}</td>
-              <td className={cx(TD_CLASSES, 'text-text-muted')}>{proposal.createdAt}</td>
+              <td className={cx(TD_CLASSES, 'text-text-muted')}>
+                {formatTimestamp(proposal.createdAt)}
+              </td>
               <td className={cx(TD_CLASSES, 'text-right')}>
                 <Button
                   size="sm"
-                  variant="primary"
                   onClick={() => {
                     onReview(proposal);
                   }}

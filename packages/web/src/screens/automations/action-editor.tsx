@@ -75,7 +75,7 @@ export function ActionEditor({
               onChange([...actions, blankAnnotateAction()]);
             }}
           >
-            Add annotate
+            Add note
           </Button>
           <Button
             size="sm"
@@ -91,7 +91,7 @@ export function ActionEditor({
 
       {actions.length === 0 && (
         <p className="rounded-lg border border-border bg-surface-sunken p-3 text-sm text-text-muted">
-          No actions yet. An automation needs at least one — nothing runs without a step to run.
+          No steps yet. Add at least one note or agent task.
         </p>
       )}
 
@@ -102,8 +102,8 @@ export function ActionEditor({
             className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-text-subtle">
-                {index + 1}. {action.type === 'annotate' ? 'Annotate' : 'Agent task'}
+              <span className="text-sm font-medium text-text-muted">
+                {index + 1}. {action.type === 'annotate' ? 'Add a note' : 'Agent task'}
               </span>
               <div className="flex items-center gap-1">
                 <Button
@@ -147,7 +147,7 @@ export function ActionEditor({
             </div>
 
             {action.type === 'annotate' ? (
-              <Field error={fieldErrors[`actions.${String(index)}.note`]}>
+              <Field required error={fieldErrors[`actions.${String(index)}.note`]}>
                 <FieldLabel>Note</FieldLabel>
                 <TextInput
                   value={action.note}
@@ -161,6 +161,7 @@ export function ActionEditor({
             ) : (
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                 <Field
+                  required
                   className="min-w-64 flex-1"
                   error={fieldErrors[`actions.${String(index)}.prompt`]}
                 >
@@ -176,9 +177,9 @@ export function ActionEditor({
                 <Field
                   className="w-48"
                   error={fieldErrors[`actions.${String(index)}.sourceKind`]}
-                  hint="Carried onto the work item."
+                  hint="Shown with the task in the work queue."
                 >
-                  <FieldLabel>Source kind</FieldLabel>
+                  <FieldLabel>Task label</FieldLabel>
                   <TextInput
                     value={action.sourceKind}
                     disabled={disabled}
@@ -216,7 +217,7 @@ function AgentTaskPromptTextArea({
       value={value}
       disabled={disabled}
       rows={3}
-      className={cx(CONTROL_CLASSES, 'h-auto border-border py-1.5')}
+      className={cx(CONTROL_CLASSES, 'h-auto py-1.5')}
       onChange={onChange}
     />
   );

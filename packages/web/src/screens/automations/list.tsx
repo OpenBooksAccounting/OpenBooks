@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 
-import { Button, Pill, ResponsiveTable } from '../../components';
+import { Button, EmptyState, Pill, ResponsiveTable } from '../../components';
 import { cx } from '../../lib/cx';
+import { enumLabel } from '../../lib/vocab';
 import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { Automation } from './queries';
 
@@ -16,28 +17,51 @@ import type { Automation } from './queries';
 export interface AutomationListProps {
   readonly automations: readonly Automation[];
   readonly loading: boolean;
-  readonly emptyMessage: string;
-  readonly rowPendingId: string | null;
   readonly onEdit: (automation: Automation) => void;
   readonly onToggleActive: (automation: Automation) => void;
   readonly onRun: (automation: Automation) => void;
 }
 
+const CADENCE_LABELS: Readonly<Record<string, string>> = {
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+};
+
+/** `bill.approved.v1` -> `Bill approved`: the wire name is a change-feed code, so the list
+ * shows it as the sentence it stands for (DS-D5). */
+function eventLabel(eventName: string): string {
+  const words = eventName
+    .replace(/\.v\d+$/, '')
+    .replace(/[._]/g, ' ')
+    .trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function triggerLabel(trigger: Automation['trigger']): string {
   if (trigger.type === 'manual') return 'Manual';
-  if (trigger.type === 'scheduled') return `Scheduled · ${trigger.cadence}`;
-  return `Event · ${trigger.eventName}`;
+  if (trigger.type === 'scheduled') {
+    return `Scheduled · ${enumLabel(CADENCE_LABELS, trigger.cadence)}`;
+  }
+  return `When · ${eventLabel(trigger.eventName)}`;
 }
 
 export function AutomationList({
   automations,
   loading,
-  emptyMessage,
-  rowPendingId,
   onEdit,
   onToggleActive,
   onRun,
 }: AutomationListProps): ReactElement {
+  if (!loading && automations.length === 0) {
+    return (
+      <EmptyState
+        title="No automations yet"
+        body="For example: every Monday, add a note to each overdue invoice and ask your AI assistant to draft a reminder."
+      />
+    );
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
@@ -62,9 +86,7 @@ export function AutomationList({
           </tr>
         </thead>
         <tbody>
-          {automations.length === 0 && (
-            <EmptyRow columns={5}>{loading ? 'Loading…' : emptyMessage}</EmptyRow>
-          )}
+          {automations.length === 0 && <EmptyRow columns={5}>Loading…</EmptyRow>}
           {automations.map((automation) => (
             <tr key={automation.id}>
               <td className={TD_CLASSES}>
@@ -99,7 +121,6 @@ export function AutomationList({
                   </Button>
                   <Button
                     size="sm"
-                    disabled={rowPendingId === automation.id}
                     aria-label={`${automation.isActive ? 'Deactivate' : 'Activate'} ${automation.name}`}
                     onClick={() => {
                       onToggleActive(automation);
@@ -109,8 +130,6 @@ export function AutomationList({
                   </Button>
                   <Button
                     size="sm"
-                    variant="primary"
-                    disabled={rowPendingId === automation.id}
                     aria-label={`Run ${automation.name} now`}
                     onClick={() => {
                       onRun(automation);

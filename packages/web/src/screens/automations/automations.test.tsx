@@ -60,7 +60,7 @@ describe('AutomationsScreen', () => {
     renderWithQueryClient(<AutomationsScreen />);
 
     expect(await screen.findByText('Flag stale drafts')).toBeInTheDocument();
-    expect(screen.getByText('Scheduled · weekly')).toBeInTheDocument();
+    expect(screen.getByText('Scheduled · Weekly')).toBeInTheDocument();
     expect(screen.getByText('2 actions')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
   });
@@ -83,10 +83,10 @@ describe('AutomationsScreen', () => {
     await user.click(await screen.findByRole('button', { name: 'New automation' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'New automation' });
-    await user.type(within(dialog).getByLabelText('Name'), 'Flag stale drafts');
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Flag stale drafts');
     // The form seeds one blank `annotate` action — filling its note is enough to submit,
     // with no need to click "Add annotate" first.
-    await user.type(within(dialog).getByLabelText('Note'), 'Checked for stale drafts.');
+    await user.type(within(dialog).getByLabelText(/^Note/), 'Checked for stale drafts.');
 
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
 
@@ -115,6 +115,10 @@ describe('AutomationsScreen', () => {
     renderWithQueryClient(<AutomationsScreen />);
 
     await user.click(await screen.findByRole('button', { name: 'Activate Flag stale drafts' }));
+    // Turning an automation on asks first; nothing is sent until the confirm.
+    const confirm = await screen.findByRole('dialog', { name: 'Turn on automation' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(confirm).getByRole('button', { name: 'Activate' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);
@@ -123,5 +127,64 @@ describe('AutomationsScreen', () => {
     expect(activated?.path).toBe(`/v1/automations/${AUTOMATION_ID}/activate`);
     expect(activated?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(stub.calls.some((call) => call.method === 'PATCH')).toBe(false);
+  });
+
+  it('runs now only after a confirm that says what it will do, and no row has a primary button', async () => {
+    const stub = installApiStub([
+      listRoute([
+        automation({
+          isActive: true,
+          actions: [
+            { type: 'annotate', note: 'One' },
+            { type: 'agent_task', prompt: 'Summarize it', sourceKind: 'automation' },
+          ],
+        }),
+      ]),
+      {
+        method: 'POST',
+        path: '/v1/automations/:automationId/run',
+        reply: () => ({
+          status: 200,
+          body: { annotationsWritten: 1, workItemsEnqueued: 1 },
+        }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<AutomationsScreen />);
+
+    const runButton = await screen.findByRole('button', { name: 'Run Flag stale drafts now' });
+    // DS-A1: only the header's "New automation" is primary.
+    expect(runButton.className).not.toMatch(/bg-accent(?!-)/);
+
+    await user.click(runButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Run automation now' });
+    expect(within(dialog).getByText(/add 1 note and queue 1 task/)).toBeInTheDocument();
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Run now' }));
+    await waitFor(() => {
+      expect(stub.calls.some((call) => call.path.endsWith('/run'))).toBe(true);
+    });
+  });
+
+  it('confirms before deactivating', async () => {
+    const stub = installApiStub([
+      listRoute([automation({ isActive: true })]),
+      {
+        method: 'POST',
+        path: '/v1/automations/:automationId/deactivate',
+        reply: () => ({ status: 200, body: automation({ isActive: false }) }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<AutomationsScreen />);
+
+    await user.click(await screen.findByRole('button', { name: 'Deactivate Flag stale drafts' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Turn off automation' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Deactivate' }));
+    await waitFor(() => {
+      expect(stub.calls.some((call) => call.path.endsWith('/deactivate'))).toBe(true);
+    });
   });
 });

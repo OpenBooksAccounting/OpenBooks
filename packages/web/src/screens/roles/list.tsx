@@ -2,15 +2,7 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { newIdempotencyKey } from '../../api';
-import {
-  Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  ErrorBanner,
-  Pill,
-  ResponsiveTable,
-} from '../../components';
+import { Button, ConfirmDialog, Pill, ResponsiveTable, useToast } from '../../components';
 import { cx } from '../../lib/cx';
 import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { AssignableRole } from './queries';
@@ -32,6 +24,7 @@ export interface RoleListProps {
 export function RoleList({ roles, loading, onEdit }: RoleListProps): ReactElement {
   const [pendingDelete, setPendingDelete] = useState<AssignableRole | null>(null);
   const remove = useDeleteRole();
+  const toast = useToast();
 
   return (
     <>
@@ -81,10 +74,8 @@ export function RoleList({ roles, loading, onEdit }: RoleListProps): ReactElemen
                     {!role.isSystem && (
                       <Button
                         size="sm"
-                        variant="danger"
                         aria-label={`Delete ${role.name}`}
                         onClick={() => {
-                          remove.reset();
                           setPendingDelete(role);
                         }}
                       >
@@ -99,44 +90,26 @@ export function RoleList({ roles, loading, onEdit }: RoleListProps): ReactElemen
         </table>
       </ResponsiveTable>
 
-      <Dialog
+      {/* DS-A3 / DS-F3: delete is a secondary row button that confirms; the danger styling
+          lives only in the dialog. */}
+      <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null);
         }}
-      >
-        <DialogContent
-          title="Delete role"
-          description="A role nobody currently holds is removed for good. One still assigned to a member is refused — reassign everyone holding it first."
-          footer={
-            <>
-              <DialogClose asChild>
-                <Button disabled={remove.isPending}>Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="danger"
-                disabled={remove.isPending}
-                onClick={() => {
-                  if (pendingDelete === null) return;
-                  remove.mutate(
-                    { roleId: pendingDelete.id, idempotencyKey: newIdempotencyKey() },
-                    { onSuccess: () => setPendingDelete(null) },
-                  );
-                }}
-              >
-                {remove.isPending ? 'Deleting…' : 'Delete'}
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-text">
-              {pendingDelete?.name ?? 'This role'} will no longer be available to grant.
-            </p>
-            {remove.isError && <ErrorBanner error={remove.error} />}
-          </div>
-        </DialogContent>
-      </Dialog>
+        title="Delete role"
+        tone="danger"
+        confirmLabel="Delete role"
+        consequence={`Delete the role “${pendingDelete?.name ?? 'this role'}”? It can’t be deleted while anyone still holds it.`}
+        onConfirm={async () => {
+          if (pendingDelete === null) return;
+          await remove.mutateAsync({
+            roleId: pendingDelete.id,
+            idempotencyKey: newIdempotencyKey(),
+          });
+          toast.success('Role deleted');
+        }}
+      />
     </>
   );
 }
