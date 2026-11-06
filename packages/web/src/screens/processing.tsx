@@ -1,12 +1,23 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
-import { Button, ErrorBanner, Select } from '../components';
+import { presentApiError } from '../api';
+
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  PageHeader,
+  Select,
+  useToast,
+} from '../components';
 import type { SelectOption } from '../components';
 import { ConnectProcessorDialog } from './processing/connect-dialog';
 import { ConnectionList } from './processing/list';
 import { PayoutSyncConfig } from './processing/payout-sync-config';
 import { PayoutsReview } from './processing/payouts-review';
+import { PROCESSOR_LABEL } from './processing/processors';
 import type { ProcessorConnection } from './processing/queries';
 import {
   useConnectionList,
@@ -14,12 +25,6 @@ import {
   useProcessingReferenceData,
   useSetConnectionActive,
 } from './processing/queries';
-
-const PROCESSOR_LABEL: Readonly<Record<ProcessorConnection['processor'], string>> = {
-  stripe: 'Stripe',
-  square: 'Square',
-  fake: 'Fake (test)',
-};
 
 /**
  * Connect-a-processor settings (OB-151; wraps OB-147/OB-150's `/v1/processing/connections`
@@ -38,18 +43,15 @@ const PROCESSOR_LABEL: Readonly<Record<ProcessorConnection['processor'], string>
  * control anywhere on this screen because there is nothing behind one to reveal — the
  * server itself keeps only the *names* it stored the values under, never the values.
  *
- * ## Deactivate/reactivate, not a one-way retirement
+ * ## Deactivate confirms; reactivate does not
  *
- * Unlike `recurring-invoices.tsx`'s "retire" (a one-way door, confirmed in its own
- * dialog), a processor connection strands nothing when taken out of circulation
- * (`connections.service.ts`'s own comment) — the webhook and the poll simply stop writing
- * new payments through it, and every payment already recorded stays exactly as posted.
- * So this is the reversible toggle `bank-accounts.tsx` gives its own two routes, not a
- * confirmed dialog: a plain row action, mirrored the same way.
+ * Deactivating stops customers paying hosted invoices by card, so it asks first (DS-F3)
+ * and lives in the row's ActionMenu (DS-A3). It strands nothing — payments already
+ * recorded stay as posted — so reactivating is a plain menu action with a toast.
  */
 export function ProcessingScreen(): ReactElement {
   const [connecting, setConnecting] = useState(false);
-  const [togglePendingId, setTogglePendingId] = useState<string | null>(null);
+  const [deactivating, setDeactivating] = useState<ProcessorConnection | null>(null);
   // The connection whose payout-sync config + review are shown (OB-237). Null by
   // default so the section — and its per-connection queries — stays inert until a
   // user opts into it, keeping the screen's first paint one list, not N.
@@ -59,46 +61,43 @@ export function ProcessingScreen(): ReactElement {
   const list = useConnectionList();
   const setActive = useSetConnectionActive();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const payoutOptions: readonly SelectOption[] = list.connections.map((connection) => ({
     value: connection.id,
     label: `${PROCESSOR_LABEL[connection.processor]}${connection.isActive ? '' : ' (inactive)'}`,
   }));
 
-  function toggleActive(connection: ProcessorConnection): void {
-    const active = !connection.isActive;
-    setTogglePendingId(connection.id);
-    setActive.mutate(
-      {
-        connectionId: connection.id,
-        active,
-        idempotencyKey: intentKey(`${active ? 'reactivate' : 'deactivate'}:${connection.id}`),
-      },
-      { onSettled: () => setTogglePendingId(null) },
-    );
+  async function setConnectionActive(
+    connection: ProcessorConnection,
+    active: boolean,
+  ): Promise<void> {
+    await setActive.mutateAsync({
+      connectionId: connection.id,
+      active,
+      idempotencyKey: intentKey(`${active ? 'reactivate' : 'deactivate'}:${connection.id}`),
+    });
+    const name = PROCESSOR_LABEL[connection.processor];
+    toast.success(active ? `${name} reactivated` : `${name} deactivated`);
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Payment processing</h1>
-          <p className="max-w-form text-text-muted">
-            Connect this organization&rsquo;s own Stripe or Square account so customers can pay a
-            hosted invoice directly. Keys are stored securely through the secrets provider and
-            cannot be viewed again on this screen, or any other, once saved.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={reference.data === null}
-          onClick={() => {
-            setConnecting(true);
-          }}
-        >
-          Connect a processor
-        </Button>
-      </div>
+      <PageHeader
+        title="Card payments"
+        subtitle="Connect your Stripe or Square account so customers can pay your invoices by card."
+        actions={
+          <Button
+            variant="primary"
+            disabled={reference.data === null}
+            onClick={() => {
+              setConnecting(true);
+            }}
+          >
+            Connect a processor
+          </Button>
+        }
+      />
 
       {reference.error != null && (
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
@@ -106,19 +105,56 @@ export function ProcessingScreen(): ReactElement {
 
       {list.error != null && <ErrorBanner error={list.error} onRetry={list.refetch} />}
 
-      {setActive.isError && <ErrorBanner error={setActive.error} />}
-
       {reference.data === null ? (
-        <p className="text-text-subtle">Loading the chart of accounts…</p>
+        <p className="text-text-subtle">Loading…</p>
+      ) : list.connections.length === 0 && !list.isPending ? (
+        <EmptyState
+          title="Take card payments on your invoices"
+          body="Connect Stripe or Square and customers can pay online from the invoice link you send them."
+          action={
+            <Button
+              variant="primary"
+              onClick={() => {
+                setConnecting(true);
+              }}
+            >
+              Connect a processor
+            </Button>
+          }
+        />
       ) : (
         <ConnectionList
           connections={list.connections}
           reference={reference.data}
           loading={list.isPending}
-          togglePendingId={togglePendingId}
-          onToggleActive={toggleActive}
+          busy={setActive.isPending}
+          onDeactivate={setDeactivating}
+          onReactivate={(connection) => {
+            // Failure is a toast: the menu has closed and there is no dialog to hold it.
+            setConnectionActive(connection, true).catch((error: unknown) => {
+              toast.error(presentApiError(error).message);
+            });
+          }}
         />
       )}
+
+      <ConfirmDialog
+        open={deactivating !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeactivating(null);
+        }}
+        title="Deactivate this processor?"
+        tone="danger"
+        confirmLabel="Deactivate"
+        consequence={
+          deactivating === null
+            ? ''
+            : `Customers won't be able to pay invoices by card through ${PROCESSOR_LABEL[deactivating.processor]} until you reactivate it. Payments already recorded stay as they are.`
+        }
+        onConfirm={async () => {
+          if (deactivating !== null) await setConnectionActive(deactivating, false);
+        }}
+      />
 
       {reference.data !== null && (
         <ConnectProcessorDialog
@@ -131,11 +167,10 @@ export function ProcessingScreen(): ReactElement {
       {list.connections.length > 0 && (
         <section className="flex flex-col gap-4 border-t border-border pt-6">
           <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-semibold text-text">Payout sync</h2>
-            <p className="max-w-form text-text-muted">
-              For an organization whose sales live entirely in the processor, book one grossed-up
-              summary journal per payout instead of applying each charge to an invoice. Choose a
-              connection to set its mode and account mapping, and review the payouts it produces.
+            <h2 className="text-lg font-semibold text-text">Payouts</h2>
+            <p className="max-w-prose text-text-muted">
+              Choose how payouts from your processor are recorded, and review the ones waiting for
+              you. Pick a processor to get started.
             </p>
           </div>
 
@@ -143,7 +178,7 @@ export function ProcessingScreen(): ReactElement {
             value={payoutConnectionId}
             onValueChange={setPayoutConnectionId}
             options={payoutOptions}
-            placeholder="Choose a connection…"
+            placeholder="Choose a processor…"
           />
 
           {payoutConnectionId !== null && (

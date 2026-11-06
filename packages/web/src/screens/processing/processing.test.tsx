@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StubRoute } from './test-support';
 import { installApiStub, renderWithQueryClient } from './test-support';
@@ -106,7 +106,8 @@ describe('ProcessingScreen', () => {
     expect(screen.getByText('1010 — Stripe clearing')).toBeInTheDocument();
     expect(screen.getByText('6100 — Processor fees')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Deactivate Stripe' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for Stripe' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Card payments', level: 1 })).toBeInTheDocument();
   });
 
   it('shows "Never" for a connection the poll has not reached yet, not a blank cell', async () => {
@@ -119,7 +120,7 @@ describe('ProcessingScreen', () => {
     expect(await screen.findByText('Stripe')).toBeInTheDocument();
     expect(screen.getByText('Never')).toBeInTheDocument();
     expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reactivate Stripe' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for Stripe' })).toBeInTheDocument();
   });
 
   it('connects a processor with one idempotency key and never echoes the secrets back into the DOM', async () => {
@@ -163,14 +164,14 @@ describe('ProcessingScreen', () => {
 
     // Processor stays at its default ("Stripe") — only the two accounts and the two
     // secrets need setting.
-    await user.click(within(dialog).getByRole('combobox', { name: 'Clearing account' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Clearing account/ }));
     await user.click(await screen.findByText('1010 — Stripe clearing'));
 
-    await user.click(within(dialog).getByRole('combobox', { name: 'Fee account' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Fee account/ }));
     await user.click(await screen.findByText('6100 — Processor fees'));
 
-    await user.type(within(dialog).getByLabelText('Secret key'), 'sk_test_verysecret');
-    await user.type(within(dialog).getByLabelText('Webhook secret'), 'whsec_verysecret');
+    await user.type(within(dialog).getByLabelText(/Secret key/), 'sk_test_verysecret');
+    await user.type(within(dialog).getByLabelText(/Webhook secret/), 'whsec_verysecret');
 
     await user.click(within(dialog).getByRole('button', { name: 'Connect processor' }));
 
@@ -200,7 +201,7 @@ describe('ProcessingScreen', () => {
     expect(document.body.innerHTML).not.toContain('whsec_verysecret');
   });
 
-  it('deactivates through the deactivate route, never a PATCH', async () => {
+  it('asks before deactivating, then uses the deactivate route, never a PATCH', async () => {
     const stub = installApiStub([
       ...referenceRoutes(),
       listRoute([connection({ isActive: true })]),
@@ -213,7 +214,15 @@ describe('ProcessingScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<ProcessingScreen />);
 
-    await user.click(await screen.findByRole('button', { name: 'Deactivate Stripe' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Stripe' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/won.t be able to pay invoices by card/)).toBeInTheDocument();
+    // Nothing is sent until the confirmation.
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Deactivate' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);
@@ -222,5 +231,76 @@ describe('ProcessingScreen', () => {
     expect(posted?.path).toBe(`/v1/processing/connections/${CONNECTION_ID}/deactivate`);
     expect(posted?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(stub.calls.some((call) => call.method === 'PATCH')).toBe(false);
+    expect(await screen.findByText('Stripe deactivated')).toBeInTheDocument();
+  });
+
+  it('cancelling the deactivate prompt sends nothing', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      listRoute([connection({ isActive: true })]),
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ProcessingScreen />);
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Stripe' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+    );
+
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
+  it('reactivates straight from the menu with no prompt', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      listRoute([connection({ isActive: false })]),
+      {
+        method: 'POST',
+        path: `/v1/processing/connections/${CONNECTION_ID}/reactivate`,
+        reply: () => ({ status: 200, body: connection({ isActive: true }) }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ProcessingScreen />);
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Stripe' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Reactivate' }));
+
+    expect(await screen.findByText('Stripe reactivated')).toBeInTheDocument();
+    expect(stub.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+  });
+
+  describe('the Fake (test) processor', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function processorOptionNames(): Promise<string[]> {
+      installApiStub([...referenceRoutes(), listRoute([])]);
+      const user = userEvent.setup();
+      renderWithQueryClient(<ProcessingScreen />);
+      const connectButton = (
+        await screen.findAllByRole('button', { name: 'Connect a processor' })
+      )[0];
+      await waitFor(() => {
+        expect(connectButton).toBeEnabled();
+      });
+      if (connectButton === undefined) throw new Error('no connect button');
+      await user.click(connectButton);
+      const dialog = await screen.findByRole('dialog', { name: 'Connect a payment processor' });
+      await user.click(within(dialog).getByRole('combobox', { name: /Processor/ }));
+      return (await screen.findAllByRole('option')).map((option) => option.textContent ?? '');
+    }
+
+    it('is offered in a development or test build', async () => {
+      expect(await processorOptionNames()).toContain('Fake (test)');
+    });
+
+    it('is not offered to real users', async () => {
+      vi.stubEnv('DEV', false);
+      const names = await processorOptionNames();
+      expect(names).toEqual(['Stripe', 'Square']);
+    });
   });
 });

@@ -9,10 +9,11 @@ import {
   FieldLabel,
   Select,
   useFieldControl,
+  useToast,
 } from '../../components';
 import type { SelectOption } from '../../components';
 import { newIdempotencyKey } from '../../api';
-import { Notice, SettingsSection } from '../settings/section';
+import { SettingsSection } from '../settings/section';
 import type {
   PayoutAccountMapEntry,
   PayoutSyncConfig as PayoutSyncConfigData,
@@ -64,23 +65,23 @@ const CATEGORY_LABEL: Readonly<Record<ReportingCategory, string>> = {
 };
 
 const CATEGORY_HINT: Readonly<Record<ReportingCategory, string>> = {
-  charge: "This payout's gross sales. Typically a revenue account.",
-  refund: 'Refunded amounts. Typically a contra-revenue/returns account.',
-  fee: "The processor's cut. Typically an expense account.",
-  tax: 'Sales tax collected. Typically a Sales Tax Payable liability.',
-  dispute: 'Chargebacks and disputes. Typically a loss account.',
-  adjustment: 'Anything else the payout groups. A catch-all account.',
+  charge: 'Sales paid by card. Usually a revenue account.',
+  refund: 'Money refunded to customers. Usually a sales returns account.',
+  fee: "The processor's fees. Usually an expense account.",
+  tax: 'Sales tax collected. Usually your sales tax payable account.',
+  dispute: 'Chargebacks and disputes. Usually an expense account.',
+  adjustment: 'Anything else in a payout. Any account you like.',
 };
 
 const MODE_OPTIONS: readonly SelectOption[] = [
-  { value: 'apply_payments', label: 'Apply to payments' },
-  { value: 'summary_sales', label: 'Summary sales' },
+  { value: 'apply_payments', label: 'Match each payment to its invoice' },
+  { value: 'summary_sales', label: 'Record each payout as one deposit' },
 ];
 
 const MODE_HINT: Readonly<Record<SyncMode, string>> = {
-  apply_payments: 'Each charge clears the invoice it paid — no summary journal is booked here.',
+  apply_payments: 'Each card payment is applied to the invoice it paid.',
   summary_sales:
-    'One grossed-up journal per payout, split across the categories below. Per-charge posting is suppressed (D-237-1: the two modes double-count revenue together).',
+    'Each payout is recorded as a single deposit, split across the accounts below. Individual card payments are not applied to invoices.',
 };
 
 type Mapping = Readonly<Record<ReportingCategory, string | null>>;
@@ -121,6 +122,7 @@ export function PayoutSyncConfig({ connectionId }: PayoutSyncConfigProps): React
   const config = usePayoutSyncConfig(connectionId);
   const accounts = useAccounts();
   const update = useUpdatePayoutSyncConfig(connectionId);
+  const toast = useToast();
 
   const accountOptions = accounts.accounts.map((account) => ({
     value: account.id,
@@ -156,26 +158,15 @@ export function PayoutSyncConfig({ connectionId }: PayoutSyncConfigProps): React
 
   return (
     <SettingsSection
-      title="Payout sync"
-      description={
-        <>
-          How Stripe payouts land on the books (D-237-1): apply each charge straight to the invoice
-          it paid, or book one grossed-up summary journal per payout and route it through the
-          mapping below.
-        </>
-      }
+      title="How payouts are recorded"
+      description="Match each card payment to its invoice, or record each payout as one deposit and sort it into the accounts below."
     >
       {config.error != null && <ErrorBanner error={config.error} onRetry={config.refetch} />}
       {accounts.error != null && <ErrorBanner error={accounts.error} onRetry={accounts.refetch} />}
       {update.isError && <ErrorBanner error={update.error} />}
-      {update.isSuccess && !dirty && (
-        <Notice tone="success">
-          Saved. This changes how future payouts sync — nothing already posted is restated.
-        </Notice>
-      )}
 
       <Field className="w-72" hint={MODE_HINT[syncMode]}>
-        <FieldLabel>Sync mode</FieldLabel>
+        <FieldLabel>Record payouts by</FieldLabel>
         <Select
           value={syncMode}
           options={MODE_OPTIONS}
@@ -186,11 +177,11 @@ export function PayoutSyncConfig({ connectionId }: PayoutSyncConfigProps): React
       </Field>
 
       <CheckboxField
-        label="Post each payout's summary journal automatically"
+        label="Record each payout automatically"
         hint={
           autoPostEnabled
-            ? 'Off by default: a summary journal waits as "pending review" until posted by hand.'
-            : 'Only applies in summary-sales mode.'
+            ? 'When off, each payout waits for your review before it is recorded.'
+            : 'Only applies when each payout is recorded as one deposit.'
         }
         checked={autoPost}
         disabled={!autoPostEnabled}
@@ -217,17 +208,25 @@ export function PayoutSyncConfig({ connectionId }: PayoutSyncConfigProps): React
       <div>
         <Button
           variant="primary"
-          disabled={!dirty || update.isPending}
+          loading={update.isPending}
+          disabled={!dirty}
           onClick={() => {
-            update.mutate({
-              syncMode,
-              autoPost,
-              entries: entriesFromMapping(mapping),
-              idempotencyKey: newIdempotencyKey(),
-            });
+            update.mutate(
+              {
+                syncMode,
+                autoPost,
+                entries: entriesFromMapping(mapping),
+                idempotencyKey: newIdempotencyKey(),
+              },
+              {
+                onSuccess: () => {
+                  toast.success('Saved. Payouts already recorded are not changed.');
+                },
+              },
+            );
           }}
         >
-          {update.isPending ? 'Saving…' : 'Save'}
+          Save
         </Button>
       </div>
     </SettingsSection>
@@ -278,7 +277,7 @@ function CheckboxControl({
       type="checkbox"
       checked={checked}
       disabled={disabled}
-      className="size-4 rounded-sm border border-border accent-accent disabled:opacity-50"
+      className="size-4 rounded-sm border border-control accent-accent disabled:opacity-50"
       onChange={(event) => {
         onCheckedChange(event.target.checked);
       }}

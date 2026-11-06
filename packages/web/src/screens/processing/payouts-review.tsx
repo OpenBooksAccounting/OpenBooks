@@ -1,11 +1,20 @@
 import type { ReactElement } from 'react';
+import { useState } from 'react';
 
 import { newIdempotencyKey } from '../../api';
-import { Button, ErrorBanner, Pill, ResponsiveTable, formatMoney } from '../../components';
+import {
+  Button,
+  ConfirmDialog,
+  ErrorBanner,
+  Pill,
+  ResponsiveTable,
+  formatMoney,
+  useToast,
+} from '../../components';
 import type { PillTone } from '../../components';
+import { formatTimestamp } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
 import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
-import { formatTimestamp } from '../settings/support';
 import type { PayoutSync } from './payout-sync-queries';
 import { usePayoutSyncs, usePostPayoutSync, useSkipPayoutSync } from './payout-sync-queries';
 
@@ -47,13 +56,23 @@ export function PayoutsReview({ connectionId }: PayoutsReviewProps): ReactElemen
   const post = usePostPayoutSync(connectionId);
   const skip = useSkipPayoutSync(connectionId);
   const isCompact = useIsCompact();
+  const toast = useToast();
+  // Recording a payout posts to the books, so it asks first (DS-F3).
+  const [confirming, setConfirming] = useState<PayoutSync | null>(null);
 
   function onPost(payoutSyncId: string): void {
-    post.mutate({ payoutSyncId, idempotencyKey: newIdempotencyKey() });
+    setConfirming(list.syncs.find((sync) => sync.id === payoutSyncId) ?? null);
   }
 
   function onSkip(payoutSyncId: string): void {
-    skip.mutate({ payoutSyncId, idempotencyKey: newIdempotencyKey() });
+    skip.mutate(
+      { payoutSyncId, idempotencyKey: newIdempotencyKey() },
+      {
+        onSuccess: () => {
+          toast.success('Payout skipped');
+        },
+      },
+    );
   }
 
   const posting = (payoutSyncId: string): boolean =>
@@ -73,8 +92,29 @@ export function PayoutsReview({ connectionId }: PayoutsReviewProps): ReactElemen
   return (
     <div className="flex flex-col gap-3">
       {list.error != null && <ErrorBanner error={list.error} onRetry={list.refetch} />}
-      {post.isError && <ErrorBanner error={post.error} />}
       {skip.isError && <ErrorBanner error={skip.error} />}
+
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+        title="Record this payout?"
+        confirmLabel="Record payout"
+        consequence={
+          confirming === null
+            ? ''
+            : `${formatMoney(confirming.netMinor)} paid out on ${formatTimestamp(confirming.occurredAt)} will be recorded in your books.`
+        }
+        onConfirm={async () => {
+          if (confirming === null) return;
+          await post.mutateAsync({
+            payoutSyncId: confirming.id,
+            idempotencyKey: newIdempotencyKey(),
+          });
+          toast.success('Payout recorded');
+        }}
+      />
 
       {isCompact ? (
         <ul className="flex flex-col gap-3" aria-label="Payout syncs">
@@ -96,16 +136,16 @@ export function PayoutsReview({ connectionId }: PayoutsReviewProps): ReactElemen
             <thead>
               <tr>
                 <th scope="col" className={TH_CLASSES}>
-                  Occurred
+                  Date
                 </th>
                 <th scope="col" className={TH_CLASSES}>
-                  Gross
+                  Charges
                 </th>
                 <th scope="col" className={TH_CLASSES}>
-                  Fee
+                  Fees
                 </th>
                 <th scope="col" className={TH_CLASSES}>
-                  Net
+                  Paid out
                 </th>
                 <th scope="col" className={TH_CLASSES}>
                   Status
@@ -176,32 +216,34 @@ function PayoutRowActions({
         <Button
           size="sm"
           variant="primary"
-          disabled={posting || skipping}
+          loading={posting}
+          disabled={skipping}
           onClick={() => {
             onPost(sync.id);
           }}
         >
-          {posting ? 'Posting…' : 'Post'}
+          Post
         </Button>
         <Button
           size="sm"
-          disabled={posting || skipping}
+          loading={skipping}
+          disabled={posting}
           onClick={() => {
             onSkip(sync.id);
           }}
         >
-          {skipping ? 'Skipping…' : 'Skip'}
+          Skip
         </Button>
       </div>
     );
   }
 
   if (sync.status === 'posted') {
-    return <span className="text-xs text-text-subtle">Journal posted</span>;
+    return <span className="text-sm text-text-subtle">Recorded</span>;
   }
 
   return (
-    <span className="text-xs text-text-subtle">
+    <span className="text-sm text-text-subtle">
       {sync.skipReason === null || sync.skipReason === '' ? 'No reason given' : sync.skipReason}
     </span>
   );
@@ -234,12 +276,16 @@ function PayoutCard({
 
       <div className="flex items-end justify-between gap-3 border-t border-border pt-3">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Gross</p>
-          <p className="mt-0.5 font-mono text-sm text-text">{formatMoney(sync.grossMinor)}</p>
+          <p className="text-sm font-medium text-text-muted">Charges</p>
+          <p className="mt-0.5 font-mono text-sm tabular-nums text-text">
+            {formatMoney(sync.grossMinor)}
+          </p>
         </div>
         <div className="text-right">
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Fee</p>
-          <p className="mt-0.5 font-mono text-sm text-text">{formatMoney(sync.feeMinor)}</p>
+          <p className="text-sm font-medium text-text-muted">Fees</p>
+          <p className="mt-0.5 font-mono text-sm tabular-nums text-text">
+            {formatMoney(sync.feeMinor)}
+          </p>
         </div>
       </div>
 

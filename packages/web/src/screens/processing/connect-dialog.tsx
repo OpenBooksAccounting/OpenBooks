@@ -8,14 +8,15 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  ErrorBanner,
   Field,
   FieldLabel,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ConnectProcessorRequest, ProcessingReferenceData } from './queries';
 import { useConnectProcessor, useIntentKey } from './queries';
+import { processorOptions } from './processors';
 
 /**
  * Connecting a payment processor (OB-151; D-82, D-83, D-103).
@@ -60,12 +61,6 @@ export function ConnectProcessorDialog({
   );
 }
 
-const PROCESSOR_OPTIONS = [
-  { value: 'stripe', label: 'Stripe' },
-  { value: 'square', label: 'Square' },
-  { value: 'fake', label: 'Fake (test)' },
-];
-
 interface FormValues {
   processor: 'stripe' | 'square' | 'fake';
   clearingAccountId: string | null;
@@ -97,6 +92,7 @@ function ConnectProcessorForm({
   const [values, setValues] = useState<FormValues>(INITIAL_VALUES);
 
   const connect = useConnectProcessor();
+  const toast = useToast();
   const intentKey = useIntentKey();
 
   const fieldErrors = presentApiError(connect.error).fieldErrors;
@@ -145,6 +141,7 @@ function ConnectProcessorForm({
           // values because `intentKey` is fingerprinted on this body, not because the
           // form still shows them.
           setValues(INITIAL_VALUES);
+          toast.success('Payment processor connected');
           onConnected();
         },
       },
@@ -154,7 +151,8 @@ function ConnectProcessorForm({
   return (
     <DialogContent
       title="Connect a payment processor"
-      description="Wires a Stripe or Square account to a clearing account and a fee account already in this organization's chart."
+      error={connect.isError ? connect.error : undefined}
+      description="Let customers pay your invoices by card. Your Stripe or Square account does the charging."
       footer={
         <>
           <DialogClose asChild>
@@ -164,9 +162,10 @@ function ConnectProcessorForm({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={connect.isPending || !complete}
+            loading={connect.isPending}
+            disabled={!complete}
           >
-            {connect.isPending ? 'Connecting…' : 'Connect processor'}
+            Connect processor
           </Button>
         </>
       }
@@ -180,13 +179,11 @@ function ConnectProcessorForm({
           submit();
         }}
       >
-        {connect.isError && <ErrorBanner error={connect.error} />}
-
-        <Field error={fieldErrors['processor']}>
+        <Field required error={fieldErrors['processor']}>
           <FieldLabel>Processor</FieldLabel>
           <Select
             value={values.processor}
-            options={PROCESSOR_OPTIONS}
+            options={processorOptions()}
             onValueChange={(value) => {
               if (value === 'stripe' || value === 'square' || value === 'fake') {
                 set('processor', value);
@@ -196,8 +193,9 @@ function ConnectProcessorForm({
         </Field>
 
         <Field
+          required
           error={fieldErrors['clearingAccountId']}
-          hint="Where a charge clears into immediately — before any payout reaches the bank."
+          hint="Card payments land here first, until the processor pays out to your bank."
         >
           <FieldLabel>Clearing account</FieldLabel>
           <Combobox
@@ -214,8 +212,9 @@ function ConnectProcessorForm({
         </Field>
 
         <Field
+          required
           error={fieldErrors['feeAccountId']}
-          hint="Where the processor's per-charge fee posts to."
+          hint="The processor's fees are recorded here."
         >
           <FieldLabel>Fee account</FieldLabel>
           <Combobox
@@ -233,9 +232,9 @@ function ConnectProcessorForm({
 
         <Field
           error={fieldErrors['publishableKey']}
-          hint="The processor's public, embeddable key, if it has one (Stripe does; not a secret)."
+          hint="Stripe gives you one. It is not a secret."
         >
-          <FieldLabel>Publishable key (optional)</FieldLabel>
+          <FieldLabel>Publishable key</FieldLabel>
           <TextInput
             value={values.publishableKey}
             onChange={(event) => {
@@ -245,8 +244,9 @@ function ConnectProcessorForm({
         </Field>
 
         <Field
+          required
           error={fieldErrors['secretKey']}
-          hint="Stored through the secrets provider and never shown again, on this screen or any other — not even to reveal it here."
+          hint="Stored securely. It can't be viewed again once saved."
         >
           <FieldLabel>Secret key</FieldLabel>
           <TextInput
@@ -260,8 +260,9 @@ function ConnectProcessorForm({
         </Field>
 
         <Field
+          required
           error={fieldErrors['webhookSecret']}
-          hint="The signing secret the webhook receiver verifies inbound events against. Also never shown again once saved."
+          hint="Lets OpenBooks confirm payment notices really came from the processor."
         >
           <FieldLabel>Webhook secret</FieldLabel>
           <TextInput
@@ -276,9 +277,9 @@ function ConnectProcessorForm({
 
         <Field
           error={fieldErrors['externalAccountId']}
-          hint="The processor's own id for the connected account, if it assigns one."
+          hint="The account ID shown in your processor's dashboard, if it has one."
         >
-          <FieldLabel>External account id (optional)</FieldLabel>
+          <FieldLabel>Processor account ID</FieldLabel>
           <TextInput
             value={values.externalAccountId}
             onChange={(event) => {

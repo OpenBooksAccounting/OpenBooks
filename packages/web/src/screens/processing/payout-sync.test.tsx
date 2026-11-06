@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -166,8 +166,10 @@ describe('PayoutSyncConfig', () => {
 
     expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
 
-    await user.click(screen.getByRole('combobox', { name: 'Sync mode' }));
-    await user.click(await screen.findByRole('option', { name: 'Summary sales' }));
+    await user.click(screen.getByRole('combobox', { name: 'Record payouts by' }));
+    await user.click(
+      await screen.findByRole('option', { name: 'Record each payout as one deposit' }),
+    );
 
     await user.click(screen.getByRole('combobox', { name: 'Charges' }));
     await user.click(await screen.findByRole('option', { name: /Sales/ }));
@@ -201,7 +203,7 @@ describe('PayoutSyncConfig', () => {
     renderWithQueryClient(<PayoutSyncConfig connectionId={CONNECTION_ID} />);
 
     const autoPost = await screen.findByRole('checkbox', {
-      name: "Post each payout's summary journal automatically",
+      name: 'Record each payout automatically',
     });
     expect(autoPost).toBeDisabled();
   });
@@ -240,6 +242,13 @@ describe('PayoutsReview', () => {
     expect(screen.getByText('Pending review')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Post' }));
+    // Recording a payout posts to the books, so nothing is sent until it is confirmed.
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Record payout',
+      }),
+    );
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);

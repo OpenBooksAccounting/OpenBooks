@@ -100,6 +100,10 @@ describe('the public invoice page', () => {
     // string with a symbol and grouping, not a float — "$500.00" from "50000", never "500"
     // or "500.0000000004".
     expect(screen.getByText('$500.00')).toBeInTheDocument();
+    // Dates read as people write them, never as the ISO strings on the wire.
+    expect(screen.getByText('Issued Jan 15, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Due Feb 14, 2026')).toBeInTheDocument();
+    expect(screen.queryByText(/2026-01-15/)).not.toBeInTheDocument();
   });
 
   it('never calls a /v1 route — the page has no session to use', async () => {
@@ -165,6 +169,9 @@ describe('the "Pay now" button (OB-150/OB-151)', () => {
 
     await screen.findByText('Invoice INV-0042');
     expect(screen.queryByRole('button', { name: 'Pay now' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/To pay this invoice, please contact Northwind Books/),
+    ).toBeInTheDocument();
     // The download link is unaffected either way.
     expect(screen.getByRole('link', { name: 'Download PDF' })).toBeInTheDocument();
   });
@@ -195,7 +202,7 @@ describe('the "Pay now" button (OB-150/OB-151)', () => {
     expect(calls).toContain('POST /public/invoices/abc123.def456/pay-link');
   });
 
-  it('shows the refusal in place, without navigating, when the org has connected no processor', async () => {
+  it('shows a friendly failure in place, without navigating, when the checkout cannot open', async () => {
     const location = stubLocation();
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = new URL(
@@ -218,9 +225,49 @@ describe('the "Pay now" button (OB-150/OB-151)', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Pay now' }));
 
-    expect(
-      await screen.findByText('This organization has not connected a payment processor.'),
-    ).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/couldn.t open the payment page/);
+    expect(alert).toHaveTextContent('Northwind Books');
+    // The server's wording is internal; the customer sees the friendly line only.
+    expect(alert).not.toHaveTextContent('has not connected');
     expect(location.href).toBe('');
+    // The button is usable again for a retry.
+    expect(screen.getByRole('button', { name: 'Pay now' })).toBeEnabled();
+  });
+
+  it('disables the button while the checkout opens', async () => {
+    stubLocation();
+    let release: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      if (url.pathname.endsWith('/pay-link')) {
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      }
+      return Promise.resolve(json(200, { ...VIEW, payable: true }));
+    });
+    renderAt('/i/abc123.def456', fetchMock);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Pay now' }));
+    expect(screen.getByRole('button', { name: 'Pay now' })).toBeDisabled();
+    release(json(200, { url: 'https://checkout.example.test/s' }));
+  });
+
+  it('thanks the customer when the processor sends them back after paying', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(json(200, { ...VIEW, payable: true })));
+    renderAt('/i/abc123.def456?payment=success', fetchMock);
+
+    expect(await screen.findByText(/Your payment was submitted/)).toBeInTheDocument();
+  });
+
+  it('says nothing was charged when the customer backs out of checkout', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(json(200, { ...VIEW, payable: true })));
+    renderAt('/i/abc123.def456?payment=cancelled', fetchMock);
+
+    expect(await screen.findByText(/you have not been charged/)).toBeInTheDocument();
   });
 });

@@ -1,10 +1,10 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 
-import { presentApiError } from '../api';
-import { ResponsiveTable } from '../components';
+import { Button, ResponsiveTable } from '../components';
 import { cx } from '../lib/cx';
+import { formatDate } from '../lib/dates';
 import { thinRequest } from '../lib/thin-client';
 import { formatMoney } from '../money/format';
 
@@ -19,6 +19,13 @@ import { formatMoney } from '../money/format';
  * `QueryScopeBoundary` and `AppRoutes`: it never calls `GET /v1/auth/me`, never joins the
  * query cache an org switch clears, and never renders inside `<AppShell>`, whose nav and
  * org switcher presuppose exactly the session this page must not need.
+ *
+ * ## No status or amount outstanding on the wire (D-UX-14)
+ *
+ * `PublicInvoiceView` carries no invoice status and no outstanding balance, so this page
+ * cannot honestly say "Paid", "Overdue" or "Amount due": a paid invoice and an unpaid one
+ * read the same. It shows the issue and due dates and the invoice total, and claims nothing
+ * more. When the server adds `status`/`outstanding`, a pill and an "Amount due" row go here.
  *
  * ## Mocked, and what is guessed
  *
@@ -133,7 +140,7 @@ function publicInvoiceQueryKey(token: string): readonly ['public-invoice', strin
 function PublicInvoiceShell({ children }: { readonly children: ReactNode }): ReactElement {
   return (
     <div className="min-h-screen bg-canvas p-4 text-text sm:p-8">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">{children}</div>
+      <div className="mx-auto flex w-full max-w-content flex-col gap-4">{children}</div>
     </div>
   );
 }
@@ -159,7 +166,7 @@ export function PublicInvoiceScreen(): ReactElement {
   if (view.isPending) {
     return (
       <PublicInvoiceShell>
-        <p className="text-text-subtle">Loading…</p>
+        <p className="text-text-subtle">Loading your invoice…</p>
       </PublicInvoiceShell>
     );
   }
@@ -171,7 +178,8 @@ export function PublicInvoiceScreen(): ReactElement {
             to whoever is holding the link, the same reasoning `A7`/`NotFoundError` give
             the authenticated surface — this page has no session to say more to. */}
         <p className="text-text-muted">
-          This invoice link is no longer valid, or the invoice could not be found.
+          This invoice link is no longer valid, or the invoice could not be found. If you need a
+          copy, please ask the business that sent it.
         </p>
       </PublicInvoiceShell>
     );
@@ -198,6 +206,11 @@ function PublicInvoiceDocument({
   readonly token: string;
 }): ReactElement {
   const { branding } = view;
+  // The processor sends the customer back to this page; `payment=success|cancelled` is the
+  // return signal (the server must append it — see NEEDS). Anything else shows no banner.
+  const [searchParams] = useSearchParams();
+  const paymentParam = searchParams.get('payment');
+  const payment = paymentParam === 'success' || paymentParam === 'cancelled' ? paymentParam : null;
   // The org's own colour, inlined as data rather than written as a literal — `CLAUDE.md`'s
   // distinction, and the reason `openbooks/no-raw-color` does not fire on this file: the
   // rule reads source text for colour literals, and there is none here, only a variable
@@ -207,6 +220,24 @@ function PublicInvoiceDocument({
 
   return (
     <PublicInvoiceShell>
+      {payment === 'success' && (
+        <div
+          role="status"
+          className="no-print rounded-lg border border-success-border bg-success-soft p-4 text-success-text"
+        >
+          Thank you. Your payment was submitted. It can take a few minutes to show up, and{' '}
+          {branding.displayName} will confirm it with you.
+        </div>
+      )}
+      {payment === 'cancelled' && (
+        <div
+          role="status"
+          className="no-print rounded-lg border border-border bg-surface-sunken p-4 text-text-muted"
+        >
+          Your payment was not completed and you have not been charged. You can try again below.
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
         <div aria-hidden className="h-1.5 w-full bg-accent" style={accentStyle} />
 
@@ -222,26 +253,28 @@ function PublicInvoiceDocument({
               )}
               <div className="flex flex-col">
                 <span className="font-semibold text-text">{branding.displayName}</span>
-                {addressLines(branding).map((line) => (
-                  <span key={line} className="text-xs text-text-subtle">
-                    {line}
-                  </span>
-                ))}
+                <address className="flex flex-col not-italic">
+                  {addressLines(branding).map((line) => (
+                    <span key={line} className="text-sm text-text-subtle">
+                      {line}
+                    </span>
+                  ))}
+                </address>
               </div>
             </div>
 
             <div className="flex flex-col items-end text-right">
               <span className="text-lg font-semibold text-text">Invoice {view.documentNumber}</span>
-              <span className="text-sm text-text-muted">Issued {view.issueDate}</span>
-              <span className="text-sm text-text-muted">Due {view.dueDate}</span>
+              <span className="text-sm text-text-muted">Issued {formatDate(view.issueDate)}</span>
+              <span className="text-sm text-text-muted">Due {formatDate(view.dueDate)}</span>
               {view.reference !== null && (
-                <span className="text-xs text-text-subtle">Ref {view.reference}</span>
+                <span className="text-sm text-text-subtle">Your reference: {view.reference}</span>
               )}
             </div>
           </header>
 
           <div>
-            <p className="text-xs font-medium text-text-subtle">Billed to</p>
+            <p className="text-sm font-medium text-text-muted">Billed to</p>
             <p className="text-sm text-text">{view.customerName}</p>
           </div>
 
@@ -251,7 +284,7 @@ function PublicInvoiceDocument({
             <table className="w-full border-collapse text-sm">
               <caption className="sr-only">Invoice lines</caption>
               <thead>
-                <tr className="text-left text-xs text-text-subtle">
+                <tr className="text-left text-sm text-text-muted">
                   <th scope="col" className="p-1 font-medium">
                     Description
                   </th>
@@ -277,7 +310,7 @@ function PublicInvoiceDocument({
                   // invents.
                   <tr key={index} className="border-t border-border">
                     <td className="p-1 text-text">{line.description}</td>
-                    <td className="p-1 text-right font-mono text-text-muted">{line.quantity}</td>
+                    <td className="p-1 text-right tabular-nums text-text-muted">{line.quantity}</td>
                     <td className="p-1 text-right font-mono tabular-nums text-text">
                       {formatMoney(line.unitAmount)}
                     </td>
@@ -294,16 +327,16 @@ function PublicInvoiceDocument({
           </ResponsiveTable>
 
           <div className="flex justify-end">
-            <dl className="flex w-full max-w-xs flex-col gap-1">
+            <dl className="flex w-full max-w-form flex-col gap-1">
               <TotalRow label="Net" value={view.totals.net} />
               <TotalRow label="Tax" value={view.totals.tax} />
-              <TotalRow label="Total" value={view.totals.gross} emphasis />
+              <TotalRow label="Invoice total" value={view.totals.gross} emphasis />
             </dl>
           </div>
 
           {view.taxSummary.length > 0 && (
             <div className="flex flex-col gap-1 border-t border-border pt-3">
-              <p className="text-xs font-medium text-text-muted">Tax summary</p>
+              <p className="text-sm font-medium text-text-muted">Tax summary</p>
               <dl className="flex flex-col gap-1">
                 {view.taxSummary.map((row) => (
                   <TotalRow
@@ -328,14 +361,20 @@ function PublicInvoiceDocument({
             )}
           >
             {branding.invoiceFooter !== null && (
-              <p className="max-w-prose text-xs text-text-subtle">{branding.invoiceFooter}</p>
+              <p className="max-w-prose text-sm text-text-subtle">{branding.invoiceFooter}</p>
             )}
-            <div className="ml-auto flex items-center gap-2">
-              {view.payable && <PayNowButton token={token} />}
+            <div className="no-print ml-auto flex items-center gap-2">
+              {view.payable ? (
+                <PayNowButton token={token} businessName={branding.displayName} />
+              ) : (
+                <p className="max-w-form text-right text-sm text-text-muted">
+                  To pay this invoice, please contact {branding.displayName}.
+                </p>
+              )}
               <a
                 href={view.pdfUrl}
                 className={cx(
-                  'inline-flex items-center gap-1 rounded-md border border-border bg-surface',
+                  'inline-flex items-center gap-1 rounded-md border border-control bg-surface',
                   'px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-hover',
                 )}
               >
@@ -361,7 +400,13 @@ function PublicInvoiceDocument({
  * returns — this is a same-tab redirect to a destination this page has to ask for first,
  * not a link it already knows.
  */
-function PayNowButton({ token }: { readonly token: string }): ReactElement {
+function PayNowButton({
+  token,
+  businessName,
+}: {
+  readonly token: string;
+  readonly businessName: string;
+}): ReactElement {
   const payLink = useMutation({
     mutationFn: async () => requestPayLink(token),
     onSuccess: (data) => {
@@ -371,23 +416,19 @@ function PayNowButton({ token }: { readonly token: string }): ReactElement {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <button
-        type="button"
-        disabled={payLink.isPending}
+      <Button
+        variant="primary"
+        loading={payLink.isPending}
         onClick={() => {
           payLink.mutate();
         }}
-        className={cx(
-          'inline-flex items-center gap-1 rounded-md border border-transparent bg-accent',
-          'px-3 py-1.5 text-sm font-medium text-accent-on hover:bg-accent-hover',
-          'disabled:pointer-events-none disabled:opacity-50',
-        )}
       >
-        {payLink.isPending ? 'Opening checkout…' : 'Pay now'}
-      </button>
+        Pay now
+      </Button>
       {payLink.isError && (
-        <p className="max-w-64 text-right text-xs text-danger-text">
-          {presentApiError(payLink.error).message}
+        <p role="alert" className="max-w-form text-right text-sm text-danger-text">
+          We couldn&rsquo;t open the payment page. Please try again in a moment, or contact{' '}
+          {businessName} to arrange payment.
         </p>
       )}
     </div>

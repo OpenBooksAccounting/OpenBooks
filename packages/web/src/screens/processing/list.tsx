@@ -1,16 +1,11 @@
 import type { ReactElement } from 'react';
 
-import { Button, Pill, ResponsiveTable } from '../../components';
+import { ActionMenu, Pill, ResponsiveTable } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatTimestamp } from '../../lib/dates';
 import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
-import { formatTimestamp } from '../settings/support';
+import { PROCESSOR_LABEL } from './processors';
 import type { ProcessingReferenceData, ProcessorConnection } from './queries';
-
-const PROCESSOR_LABEL: Readonly<Record<ProcessorConnection['processor'], string>> = {
-  stripe: 'Stripe',
-  square: 'Square',
-  fake: 'Fake (test)',
-};
 
 /**
  * Every connection the org holds, active and inactive alike (`connections.ts`'s "not a
@@ -25,8 +20,9 @@ export interface ConnectionListProps {
   readonly connections: readonly ProcessorConnection[];
   readonly reference: ProcessingReferenceData;
   readonly loading: boolean;
-  readonly togglePendingId: string | null;
-  readonly onToggleActive: (connection: ProcessorConnection) => void;
+  readonly busy: boolean;
+  readonly onDeactivate: (connection: ProcessorConnection) => void;
+  readonly onReactivate: (connection: ProcessorConnection) => void;
 }
 
 function accountLabel(reference: ProcessingReferenceData, accountId: string): string {
@@ -38,23 +34,24 @@ export function ConnectionList({
   connections,
   reference,
   loading,
-  togglePendingId,
-  onToggleActive,
+  busy,
+  onDeactivate,
+  onReactivate,
 }: ConnectionListProps): ReactElement {
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
-        <caption className="sr-only">Payment-processor connections</caption>
+        <caption className="sr-only">Card payment processors</caption>
         <thead>
           <tr>
             <th scope="col" className={TH_CLASSES}>
               Processor
             </th>
             <th scope="col" className={TH_CLASSES}>
-              Clearing account
+              Holding account
             </th>
             <th scope="col" className={TH_CLASSES}>
-              Fee account
+              Fees account
             </th>
             <th scope="col" className={TH_CLASSES}>
               Last polled
@@ -70,7 +67,7 @@ export function ConnectionList({
         <tbody>
           {connections.length === 0 && (
             <EmptyRow columns={6}>
-              {loading ? 'Loading…' : 'No payment processors connected yet.'}
+              {loading ? 'Loading…' : 'No card processor connected yet.'}
             </EmptyRow>
           )}
           {connections.map((connection) => (
@@ -78,7 +75,7 @@ export function ConnectionList({
               <td className={TD_CLASSES}>
                 {PROCESSOR_LABEL[connection.processor]}
                 {connection.externalAccountId !== null && (
-                  <span className="block text-xs text-text-subtle">
+                  <span className="block text-sm text-text-subtle">
                     {connection.externalAccountId}
                   </span>
                 )}
@@ -98,16 +95,28 @@ export function ConnectionList({
                 </Pill>
               </td>
               <td className={cx(TD_CLASSES, 'text-right')}>
-                <Button
+                <ActionMenu
                   size="sm"
-                  disabled={togglePendingId === connection.id}
-                  aria-label={`${connection.isActive ? 'Deactivate' : 'Reactivate'} ${PROCESSOR_LABEL[connection.processor]}`}
-                  onClick={() => {
-                    onToggleActive(connection);
-                  }}
-                >
-                  {connection.isActive ? 'Deactivate' : 'Reactivate'}
-                </Button>
+                  aria-label={`Actions for ${PROCESSOR_LABEL[connection.processor]}`}
+                  items={[
+                    connection.isActive
+                      ? {
+                          label: 'Deactivate',
+                          tone: 'danger',
+                          disabled: busy,
+                          onSelect: () => {
+                            onDeactivate(connection);
+                          },
+                        }
+                      : {
+                          label: 'Reactivate',
+                          disabled: busy,
+                          onSelect: () => {
+                            onReactivate(connection);
+                          },
+                        },
+                  ]}
+                />
               </td>
             </tr>
           ))}
