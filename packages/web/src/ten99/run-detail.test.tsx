@@ -1,10 +1,23 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Ten99Form, Ten99Run } from '@openbooks/shared-types';
 
+import { Toaster, ToastProvider } from '../components';
 import { Ten99RunDetail } from './run-detail';
+
+function renderDetail(): void {
+  render(
+    <MemoryRouter>
+      <ToastProvider>
+        <Ten99RunDetail runId="run-1" />
+        <Toaster />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+}
 
 /**
  * One run's detail (OB-228 Wave-1 Stream D). `./queries` mocked at the hook boundary.
@@ -61,7 +74,9 @@ function run(partial: Partial<Ten99Run>): Ten99Run {
   };
 }
 
-function stubEfile(mutate: (variables: unknown) => void = vi.fn()): void {
+type EfileMutate = (variables: unknown, options?: { onSuccess?: (run: unknown) => void }) => void;
+
+function stubEfile(mutate: EfileMutate = vi.fn()): void {
   mocks.useEfileTen99Run.mockReturnValue({
     mutate,
     isPending: false,
@@ -81,7 +96,7 @@ describe('Ten99RunDetail', () => {
     });
     stubEfile();
 
-    render(<Ten99RunDetail runId="run-1" onBack={() => {}} />);
+    renderDetail();
 
     expect(screen.getByRole('link', { name: 'Download Copy B' })).toHaveAttribute(
       'href',
@@ -101,7 +116,7 @@ describe('Ten99RunDetail', () => {
     });
     stubEfile();
 
-    render(<Ten99RunDetail runId="run-1" onBack={() => {}} />);
+    renderDetail();
 
     expect(screen.getByRole('link', { name: 'Download Copy B' })).toHaveAttribute(
       'href',
@@ -109,8 +124,10 @@ describe('Ten99RunDetail', () => {
     );
   });
 
-  it('enables e-file on a generated run and submits the manual provider', async () => {
-    const mutate = vi.fn();
+  it('asks to confirm before marking a generated run as filed, then submits the manual provider', async () => {
+    const mutate = vi.fn<EfileMutate>((_variables, options) => {
+      options?.onSuccess?.({});
+    });
     mocks.useTen99Run.mockReturnValue({
       isPending: false,
       isSuccess: true,
@@ -121,16 +138,23 @@ describe('Ten99RunDetail', () => {
     stubEfile(mutate);
     const user = userEvent.setup();
 
-    render(<Ten99RunDetail runId="run-1" onBack={() => {}} />);
+    renderDetail();
 
-    const button = screen.getByRole('button', { name: 'E-file (manual)' });
+    expect(screen.queryByRole('button', { name: 'E-file (manual)' })).toBeNull();
+    const button = screen.getByRole('button', { name: 'Mark as filed' });
     expect(button).toBeEnabled();
     await user.click(button);
+
+    expect(mutate).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent("You can't mark them filed again");
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as filed' }));
 
     expect(mutate).toHaveBeenCalledTimes(1);
     const body = mutate.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(body['runId']).toBe('run-1');
     expect(body['provider']).toBe('manual');
+    expect(await screen.findByText('Marked as filed')).toBeInTheDocument();
   });
 
   it('disables e-file once the run has already been submitted', () => {
@@ -143,9 +167,11 @@ describe('Ten99RunDetail', () => {
     });
     stubEfile();
 
-    render(<Ten99RunDetail runId="run-1" onBack={() => {}} />);
+    renderDetail();
 
-    expect(screen.getByRole('button', { name: 'E-file (manual)' })).toBeDisabled();
-    expect(screen.getByText(/Submitted via manual — ref-9/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark as filed' })).toBeDisabled();
+    // The reason is visible text, not a tooltip.
+    expect(screen.getByText(/can't be marked as filed again/)).toBeInTheDocument();
+    expect(screen.getByText(/Filed by hand — ref-9/)).toBeInTheDocument();
   });
 });

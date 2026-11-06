@@ -1,11 +1,20 @@
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router-dom';
 
-import type { Ten99Run, Ten99RunStatus } from '@openbooks/shared-types';
+import type { Ten99Run } from '@openbooks/shared-types';
 
-import { ErrorBanner, Pill, ResponsiveTable } from '../components';
-import type { PillTone } from '../components';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Pill,
+  ROW_LINK_ROW_CLASSES,
+  ResponsiveTable,
+  RowLink,
+} from '../components';
+import { enumLabel } from '../lib/vocab';
 import { useTen99Runs } from './queries';
+import { EFILE_PROVIDER_LABEL, RUN_STATUS_LABEL, RUN_STATUS_TONE } from './vocab';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../screens/settings/section';
 
 /**
  * The Runs tab of the 1099 Center: every filing run this org has generated, newest first
@@ -13,25 +22,11 @@ import { useTen99Runs } from './queries';
  * `screens/sales.tsx`'s header comment argues for — a run is a link someone can send and a
  * URL that survives a refresh, not a piece of local state.
  */
-
-const STATUS_TONE: Readonly<Record<Ten99RunStatus, PillTone>> = {
-  draft: 'neutral',
-  generated: 'accent',
-  submitted: 'accent',
-  accepted: 'positive',
-  rejected: 'negative',
-};
-
-const STATUS_LABEL: Readonly<Record<Ten99RunStatus, string>> = {
-  draft: 'Draft',
-  generated: 'Generated',
-  submitted: 'Submitted',
-  accepted: 'Accepted',
-  rejected: 'Rejected',
-};
-
-export function Ten99RunsList(): ReactElement {
-  const navigate = useNavigate();
+export function Ten99RunsList({
+  onGoToWorksheet,
+}: {
+  readonly onGoToWorksheet?: (() => void) | undefined;
+}): ReactElement {
   const runs = useTen99Runs();
 
   if (runs.error != null) {
@@ -44,35 +39,41 @@ export function Ten99RunsList(): ReactElement {
 
   if (runs.data.runs.length === 0) {
     return (
-      <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-        No 1099 filing run has been generated yet.
-      </p>
+      <EmptyState
+        title="No 1099s generated yet"
+        body="Generate 1099s from the worksheet and they will be listed here."
+        action={
+          onGoToWorksheet === undefined ? undefined : (
+            <Button onClick={onGoToWorksheet}>Go to the worksheet</Button>
+          )
+        }
+      />
     );
   }
 
   return (
     <ResponsiveTable aria-label="1099 filing runs">
-      <table className="w-full border-collapse text-base">
+      <table className={TABLE_CLASSES}>
         <caption className="sr-only">1099 filing runs, newest first</caption>
         <thead>
-          <tr className="border-b border-border text-left text-sm text-text-muted">
-            <th scope="col" className="py-2 pr-3 font-medium">
+          <tr>
+            <th scope="col" className={TH_CLASSES}>
               Tax year
             </th>
-            <th scope="col" className="py-2 pr-3 font-medium">
+            <th scope="col" className={TH_CLASSES}>
               Status
             </th>
-            <th scope="col" className="py-2 pr-3 font-medium">
+            <th scope="col" className={TH_CLASSES}>
               Forms
             </th>
-            <th scope="col" className="py-2 font-medium">
-              E-file
+            <th scope="col" className={TH_CLASSES}>
+              Filing
             </th>
           </tr>
         </thead>
         <tbody>
           {runs.data.runs.map((run) => (
-            <RunRow key={run.id} run={run} onOpen={() => void navigate(`/ten99/runs/${run.id}`)} />
+            <RunRow key={run.id} run={run} />
           ))}
         </tbody>
       </table>
@@ -80,34 +81,24 @@ export function Ten99RunsList(): ReactElement {
   );
 }
 
-function RunRow({
-  run,
-  onOpen,
-}: {
-  readonly run: Ten99Run;
-  readonly onOpen: () => void;
-}): ReactElement {
+function RunRow({ run }: { readonly run: Ten99Run }): ReactElement {
   return (
-    <tr className="border-b border-border align-top last:border-0 hover:bg-surface-hover">
-      <td className="py-2 pr-3 text-sm text-text">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="rounded-sm font-mono text-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
-        >
-          {run.taxYear}
-        </button>
+    <tr className={ROW_LINK_ROW_CLASSES}>
+      <td className={TD_CLASSES}>
+        <RowLink to={`/ten99/runs/${run.id}`}>{run.taxYear}</RowLink>
       </td>
-      <td className="py-2 pr-3">
-        <Pill tone={STATUS_TONE[run.status]}>{STATUS_LABEL[run.status]}</Pill>
+      <td className={TD_CLASSES}>
+        <Pill tone={RUN_STATUS_TONE[run.status]}>{RUN_STATUS_LABEL[run.status]}</Pill>
       </td>
-      <td className="py-2 pr-3 text-sm text-text">
+      <td className={TD_CLASSES}>
         {run.forms.length} {run.forms.length === 1 ? 'form' : 'forms'}
       </td>
-      <td className="py-2 text-sm text-text-muted">
+      <td className={`${TD_CLASSES} text-text-muted`}>
         {run.efileProvider === null
           ? 'Not filed'
-          : `${run.efileProvider} — ${run.efileRef ?? 'pending'}`}
+          : `Filed ${enumLabel(EFILE_PROVIDER_LABEL, run.efileProvider)}${
+              run.efileRef === null ? '' : ` — ${run.efileRef}`
+            }`}
       </td>
     </tr>
   );

@@ -25,6 +25,7 @@ import {
   Select,
   TextInput,
   useFieldControl,
+  useToast,
 } from '../components';
 import type { SelectOption } from '../components';
 import { useUpsertVendorTaxProfile, useVendorTaxProfile } from './queries';
@@ -113,6 +114,7 @@ export function VendorTaxProfileDialog({
   const open = contactId !== null;
   const profile = useVendorTaxProfile(contactId);
   const upsert = useUpsertVendorTaxProfile();
+  const toast = useToast();
 
   const [isEligible, setIsEligible] = useState(true);
   const [taxId, setTaxId] = useState('');
@@ -174,7 +176,12 @@ export function VendorTaxProfileDialog({
         ...(clearTaxId ? { taxId: null } : taxId.trim() === '' ? {} : { taxId: taxId.trim() }),
         idempotencyKey: newIdempotencyKey(),
       },
-      { onSuccess: onClose },
+      {
+        onSuccess: () => {
+          toast.success('1099 profile saved');
+          onClose();
+        },
+      },
     );
   }
 
@@ -191,6 +198,7 @@ export function VendorTaxProfileDialog({
       <DialogContent
         title={`1099 profile — ${title}`}
         description="What this vendor's W-9 says, and how their 1099 should be filed."
+        error={upsert.isError ? upsert.error : null}
         footer={
           <>
             <DialogClose asChild>
@@ -200,9 +208,10 @@ export function VendorTaxProfileDialog({
               variant="primary"
               type="submit"
               form={formId}
-              disabled={upsert.isPending || profile.isPending}
+              loading={upsert.isPending}
+              disabled={profile.isPending}
             >
-              {upsert.isPending ? 'Saving…' : 'Save'}
+              Save
             </Button>
           </>
         }
@@ -302,7 +311,7 @@ export function VendorTaxProfileDialog({
               </Field>
             </div>
 
-            <Field hint="Overrides the contact's name on the filed form. Leave blank to use it as-is.">
+            <Field hint="Printed on the form instead of the contact's name. Leave blank to keep it.">
               <FieldLabel>Legal name override</FieldLabel>
               <TextInput
                 value={legalNameOverride}
@@ -323,8 +332,6 @@ export function VendorTaxProfileDialog({
                 }}
               />
             </Field>
-
-            {upsert.isError && <ErrorBanner error={upsert.error} />}
           </form>
         )}
       </DialogContent>

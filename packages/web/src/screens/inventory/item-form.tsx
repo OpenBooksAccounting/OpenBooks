@@ -13,6 +13,7 @@ import {
   FieldLabel,
   MoneyInput,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import { useCreateTrackedItem, useInventoryAccounts, useIntentKey } from './queries';
@@ -73,6 +74,7 @@ function ItemFormDialogBody({
 
   const reference = useInventoryAccounts();
   const create = useCreateTrackedItem();
+  const toast = useToast();
   const intentKey = useIntentKey();
 
   const assetOptions = useMemo<ComboboxOption[]>(
@@ -123,6 +125,7 @@ function ItemFormDialogBody({
       { ...body, idempotencyKey: intentKey(`create-tracked-item:${JSON.stringify(body)}`) },
       {
         onSuccess: (created) => {
+          toast.success(`${created.name} added to inventory`);
           onCreated?.(created);
           onDone();
         },
@@ -133,8 +136,7 @@ function ItemFormDialogBody({
   return (
     <DialogContent
       title="New tracked item"
-      description="A stock-tracked catalog item. A receipt (a bill) adds to on-hand at cost; a sale draws COGS at the running weighted-average."
-      className="max-w-xl"
+      description="Track quantity on hand for this item."
       footer={
         <>
           <DialogClose asChild>
@@ -144,9 +146,10 @@ function ItemFormDialogBody({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={create.isPending || !complete}
+            loading={create.isPending}
+            disabled={!complete}
           >
-            {create.isPending ? 'Creating…' : 'Create'}
+            Create
           </Button>
         </>
       }
@@ -154,7 +157,7 @@ function ItemFormDialogBody({
       <form id={formId} noValidate onSubmit={submit} className="flex flex-col gap-3">
         {error !== undefined && error !== null && <ErrorBanner error={error} />}
 
-        <Field error={fieldErrors['name']}>
+        <Field required error={fieldErrors['name']}>
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={name}
@@ -165,7 +168,7 @@ function ItemFormDialogBody({
           />
         </Field>
 
-        <Field hint="Optional. A short SKU or reference." error={fieldErrors['code']}>
+        <Field hint="A short SKU or reference." error={fieldErrors['code']}>
           <FieldLabel>Code</FieldLabel>
           <TextInput
             value={code}
@@ -177,7 +180,8 @@ function ItemFormDialogBody({
         </Field>
 
         <Field
-          hint="Debited on receipt, credited at cost on sale. An asset account."
+          required
+          hint="Account for inventory on hand."
           error={fieldErrors['inventoryAssetAccountId']}
         >
           <FieldLabel>Inventory asset account</FieldLabel>
@@ -192,10 +196,11 @@ function ItemFormDialogBody({
         </Field>
 
         <Field
-          hint="Debited on sale for the item's cost of goods sold. An expense account."
+          required
+          hint="Account that records the cost when you sell it."
           error={fieldErrors['cogsAccountId']}
         >
-          <FieldLabel>COGS account</FieldLabel>
+          <FieldLabel>Cost of goods sold account</FieldLabel>
           <Combobox
             options={cogsOptions}
             value={cogsAccountId}
@@ -207,7 +212,7 @@ function ItemFormDialogBody({
         </Field>
 
         <Field
-          hint="Optional. Values a starting quantity entered by adjustment."
+          hint="Used to value a starting quantity you enter by adjustment."
           error={fieldErrors['defaultCost']}
         >
           <FieldLabel>Default cost</FieldLabel>
@@ -219,7 +224,7 @@ function ItemFormDialogBody({
         </Field>
 
         <Field
-          hint="Optional. On-hand at or below this quantity shows up as a reorder alert."
+          hint="You get a reorder alert when on hand falls to this quantity."
           error={fieldErrors['reorderPoint']}
         >
           <FieldLabel>Reorder point</FieldLabel>

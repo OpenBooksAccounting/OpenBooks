@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { Link } from 'react-router-dom';
 
 import { Combobox, Field, FieldLabel } from '../components';
 import type { ComboboxOption } from '../components';
@@ -117,8 +118,18 @@ export function LineDimensionFields({
       ))}
 
       {active.length === 0 && (
-        <p className="self-center text-sm text-text-subtle">
-          {isLoading ? 'Loading dimensions…' : 'This organization has no reporting dimensions yet.'}
+        <p className="max-w-prose self-center text-sm text-text-subtle">
+          {isLoading ? (
+            'Loading dimensions…'
+          ) : (
+            <>
+              Dimensions let you tag lines by project, location or class so reports can be split
+              that way. None are set up yet.{' '}
+              <Link to="/settings#dimensions" className="text-accent-text hover:underline">
+                Set them up in Settings
+              </Link>
+            </>
+          )}
         </p>
       )}
     </div>

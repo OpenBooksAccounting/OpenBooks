@@ -1,161 +1,183 @@
 import type { ReactElement } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 
-import type { Ten99Form, Ten99Run, Ten99RunStatus } from '@openbooks/shared-types';
+import type { Ten99Form, Ten99Run } from '@openbooks/shared-types';
 
 import { newIdempotencyKey } from '../api';
-import { Button, ErrorBanner, Pill, ResponsiveTable, formatMoney } from '../components';
-import type { PillTone } from '../components';
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  PageHeader,
+  Pill,
+  ResponsiveTable,
+  formatMoney,
+  useToast,
+} from '../components';
 import { API_BASE_URL } from '../env';
 import { cx } from '../lib/cx';
+import { formatTimestamp } from '../lib/dates';
+import { enumLabel } from '../lib/vocab';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../screens/settings/section';
 import { useEfileTen99Run, useTen99Run } from './queries';
+import {
+  BOX_CODE_LABEL,
+  EFILE_PROVIDER_LABEL,
+  FORM_TYPE_LABEL,
+  RUN_STATUS_LABEL,
+  RUN_STATUS_TONE,
+} from './vocab';
 
 /**
- * One filing run: its status, its e-file action, and its immutable forms (OB-228 Wave-1
- * Stream D, D-228-5/6).
+ * One filing run: its status, its "mark as filed" action, and its immutable forms (OB-228
+ * Wave-1 Stream D, D-228-5/6).
  *
  * Every form here is a fait accompli — generated is a snapshot, and this screen offers no
  * way to edit or delete one, mirroring the sales screen's own "nothing is deleted" stance
  * (D-16) applied to a compliance document instead of a journal. The only action this run
- * can still take is e-file, and v1 offers `manual` only (D-228-6): there is no dedicated
- * transmit sign-off key yet, so the button here is available to anyone with `ten99.write`
- * rather than gated a second way in the UI beyond what the server itself enforces.
+ * can still take is recording that it was filed, and v1 offers the `manual` provider only
+ * (D-228-6): OpenBooks does not transmit to the IRS, so the button says what it really does.
  */
 
-const STATUS_TONE: Readonly<Record<Ten99RunStatus, PillTone>> = {
-  draft: 'neutral',
-  generated: 'accent',
-  submitted: 'accent',
-  accepted: 'positive',
-  rejected: 'negative',
-};
-
-const STATUS_LABEL: Readonly<Record<Ten99RunStatus, string>> = {
-  draft: 'Draft',
-  generated: 'Generated',
-  submitted: 'Submitted',
-  accepted: 'Accepted',
-  rejected: 'Rejected',
-};
-
-/** A real instant (`createdAt`) in the reader's own zone — copied for the self-containment
- * reason every screen folder here gives (`settings/support.ts`'s `formatTimestamp`). */
-function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
-}
-
 const LINK_CLASSES = cx(
-  'rounded-sm text-text underline-offset-2 hover:underline',
+  'rounded-sm text-accent-text underline-offset-2 hover:underline',
   'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
 );
 
 export interface Ten99RunDetailProps {
   readonly runId: string;
-  readonly onBack: () => void;
 }
 
-export function Ten99RunDetail({ runId, onBack }: Ten99RunDetailProps): ReactElement {
+function RunsCrumb(): ReactElement {
+  return <Link to="/ten99">1099 Center</Link>;
+}
+
+export function Ten99RunDetail({ runId }: Ten99RunDetailProps): ReactElement {
   const run = useTen99Run(runId);
   const efile = useEfileTen99Run();
+  const toast = useToast();
+
+  /** Recording a run as filed can't be repeated (the run leaves "ready to file"), so it confirms. */
+  function markFiled(): Promise<unknown> {
+    return new Promise<Ten99Run>((resolve, reject) => {
+      efile.mutate(
+        { runId, provider: 'manual', idempotencyKey: newIdempotencyKey() },
+        {
+          onSuccess: (updated) => {
+            toast.success('Marked as filed');
+            resolve(updated);
+          },
+          onError: reject,
+        },
+      );
+    });
+  }
 
   return (
     <div className="flex flex-col gap-4">
-      <Button variant="ghost" onClick={onBack}>
-        ← Back to runs
-      </Button>
+      {!run.isSuccess && (
+        <div className="text-sm">
+          <RunsCrumb />
+        </div>
+      )}
 
       {run.error != null && <ErrorBanner error={run.error} onRetry={() => void run.refetch()} />}
       {run.isPending && <p className="text-text-subtle">Loading the run…</p>}
 
-      {run.isSuccess && (
-        <RunBody
-          run={run.data}
-          efilePending={efile.isPending}
-          efileError={efile.isError ? efile.error : null}
-          onEfile={() => {
-            efile.mutate({ runId, provider: 'manual', idempotencyKey: newIdempotencyKey() });
-          }}
-        />
-      )}
+      {run.isSuccess && <RunBody run={run.data} onMarkFiled={markFiled} />}
     </div>
   );
 }
 
 function RunBody({
   run,
-  efilePending,
-  efileError,
-  onEfile,
+  onMarkFiled,
 }: {
   readonly run: Ten99Run;
-  readonly efilePending: boolean;
-  readonly efileError: unknown;
-  readonly onEfile: () => void;
+  readonly onMarkFiled: () => Promise<unknown>;
 }): ReactElement {
-  const canEfile = run.status === 'generated' && !efilePending;
+  const [confirming, setConfirming] = useState(false);
+  const canMarkFiled = run.status === 'generated';
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold text-text">1099 run — {run.taxYear}</h1>
-        <Pill tone={STATUS_TONE[run.status]}>{STATUS_LABEL[run.status]}</Pill>
-      </div>
-      <p className="text-sm text-text-muted">
-        Threshold applied: {formatMoney(run.thresholdMinor)}. Generated{' '}
-        {formatTimestamp(run.createdAt)}.
-      </p>
-
-      {efileError !== null && <ErrorBanner error={efileError} />}
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        breadcrumb={
+          <>
+            <RunsCrumb /> › Runs
+          </>
+        }
+        title={`1099 run ${String(run.taxYear)}`}
+        subtitle={`Reporting threshold ${formatMoney(run.thresholdMinor)}. Generated ${formatTimestamp(run.createdAt)}.`}
+        aside={<Pill tone={RUN_STATUS_TONE[run.status]}>{RUN_STATUS_LABEL[run.status]}</Pill>}
+      />
 
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3">
-        <div>
-          <p className="text-sm font-medium text-text">E-file</p>
-          <p className="text-sm text-text-muted">
+        <div className="flex max-w-prose flex-col gap-1">
+          <p className="text-base font-medium text-text">Filing</p>
+          <p className="text-base text-text-muted">
             {run.efileProvider === null
-              ? 'Not yet submitted.'
-              : `Submitted via ${run.efileProvider}` +
+              ? 'Not filed yet.'
+              : `Filed ${enumLabel(EFILE_PROVIDER_LABEL, run.efileProvider)}` +
                 `${run.efileRef !== null ? ` — ${run.efileRef}` : ''}.`}
           </p>
+          <p className="text-sm text-text-muted">
+            OpenBooks does not send 1099s to the IRS. File them yourself, then mark the run as filed
+            to keep a record.
+          </p>
+          {!canMarkFiled && (
+            <p className="text-sm text-text-muted">
+              {`A run that is ${RUN_STATUS_LABEL[run.status].toLowerCase()} can't be marked as filed again.`}
+            </p>
+          )}
         </div>
         <div className="flex-1" />
         <Button
           variant="primary"
-          disabled={!canEfile}
-          onClick={onEfile}
-          title={
-            run.status !== 'generated' ? `A ${run.status} run cannot be e-filed again.` : undefined
-          }
+          disabled={!canMarkFiled}
+          onClick={() => {
+            setConfirming(true);
+          }}
         >
-          {efilePending ? 'Submitting…' : 'E-file (manual)'}
+          Mark as filed
         </Button>
       </div>
 
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Mark as filed?"
+        consequence={`Record that you filed the ${String(run.taxYear)} 1099s yourself? You can't mark them filed again.`}
+        confirmLabel="Mark as filed"
+        onConfirm={onMarkFiled}
+      />
+
       {run.forms.length === 0 ? (
-        <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-          This run generated no forms.
-        </p>
+        <EmptyState title="No forms in this run" />
       ) : (
         <ResponsiveTable aria-label="Filed 1099 forms">
-          <table className="w-full border-collapse text-base">
+          <table className={TABLE_CLASSES}>
             <caption className="sr-only">The forms this run generated</caption>
             <thead>
-              <tr className="border-b border-border text-left text-sm text-text-muted">
-                <th scope="col" className="py-2 pr-3 font-medium">
+              <tr>
+                <th scope="col" className={TH_CLASSES}>
                   Vendor
                 </th>
-                <th scope="col" className="py-2 pr-3 font-medium">
+                <th scope="col" className={TH_CLASSES}>
                   Form
                 </th>
-                <th scope="col" className="py-2 pr-3 font-medium">
+                <th scope="col" className={TH_CLASSES}>
                   Box
                 </th>
-                <th scope="col" className="py-2 pr-3 text-right font-medium">
+                <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
                   Amount
                 </th>
-                <th scope="col" className="py-2 pr-3 font-medium">
+                <th scope="col" className={TH_CLASSES}>
                   TIN
                 </th>
-                <th scope="col" className="py-2 font-medium">
+                <th scope="col" className={TH_CLASSES}>
                   <span className="sr-only">Download</span>
                 </th>
               </tr>
@@ -174,19 +196,21 @@ function RunBody({
 
 function FormRow({ form }: { readonly form: Ten99Form }): ReactElement {
   return (
-    <tr className="border-b border-border align-top last:border-0">
-      <td className="py-2 pr-3 text-sm text-text">{form.recipientLegalName}</td>
-      <td className="py-2 pr-3 text-sm text-text-muted uppercase">
-        {form.formType.replace('_', '-')}
+    <tr>
+      <td className={TD_CLASSES}>{form.recipientLegalName}</td>
+      <td className={cx(TD_CLASSES, 'text-text-muted')}>
+        {enumLabel(FORM_TYPE_LABEL, form.formType)}
       </td>
-      <td className="py-2 pr-3 text-sm text-text-muted">{form.boxCode}</td>
-      <td className="py-2 pr-3 text-right text-sm text-text tabular-nums">
+      <td className={cx(TD_CLASSES, 'text-text-muted')}>
+        {enumLabel(BOX_CODE_LABEL, form.boxCode)}
+      </td>
+      <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
         {formatMoney(form.amountMinor)}
       </td>
-      <td className="py-2 pr-3 font-mono text-sm whitespace-nowrap text-text-muted">
+      <td className={cx(TD_CLASSES, 'whitespace-nowrap tabular-nums text-text-muted')}>
         {form.recipientTinLast4 === null ? '—' : `••${form.recipientTinLast4}`}
       </td>
-      <td className="py-2 text-right">
+      <td className={cx(TD_CLASSES, 'text-right')}>
         {/*
          * The on-demand render route (`GET /v1/ten99/forms/{id}/pdf`), not the wire form's
          * `downloadUrl`. That field is a signed URL to a *deterministic storage key* that is

@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react';
 
 import { ErrorBanner, ResponsiveTable } from '../../components';
+import { Link } from 'react-router-dom';
 import { cx } from '../../lib/cx';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import { useReorderAlerts } from './queries';
 import type { ReorderAlert } from './queries';
 
@@ -41,9 +42,19 @@ function ReorderAlertsTable({
 }: {
   readonly alerts: readonly ReorderAlert[];
 }): ReactElement {
+  if (alerts.length === 0) {
+    // Good news, not an empty table (DS-P5).
+    return (
+      <div className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold text-text">Reorder alerts</h2>
+        <p className="text-base text-text-muted">All items are above their reorder point.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-md font-semibold text-text">Reorder alerts</h3>
+      <h2 className="text-lg font-semibold text-text">Reorder alerts</h2>
       <ResponsiveTable>
         <table className={TABLE_CLASSES}>
           <caption className="sr-only">Items at or below their reorder point</caption>
@@ -61,18 +72,20 @@ function ReorderAlertsTable({
             </tr>
           </thead>
           <tbody>
-            {alerts.length === 0 && (
-              <EmptyRow columns={3}>Nothing is at or below its reorder point.</EmptyRow>
-            )}
             {alerts.map((alert) => (
               <tr key={alert.catalogItemId}>
-                <td className={TD_CLASSES}>{alert.name}</td>
-                <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
+                <td className={TD_CLASSES}>
+                  <Link
+                    to={`/inventory/${alert.catalogItemId}`}
+                    className="text-accent-text hover:underline"
+                  >
+                    {alert.name}
+                  </Link>
+                </td>
+                <td className={cx(TD_CLASSES, 'text-right tabular-nums')}>
                   {alert.onHandQuantity}
                 </td>
-                <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
-                  {alert.reorderPoint}
-                </td>
+                <td className={cx(TD_CLASSES, 'text-right tabular-nums')}>{alert.reorderPoint}</td>
               </tr>
             ))}
           </tbody>

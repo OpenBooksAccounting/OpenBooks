@@ -41,7 +41,7 @@ export interface LineItemComboboxProps {
   readonly items: readonly CatalogItem[];
   /** A suggestion was chosen; the parent applies its defaults to the line. */
   readonly onItemSelect: (item: CatalogItem) => void;
-  /** Offers a trailing "Create …" row that hands back the typed text to seed a new item. */
+  /** Offers a trailing "Save … as a catalog item…" row that hands back the typed text to seed a new item. */
   readonly onCreate?: ((typed: string) => void) | undefined;
   readonly disabled?: boolean;
   readonly placeholder?: string;
@@ -103,13 +103,26 @@ export function LineItemCombobox({
   // input is never showing anything other than `value`.
   const visible = useMemo(() => items.filter((item) => matches(item, value)), [items, value]);
 
-  const createIndex = createVisible ? visible.length : -1;
-  const navCount = visible.length + (createVisible ? 1 : 0);
+  // W-7: text that matches no catalog item gets a first row that keeps it as a plain
+  // one-off description, so "no match" never reads as "this line can't be typed".
+  const oneOffVisible = trimmed !== '' && visible.length === 0;
+  const oneOffOffset = oneOffVisible ? 1 : 0;
+  const createIndex = createVisible ? visible.length + oneOffOffset : -1;
+  const navCount = visible.length + oneOffOffset + (createVisible ? 1 : 0);
   const activeIndexInView =
     activeIndex < 0 || navCount === 0 ? -1 : Math.min(activeIndex, navCount - 1);
+  const onOneOffRow = oneOffVisible && activeIndexInView === 0;
   const onCreateRow = createIndex !== -1 && activeIndexInView === createIndex;
   const activeItem =
-    onCreateRow || activeIndexInView === -1 ? undefined : visible[activeIndexInView];
+    onCreateRow || onOneOffRow || activeIndexInView === -1
+      ? undefined
+      : visible[activeIndexInView - oneOffOffset];
+
+  function keepOneOff(): void {
+    // The typed text already is the description; choosing this row only closes the list.
+    setActiveIndex(-1);
+    setOpen(false);
+  }
 
   function select(item: CatalogItem): void {
     onItemSelect(item);
@@ -155,6 +168,11 @@ export function LineItemCombobox({
         // and when the highlight is a real suggestion the user has not confirmed — only a
         // deliberate Arrow-then-Enter chooses one. This is what keeps a line grid keyboard-savable.
         if (!open) return;
+        if (onOneOffRow) {
+          event.preventDefault();
+          keepOneOff();
+          return;
+        }
         if (onCreateRow) {
           event.preventDefault();
           triggerCreate();
@@ -210,11 +228,13 @@ export function LineItemCombobox({
             aria-activedescendant={
               !open
                 ? undefined
-                : onCreateRow
-                  ? `${optionIdPrefix}-create`
-                  : activeItem !== undefined
-                    ? `${optionIdPrefix}-${activeItem.id}`
-                    : undefined
+                : onOneOffRow
+                  ? `${optionIdPrefix}-oneoff`
+                  : onCreateRow
+                    ? `${optionIdPrefix}-create`
+                    : activeItem !== undefined
+                      ? `${optionIdPrefix}-${activeItem.id}`
+                      : undefined
             }
             disabled={disabled}
             placeholder={placeholder}
@@ -244,7 +264,27 @@ export function LineItemCombobox({
         className="w-[var(--radix-popper-anchor-width)] p-1"
       >
         <ul id={listboxId} role="listbox" className="flex flex-col">
-          {visible.length === 0 && !createVisible && (
+          {oneOffVisible && (
+            <li
+              id={`${optionIdPrefix}-oneoff`}
+              role="option"
+              aria-selected={onOneOffRow}
+              className={cx(
+                'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-base text-text',
+                onOneOffRow && 'bg-surface-hover',
+              )}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                keepOneOff();
+              }}
+              onPointerMove={() => {
+                setActiveIndex(0);
+              }}
+            >
+              <span>Use &ldquo;{trimmed}&rdquo; as a one-off description</span>
+            </li>
+          )}
+          {visible.length === 0 && !createVisible && !oneOffVisible && (
             <li className="px-2 py-1.5 text-sm text-text-subtle">{emptyMessage}</li>
           )}
           {visible.map((item, index) => (
@@ -252,11 +292,11 @@ export function LineItemCombobox({
               key={item.id}
               id={`${optionIdPrefix}-${item.id}`}
               role="option"
-              aria-selected={index === activeIndexInView}
+              aria-selected={index + oneOffOffset === activeIndexInView}
               className={cx(
                 'flex cursor-default items-baseline justify-between gap-2 rounded-sm px-2 py-1.5',
                 'text-base text-text',
-                index === activeIndexInView && 'bg-surface-hover',
+                index + oneOffOffset === activeIndexInView && 'bg-surface-hover',
               )}
               onPointerDown={(event) => {
                 // `onPointerDown` with `preventDefault`, not `onClick`: a click's mousedown
@@ -265,7 +305,7 @@ export function LineItemCombobox({
                 select(item);
               }}
               onPointerMove={() => {
-                setActiveIndex(index);
+                setActiveIndex(index + oneOffOffset);
               }}
             >
               <span>{item.name}</span>
@@ -281,8 +321,8 @@ export function LineItemCombobox({
               aria-selected={onCreateRow}
               className={cx(
                 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5',
-                'text-base text-accent',
-                visible.length > 0 && 'mt-1 border-t border-border pt-2',
+                'text-base text-accent-text',
+                (visible.length > 0 || oneOffVisible) && 'mt-1 border-t border-border pt-2',
                 onCreateRow && 'bg-surface-hover',
               )}
               onPointerDown={(event) => {
@@ -294,7 +334,7 @@ export function LineItemCombobox({
               }}
             >
               <span aria-hidden>+</span>
-              <span>Create &ldquo;{trimmed}&rdquo;</span>
+              <span>Save &ldquo;{trimmed}&rdquo; as a catalog item…</span>
             </li>
           )}
         </ul>

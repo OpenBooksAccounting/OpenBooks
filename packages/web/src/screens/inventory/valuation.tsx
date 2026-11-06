@@ -1,9 +1,18 @@
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router-dom';
 
-import { ErrorBanner, Pill, ResponsiveTable, formatMoney } from '../../components';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Pill,
+  ROW_LINK_ROW_CLASSES,
+  ResponsiveTable,
+  RowLink,
+  formatMoney,
+} from '../../components';
 import { cx } from '../../lib/cx';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { formatDate } from '../../lib/dates';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import { useInventoryValuation } from './queries';
 import type { InventoryValuation, InventoryValuationRow } from './queries';
 
@@ -17,7 +26,11 @@ import type { InventoryValuation, InventoryValuationRow } from './queries';
  * the costing method (D-13's discipline: money is a minor-unit string, arithmetic on it
  * belongs to whoever already validated it).
  */
-export function InventoryStockList(): ReactElement {
+export function InventoryStockList({
+  onCreateItem,
+}: {
+  readonly onCreateItem: () => void;
+}): ReactElement {
   const report = useInventoryValuation(null);
 
   if (report.isPending) {
@@ -39,90 +52,88 @@ export function InventoryStockList(): ReactElement {
     );
   }
 
-  return <InventoryStockTable report={report.data} />;
+  return <InventoryStockTable report={report.data} onCreateItem={onCreateItem} />;
 }
 
-function InventoryStockTable({ report }: { readonly report: InventoryValuation }): ReactElement {
-  const navigate = useNavigate();
+function InventoryStockTable({
+  report,
+  onCreateItem,
+}: {
+  readonly report: InventoryValuation;
+  readonly onCreateItem: () => void;
+}): ReactElement {
+  if (report.rows.length === 0) {
+    return (
+      <EmptyState
+        title="No tracked items yet"
+        body="Create a tracked item to start counting stock."
+        action={
+          <Button variant="primary" onClick={onCreateItem}>
+            New tracked item
+          </Button>
+        }
+      />
+    );
+  }
 
   return (
-    <ResponsiveTable>
-      <table className={TABLE_CLASSES}>
-        <caption className="sr-only">{`Inventory stock as of ${report.asOf}`}</caption>
-        <thead>
-          <tr>
-            <th scope="col" className={TH_CLASSES}>
-              Item
-            </th>
-            <th scope="col" className={TH_CLASSES}>
-              SKU
-            </th>
-            <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
-              On hand
-            </th>
-            <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
-              Unit cost
-            </th>
-            <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
-              Value
-            </th>
-            <th scope="col" className={TH_CLASSES}>
-              <span className="sr-only">Reorder status</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.rows.length === 0 && (
-            <EmptyRow columns={6}>
-              No tracked items yet — create one to start counting stock.
-            </EmptyRow>
-          )}
-          {report.rows.map((row) => (
-            <InventoryStockRow
-              key={row.catalogItemId}
-              row={row}
-              onOpen={() => {
-                void navigate(`/inventory/${row.catalogItemId}`);
-              }}
-            />
-          ))}
-        </tbody>
-        <tfoot>
-          <tr className="border-t-2 border-border-strong">
-            <th scope="row" colSpan={4} className={cx(TD_CLASSES, 'text-right font-semibold')}>
-              Total value
-            </th>
-            <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums font-semibold')}>
-              {formatMoney(report.totalValue)}
-            </td>
-            <td className={TD_CLASSES} />
-          </tr>
-        </tfoot>
-      </table>
-    </ResponsiveTable>
+    <div className="flex flex-col gap-2">
+      <h2 className="text-lg font-semibold text-text">Stock on hand</h2>
+      <ResponsiveTable>
+        <table className={TABLE_CLASSES}>
+          <caption className="sr-only">{`Inventory stock as of ${formatDate(report.asOf)}`}</caption>
+          <thead>
+            <tr>
+              <th scope="col" className={TH_CLASSES}>
+                Item
+              </th>
+              <th scope="col" className={TH_CLASSES}>
+                SKU
+              </th>
+              <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
+                On hand
+              </th>
+              <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
+                Unit cost
+              </th>
+              <th scope="col" className={cx(TH_CLASSES, 'text-right')}>
+                Value
+              </th>
+              <th scope="col" className={TH_CLASSES}>
+                <span className="sr-only">Reorder status</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.rows.map((row) => (
+              <InventoryStockRow key={row.catalogItemId} row={row} />
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-border-strong">
+              <th scope="row" colSpan={4} className={cx(TD_CLASSES, 'text-right font-semibold')}>
+                Total value
+              </th>
+              <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums font-semibold')}>
+                {formatMoney(report.totalValue)}
+              </td>
+              <td className={TD_CLASSES} />
+            </tr>
+          </tfoot>
+        </table>
+      </ResponsiveTable>
+    </div>
   );
 }
 
-function InventoryStockRow({
-  row,
-  onOpen,
-}: {
-  readonly row: InventoryValuationRow;
-  readonly onOpen: () => void;
-}): ReactElement {
+function InventoryStockRow({ row }: { readonly row: InventoryValuationRow }): ReactElement {
   return (
-    <tr>
+    <tr className={ROW_LINK_ROW_CLASSES}>
       <td className={TD_CLASSES}>
-        <button
-          type="button"
-          onClick={onOpen}
-          className="rounded-sm text-left text-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
-        >
-          {row.name}
-        </button>
+        <RowLink to={`/inventory/${row.catalogItemId}`}>{row.name}</RowLink>
       </td>
-      <td className={cx(TD_CLASSES, 'font-mono text-xs text-text-subtle')}>{row.code ?? '—'}</td>
-      <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>{row.onHandQuantity}</td>
+      <td className={cx(TD_CLASSES, 'text-text-muted')}>{row.code ?? '—'}</td>
+      <td className={cx(TD_CLASSES, 'text-right tabular-nums')}>{row.onHandQuantity}</td>
       <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
         {row.unitCost === null ? '—' : formatMoney(row.unitCost)}
       </td>

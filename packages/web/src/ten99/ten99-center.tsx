@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 
-import { Select } from '../components';
+import { PageHeader, Select } from '../components';
 import type { SelectOption } from '../components';
 import { cx } from '../lib/cx';
 import { Ten99RunDetail } from './run-detail';
@@ -67,27 +67,22 @@ function Ten99CenterHome(): ReactElement {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-text">1099 Center</h1>
-          <p className="text-text-muted">
-            Review what contractors were paid in cash this year, then generate and file 1099s.
-          </p>
-        </div>
-
-        <div className="flex-1" />
-
-        <div className="w-32">
-          <Select
-            aria-label="Tax year"
-            value={String(taxYear)}
-            options={taxYearOptions()}
-            onValueChange={(value) => {
-              setTaxYear(Number(value));
-            }}
-          />
-        </div>
-      </div>
+      <PageHeader
+        title="1099 Center"
+        subtitle="Review what contractors were paid in cash this year, then generate and file 1099s."
+        actions={
+          <div className="w-32">
+            <Select
+              aria-label="Tax year"
+              value={String(taxYear)}
+              options={taxYearOptions()}
+              onValueChange={(value) => {
+                setTaxYear(Number(value));
+              }}
+            />
+          </div>
+        }
+      />
 
       <div role="tablist" aria-label="1099 Center" className="flex gap-6 border-b border-border">
         {TABS.map((t) => (
@@ -111,16 +106,23 @@ function Ten99CenterHome(): ReactElement {
         ))}
       </div>
 
-      {tab === 'worksheet' ? <Ten99Worksheet taxYear={taxYear} /> : <Ten99RunsList />}
+      {tab === 'worksheet' ? (
+        <Ten99Worksheet taxYear={taxYear} />
+      ) : (
+        <Ten99RunsList
+          onGoToWorksheet={() => {
+            setTab('worksheet');
+          }}
+        />
+      )}
     </div>
   );
 }
 
 function RunDetailRoute(): ReactElement {
-  const navigate = useNavigate();
   const { runId } = useParams();
 
   if (runId === undefined) return <Navigate to="/ten99" replace />;
 
-  return <Ten99RunDetail runId={runId} onBack={() => void navigate('/ten99')} />;
+  return <Ten99RunDetail runId={runId} />;
 }

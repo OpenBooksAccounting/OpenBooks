@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,50 @@ describe('Ten99Worksheet', () => {
     renderWorksheet();
 
     expect(screen.getByRole('button', { name: 'Generate 1099s' })).toBeDisabled();
+    // The reason is visible text, not a tooltip a touch user can't reach.
+    expect(screen.getByText('No vendor is over the reporting threshold yet.')).toBeInTheDocument();
+  });
+
+  it('derives the threshold hint from the worksheet instead of a hard-coded figure', () => {
+    stubCreate();
+    mocks.useTen99Worksheet.mockReturnValue({
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      data: { taxYear: 2025, thresholdMinor: '60000', rows: [row({})] },
+      error: null,
+      refetch: () => {},
+    });
+
+    renderWorksheet();
+
+    expect(screen.getByText('Leave blank to use the standard $600.00.')).toBeInTheDocument();
+  });
+
+  it('confirms before generating and only creates the run after confirming', async () => {
+    const user = userEvent.setup();
+    const mutate = vi.fn();
+    stubCreate({ mutate });
+    mocks.useTen99Worksheet.mockReturnValue({
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      data: { taxYear: 2025, thresholdMinor: '60000', rows: [row({})] },
+      error: null,
+      refetch: () => {},
+    });
+
+    renderWorksheet();
+
+    await user.click(screen.getByRole('button', { name: 'Generate 1099s' }));
+    expect(mutate).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Generate 1099s for 2025?');
+    expect(dialog).toHaveTextContent("1 vendor is over $600.00. The run can't be changed");
+
+    await user.click(within(dialog).getByRole('button', { name: 'Generate 1099s' }));
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate.mock.calls[0]?.[0]).toMatchObject({ taxYear: 2025 });
   });
 
   it('enables "Generate 1099s" once a vendor is over the threshold', () => {
@@ -189,6 +233,6 @@ describe('Ten99Worksheet', () => {
 
     renderWorksheet();
 
-    expect(screen.getByText(/No 1099-eligible vendor was paid in 2025/)).toBeInTheDocument();
+    expect(screen.getByText('No vendors to report for 2025')).toBeInTheDocument();
   });
 });

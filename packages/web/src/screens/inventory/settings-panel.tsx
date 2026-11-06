@@ -2,10 +2,13 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { newIdempotencyKey } from '../../api';
-import { Button, Combobox, ErrorBanner, Field, FieldLabel } from '../../components';
-import { Notice, SettingsSection } from '../settings/section';
+import { Button, Combobox, ErrorBanner, Field, FieldLabel, useToast } from '../../components';
+import { SettingsSection } from '../settings/section';
 import { useInventoryAccounts, useInventorySettings, useUpdateInventorySettings } from './queries';
 import type { ControlAccounts } from './queries';
+
+/** The anchor a `/inventory#inventory-settings` link opens the panel at. */
+export const SETTINGS_ANCHOR = 'inventory-settings';
 
 /**
  * The org's shrinkage-account nomination (OB-224, D-INV-6) — `fixed-assets/depreciation-
@@ -19,6 +22,7 @@ export function InventorySettingsPanel(): ReactElement {
   const settings = useInventorySettings();
   const reference = useInventoryAccounts();
   const update = useUpdateInventorySettings();
+  const toast = useToast();
 
   // Seeded from the fetched nomination the first time it arrives, then edited freely —
   // `discount-accounts.tsx`'s seeding pattern, applied for the same reason: a settings
@@ -42,8 +46,9 @@ export function InventorySettingsPanel(): ReactElement {
 
   return (
     <SettingsSection
+      id={SETTINGS_ANCHOR}
       title="Inventory settings"
-      description="The account a stock adjustment posts its offsetting entry to — a shrinkage or write-off account. A count or write-off is refused until one is nominated."
+      description="Stock adjustments post their other side to this account, such as shrinkage or write-offs. You can't adjust stock until you choose one."
     >
       {settings.isError && (
         <ErrorBanner
@@ -62,15 +67,11 @@ export function InventorySettingsPanel(): ReactElement {
         />
       )}
       {update.isError && <ErrorBanner error={update.error} />}
-      {update.isSuccess && !dirty && (
-        <Notice tone="success">
-          Saved. This moves future adjustments only — nothing already posted is restated.
-        </Notice>
-      )}
 
       <Field
         className="w-72"
-        hint="Debited by shrinkage, credited by found stock. An expense account."
+        required
+        hint="Account that records lost or found stock. Past adjustments don't change."
       >
         <FieldLabel>Shrinkage account</FieldLabel>
         <Combobox
@@ -85,15 +86,23 @@ export function InventorySettingsPanel(): ReactElement {
       <div>
         <Button
           variant="primary"
-          disabled={!dirty || update.isPending}
+          disabled={!dirty}
           onClick={() => {
-            update.mutate({
-              inventoryShrinkageAccountId: shrinkageAccountId,
-              idempotencyKey: newIdempotencyKey(),
-            });
+            update.mutate(
+              {
+                inventoryShrinkageAccountId: shrinkageAccountId,
+                idempotencyKey: newIdempotencyKey(),
+              },
+              {
+                onSuccess: () => {
+                  toast.success('Inventory settings saved');
+                },
+              },
+            );
           }}
+          loading={update.isPending}
         >
-          {update.isPending ? 'Saving…' : 'Save'}
+          Save
         </Button>
       </div>
     </SettingsSection>

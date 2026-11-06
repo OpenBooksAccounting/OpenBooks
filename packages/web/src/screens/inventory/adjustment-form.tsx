@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react';
 import { useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { presentApiError } from '../../api';
 import {
   Button,
   Combobox,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
@@ -16,7 +18,15 @@ import {
   formatMoney,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
-import { useCreateInventoryAdjustment, useInventoryValuation, useIntentKey } from './queries';
+import { formatDate, todayLocal } from '../../lib/dates';
+import { Notice } from '../settings/section';
+import { SETTINGS_ANCHOR } from './settings-panel';
+import {
+  useCreateInventoryAdjustment,
+  useInventorySettings,
+  useInventoryValuation,
+  useIntentKey,
+} from './queries';
 import type { CreateInventoryAdjustmentRequest, InventoryAdjustment } from './queries';
 
 /**
@@ -39,13 +49,6 @@ import type { CreateInventoryAdjustmentRequest, InventoryAdjustment } from './qu
  * and a second fetch of the same set through the catalog endpoint would be a second source
  * of truth for "what counts as an inventory item" that could drift from the first.
  */
-
-function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${String(now.getFullYear())}-${month}-${day}`;
-}
 
 interface AdjustmentLineState {
   readonly key: string;
@@ -177,11 +180,14 @@ function toCreateRequest(
 export interface StockAdjustmentDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** Called when the user follows the "choose a shrinkage account" link, so the host screen can open its settings panel. */
+  readonly onOpenSettings?: (() => void) | undefined;
 }
 
 export function StockAdjustmentDialog({
   open,
   onOpenChange,
+  onOpenSettings,
 }: StockAdjustmentDialogProps): ReactElement {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -192,20 +198,34 @@ export function StockAdjustmentDialog({
           onClose={() => {
             onOpenChange(false);
           }}
+          onOpenSettings={onOpenSettings}
         />
       )}
     </Dialog>
   );
 }
 
-function StockAdjustmentContent({ onClose }: { readonly onClose: () => void }): ReactElement {
+function StockAdjustmentContent({
+  onClose,
+  onOpenSettings,
+}: {
+  readonly onClose: () => void;
+  readonly onOpenSettings: (() => void) | undefined;
+}): ReactElement {
   const formId = useId();
-  const [adjustmentDate, setAdjustmentDate] = useState<string>(today);
+  const [adjustmentDate, setAdjustmentDate] = useState<string>(todayLocal);
+  const [confirming, setConfirming] = useState(false);
   const [memo, setMemo] = useState('');
   const [lines, setLines] = useState<readonly AdjustmentLineState[]>(() => [blankLine()]);
   const [posted, setPosted] = useState<InventoryAdjustment | null>(null);
 
   const itemsReport = useInventoryValuation(null);
+  const settings = useInventorySettings();
+  // P-18: a count or write-off is refused until a shrinkage account is nominated, so say so
+  // up front and point at the setting instead of letting the user fill the form and hit a
+  // refusal code. Only a loaded `null` counts — loading or failing must not block posting.
+  const shrinkageMissing =
+    settings.data !== undefined && settings.data.inventoryShrinkageAccountId === null;
   const create = useCreateInventoryAdjustment();
   const intentKey = useIntentKey();
 
@@ -253,133 +273,186 @@ function StockAdjustmentContent({ onClose }: { readonly onClose: () => void }): 
   }
 
   function resetForm(): void {
-    setAdjustmentDate(today());
+    setAdjustmentDate(todayLocal());
     setMemo('');
     setLines([blankLine()]);
     setPosted(null);
   }
 
+  const blocked = hasProblems(problems) || shrinkageMissing;
+
   function submit(): void {
-    if (hasProblems(problems) || create.isPending) return;
-    const body = toCreateRequest(adjustmentDate, memo, lines);
-    create.mutate(
-      { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
-      {
-        onSuccess: (adjustment) => {
-          setPosted(adjustment);
-        },
-      },
-    );
+    if (blocked || create.isPending) return;
+    setConfirming(true);
   }
+
+  /**
+   * Posting is irreversible (the books only correct by a further adjustment), so it goes
+   * through `ConfirmDialog` (DS-F3). The server prices the movement and there is no preview
+   * endpoint, so the confirmation states the quantities and says value is at each item's
+   * current average cost, rather than estimating a figure here.
+   */
+  function post(): Promise<unknown> {
+    const body = toCreateRequest(adjustmentDate, memo, lines);
+    return new Promise<InventoryAdjustment>((resolve, reject) => {
+      create.mutate(
+        { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
+        {
+          onSuccess: (adjustment) => {
+            setPosted(adjustment);
+            resolve(adjustment);
+          },
+          onError: reject,
+        },
+      );
+    });
+  }
+
+  const optionLabels = new Map(itemOptions.map((option) => [option.value, option.label]));
+  const sentLines = lines.filter((line) => !isUntouched(line));
+  const confirmSummary = sentLines
+    .map(
+      (line) =>
+        `${optionLabels.get(line.catalogItemId ?? '') ?? 'an item'} (${signed(line.quantityDelta)})`,
+    )
+    .join(', ');
 
   if (posted !== null) {
     return <PostedAdjustment adjustment={posted} onAdjustAgain={resetForm} onDone={onClose} />;
   }
 
   return (
-    <DialogContent
-      title="Adjust stock"
-      description="Each line moves one item's on-hand quantity by a signed amount. The server prices the movement; nothing here estimates it."
-      className="max-w-2xl"
-      footer={
-        <>
-          <DialogClose asChild>
-            <Button disabled={create.isPending}>Cancel</Button>
-          </DialogClose>
-          <Button
-            type="submit"
-            form={formId}
-            variant="primary"
-            disabled={create.isPending || hasProblems(problems)}
-          >
-            {create.isPending ? 'Posting…' : 'Post adjustment'}
-          </Button>
-        </>
-      }
-    >
-      <form
-        id={formId}
-        noValidate
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-      >
-        {error !== undefined && error !== null && <ErrorBanner error={error} />}
-
-        <div className="flex flex-wrap gap-4">
-          <Field className="w-48" error={fieldErrors['adjustmentDate']}>
-            <FieldLabel>Adjustment date</FieldLabel>
-            <TextInput
-              type="date"
-              value={adjustmentDate}
-              disabled={create.isPending}
-              onChange={(event) => {
-                setAdjustmentDate(event.target.value);
-              }}
-            />
-          </Field>
-
-          <Field className="min-w-64 flex-1" error={fieldErrors['memo']} hint="Optional.">
-            <FieldLabel>Memo</FieldLabel>
-            <TextInput
-              value={memo}
-              disabled={create.isPending}
-              placeholder="e.g. Cycle count correction"
-              onChange={(event) => {
-                setMemo(event.target.value);
-              }}
-            />
-          </Field>
-        </div>
-
-        {itemsReport.isError && (
-          <ErrorBanner
-            error={itemsReport.error}
-            onRetry={() => {
-              void itemsReport.refetch();
-            }}
-          />
-        )}
-
-        <div className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-text">Lines</span>
-          {lines.map((line) => (
-            <AdjustmentLineRow
-              key={line.key}
-              line={line}
-              itemOptions={itemOptions}
-              itemsLoading={itemsReport.isPending}
-              disabled={create.isPending}
-              removable={lines.length > 1}
-              error={lineErrorMessage(problems, serverLineErrors, line.key)}
-              onChange={(patch) => {
-                editLine(line.key, patch);
-              }}
-              onRemove={() => {
-                removeLine(line.key);
-              }}
-            />
-          ))}
-          <div>
-            <Button
-              disabled={create.isPending}
-              onClick={() => {
-                setLines((current) => [...current, blankLine()]);
-              }}
-            >
-              Add line
+    <>
+      <DialogContent
+        title="Adjust stock"
+        description="Add or remove stock. Use negative numbers to remove."
+        footer={
+          <>
+            <DialogClose asChild>
+              <Button disabled={create.isPending}>Cancel</Button>
+            </DialogClose>
+            <Button type="submit" form={formId} variant="primary" disabled={blocked}>
+              Post adjustment
             </Button>
-          </div>
-          {problems.noLines && (
-            <FieldError>Add at least one line with an item and a non-zero quantity.</FieldError>
+          </>
+        }
+      >
+        <form
+          id={formId}
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          {error !== undefined && error !== null && <ErrorBanner error={error} />}
+
+          {shrinkageMissing && (
+            <Notice
+              tone="warning"
+              title="Choose a shrinkage account first"
+              actions={
+                <Link
+                  to={`/inventory#${SETTINGS_ANCHOR}`}
+                  onClick={onOpenSettings}
+                  className="text-sm font-medium text-accent-text hover:underline"
+                >
+                  Open inventory settings
+                </Link>
+              }
+            >
+              Stock adjustments post their other side to a shrinkage account, and none is set yet.
+            </Notice>
           )}
-          {fieldErrors['lines'] !== undefined && <FieldError>{fieldErrors['lines']}</FieldError>}
-        </div>
-      </form>
-    </DialogContent>
+
+          <div className="flex flex-wrap gap-4">
+            <Field required className="w-48" error={fieldErrors['adjustmentDate']}>
+              <FieldLabel>Adjustment date</FieldLabel>
+              <TextInput
+                type="date"
+                value={adjustmentDate}
+                disabled={create.isPending}
+                onChange={(event) => {
+                  setAdjustmentDate(event.target.value);
+                }}
+              />
+            </Field>
+
+            <Field className="min-w-64 flex-1" error={fieldErrors['memo']}>
+              <FieldLabel>Memo</FieldLabel>
+              <TextInput
+                value={memo}
+                disabled={create.isPending}
+                placeholder="e.g. Cycle count correction"
+                onChange={(event) => {
+                  setMemo(event.target.value);
+                }}
+              />
+            </Field>
+          </div>
+
+          {itemsReport.isError && (
+            <ErrorBanner
+              error={itemsReport.error}
+              onRetry={() => {
+                void itemsReport.refetch();
+              }}
+            />
+          )}
+
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium text-text">Lines</span>
+            {lines.map((line) => (
+              <AdjustmentLineRow
+                key={line.key}
+                line={line}
+                itemOptions={itemOptions}
+                itemsLoading={itemsReport.isPending}
+                disabled={create.isPending}
+                removable={lines.length > 1}
+                error={lineErrorMessage(problems, serverLineErrors, line.key)}
+                onChange={(patch) => {
+                  editLine(line.key, patch);
+                }}
+                onRemove={() => {
+                  removeLine(line.key);
+                }}
+              />
+            ))}
+            <div>
+              <Button
+                disabled={create.isPending}
+                onClick={() => {
+                  setLines((current) => [...current, blankLine()]);
+                }}
+              >
+                Add line
+              </Button>
+            </div>
+            {problems.noLines && (
+              <FieldError>Add at least one line with an item and a non-zero quantity.</FieldError>
+            )}
+            {fieldErrors['lines'] !== undefined && <FieldError>{fieldErrors['lines']}</FieldError>}
+          </div>
+        </form>
+      </DialogContent>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Post this adjustment?"
+        consequence={`This changes on-hand stock for ${confirmSummary}, valued at each item's current average cost, and posts the matching entry to your books. You can't edit it afterwards.`}
+        confirmLabel="Post adjustment"
+        onConfirm={post}
+      />
+    </>
   );
+}
+
+/** A quantity as the user typed it, with an explicit sign so "+5" and "-3" read as changes. */
+function signed(quantity: string): string {
+  const trimmed = quantity.trim();
+  return trimmed.startsWith('-') || trimmed.startsWith('+') ? trimmed : `+${trimmed}`;
 }
 
 function AdjustmentLineRow({
@@ -417,7 +490,7 @@ function AdjustmentLineRow({
             }}
           />
         </div>
-        <div className="w-32">
+        <Field className="w-32">
           <TextInput
             aria-label="Quantity change"
             inputMode="decimal"
@@ -427,13 +500,14 @@ function AdjustmentLineRow({
             onChange={(event) => {
               onChange({ quantityDelta: event.target.value });
             }}
-            className="text-right font-mono tabular-nums"
+            className="text-right tabular-nums"
           />
-        </div>
+        </Field>
         <Button
           size="sm"
           variant="ghost"
           aria-label="Remove line"
+          title="Remove line"
           disabled={disabled || !removable}
           onClick={onRemove}
         >
@@ -457,8 +531,7 @@ function PostedAdjustment({
   return (
     <DialogContent
       title="Stock adjustment posted"
-      description={`Dated ${adjustment.adjustmentDate}. Each line's value is the server's cost for the quantity moved.`}
-      className="max-w-2xl"
+      description={`Dated ${formatDate(adjustment.adjustmentDate)}. Values are at each item's average cost.`}
       footer={
         <>
           <Button onClick={onAdjustAgain}>Post another</Button>
@@ -476,7 +549,7 @@ function PostedAdjustment({
               className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-2"
             >
               <span className="text-text">{line.name}</span>
-              <span className="font-mono tabular-nums text-text-muted">{line.quantityDelta}</span>
+              <span className="tabular-nums text-text-muted">{line.quantityDelta}</span>
               <span className="font-mono tabular-nums text-text">
                 {formatMoney(line.valueDelta)}
               </span>

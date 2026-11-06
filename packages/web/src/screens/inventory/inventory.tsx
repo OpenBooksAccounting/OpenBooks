@@ -1,11 +1,12 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 
-import { Button } from '../../components';
+import { Button, PageHeader } from '../../components';
 import { StockAdjustmentDialog } from './adjustment-form';
 import { ItemFormDialog } from './item-form';
 import { ReorderAlertsView } from './reorder';
-import { InventorySettingsPanel } from './settings-panel';
+import { InventorySettingsPanel, SETTINGS_ANCHOR } from './settings-panel';
 import { InventoryStockList } from './valuation';
 
 /**
@@ -20,42 +21,47 @@ import { InventoryStockList } from './valuation';
  * compete with the stock list and alerts for the first screenful.
  */
 export function InventoryScreen(): ReactElement {
+  const { hash } = useLocation();
   const [adjusting, setAdjusting] = useState(false);
   const [creatingItem, setCreatingItem] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  // A `#inventory-settings` link (the stock-adjustment dialog's, when no shrinkage account
+  // is set) lands with the panel already open.
+  const [showSettings, setShowSettings] = useState(hash === `#${SETTINGS_ANCHOR}`);
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Inventory</h1>
-          <p className="max-w-form text-text-muted">
-            On-hand quantity and value by item, the items that have fallen to or below their reorder
-            point, and each item's own movement history.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            onClick={() => {
-              setCreatingItem(true);
-            }}
-          >
-            New tracked item
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              setAdjusting(true);
-            }}
-          >
-            Adjust stock
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Inventory"
+        subtitle="On hand and value by item, plus items to reorder."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setCreatingItem(true);
+              }}
+            >
+              New tracked item
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setAdjusting(true);
+              }}
+            >
+              Adjust stock
+            </Button>
+          </>
+        }
+      />
 
       <ReorderAlertsView />
 
-      <InventoryStockList />
+      <InventoryStockList
+        onCreateItem={() => {
+          setCreatingItem(true);
+        }}
+      />
 
       <div className="flex flex-col gap-3">
         <Button
@@ -81,6 +87,10 @@ export function InventoryScreen(): ReactElement {
         open={adjusting}
         onOpenChange={(open) => {
           setAdjusting(open);
+        }}
+        onOpenSettings={() => {
+          setAdjusting(false);
+          setShowSettings(true);
         }}
       />
     </div>

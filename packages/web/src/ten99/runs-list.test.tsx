@@ -11,7 +11,7 @@ import { Ten99RunsList } from './runs-list';
  * The Runs tab (OB-228 Wave-1 Stream D). `./queries` mocked at the hook boundary, the
  * `customer-statements.test.tsx` seam. What is worth asserting: the status pill reads the
  * server's `status` rather than deriving one, the form count pluralises, and clicking a
- * run's year navigates to its detail route (`/ten99/runs/:runId` — this stream's expected
+ * run's year (the whole row is the link) navigates to its detail route (`/ten99/runs/:runId` — this stream's expected
  * mount, per `ten99-center.tsx`'s header comment).
  */
 
@@ -56,7 +56,7 @@ describe('Ten99RunsList', () => {
 
     renderList();
 
-    expect(screen.getByText(/No 1099 filing run has been generated yet/)).toBeInTheDocument();
+    expect(screen.getByText('No 1099s generated yet')).toBeInTheDocument();
   });
 
   it("renders the run's status pill, tax year and pluralised form count", () => {
@@ -85,7 +85,7 @@ describe('Ten99RunsList', () => {
 
     renderList();
 
-    await user.click(screen.getByRole('button', { name: '2025' }));
+    await user.click(screen.getByRole('link', { name: '2025' }));
     expect(screen.getByText('Run detail page')).toBeInTheDocument();
   });
 });

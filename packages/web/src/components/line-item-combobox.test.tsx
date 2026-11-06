@@ -160,9 +160,45 @@ describe('LineItemCombobox — the create row', () => {
     render(<Harness onCreate={onCreate} />);
 
     await user.type(combobox(), 'New widget');
-    await user.click(screen.getByRole('option', { name: 'Create “New widget”' }));
+    await user.click(screen.getByRole('option', { name: 'Save “New widget” as a catalog item…' }));
 
     expect(onCreate).toHaveBeenCalledExactlyOnceWith('New widget');
+  });
+
+  it('offers a one-off description first when the text matches no item, and keeps the text', async () => {
+    const user = userEvent.setup();
+    const onItemSelect = vi.fn();
+    const onCreate = vi.fn();
+    render(<Harness onItemSelect={onItemSelect} onCreate={onCreate} />);
+
+    await user.type(combobox(), 'Zzz special');
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toHaveTextContent('Use “Zzz special” as a one-off description');
+    expect(options[1]).toHaveTextContent('Save “Zzz special” as a catalog item…');
+
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(combobox()).toHaveValue('Zzz special');
+    expect(onItemSelect).not.toHaveBeenCalled();
+    expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('keyboard: the second row after a no-match is the create action', async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn<(typed: string) => void>();
+    render(<Harness onCreate={onCreate} />);
+
+    await user.type(combobox(), 'Zzz');
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(onCreate).toHaveBeenCalledExactlyOnceWith('Zzz');
+  });
+
+  it('shows no one-off row when the text matches a catalog item', async () => {
+    const user = userEvent.setup();
+    render(<Harness onCreate={vi.fn()} />);
+
+    await user.type(combobox(), 'Consult');
+    expect(screen.queryByRole('option', { name: /one-off/ })).not.toBeInTheDocument();
   });
 
   it('offers no create row until something has been typed', async () => {

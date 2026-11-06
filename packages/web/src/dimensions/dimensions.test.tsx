@@ -1,9 +1,15 @@
-import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DimensionAxis, DimensionValue } from './axes';
 import { valueOnAxis, withAxisValue } from './axes';
 import { LineDimensionFields } from './line-dimensions';
+
+function render(ui: ReactElement): ReturnType<typeof rtlRender> {
+  return rtlRender(ui, { wrapper: MemoryRouter });
+}
 
 const TIMESTAMP = '2026-07-01T00:00:00.000Z';
 
@@ -94,8 +100,12 @@ describe('LineDimensionFields', () => {
     );
     expect(screen.queryByLabelText('OLD axis, line 1')).not.toBeInTheDocument();
     expect(
-      screen.getByText('This organization has no reporting dimensions yet.'),
+      screen.getByText(/Dimensions let you tag lines by project, location or class/),
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Set them up in Settings' })).toHaveAttribute(
+      'href',
+      '/settings#dimensions',
+    );
 
     rerender(
       <LineDimensionFields
