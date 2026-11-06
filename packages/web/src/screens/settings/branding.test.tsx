@@ -29,7 +29,7 @@ const BRANDING = {
   phone: null,
   website: null,
   taxNumber: null,
-  logoStorageKey: null,
+  logoStorageKey: null as string | null,
   // eslint-disable-next-line openbooks/no-raw-color -- fixture: a hex color value, not a UI style literal
   brandColor: '#1a1a1a',
   invoiceFooter: null,
