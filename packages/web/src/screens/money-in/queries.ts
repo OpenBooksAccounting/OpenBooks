@@ -62,6 +62,7 @@ export const moneyInKeys = {
     [ROOT, 'open-documents', direction, contactId] as const,
   openDocumentsScope: [ROOT, 'open-documents'] as const,
   contacts: [ROOT, 'contacts'] as const,
+  contactNames: [ROOT, 'contact-names'] as const,
   accounts: [ROOT, 'accounts'] as const,
   discountSuggestion: (targetId: string, asOfDate: string) =>
     [ROOT, 'discount-suggestion', targetId, asOfDate] as const,
@@ -361,6 +362,35 @@ export function useContactOptions(): readonly Contact[] {
   });
 
   return query.data ?? [];
+}
+
+/**
+ * Every contact, inactive ones included, as an id-to-name lookup for list rows. The picker
+ * list above is active-only, and a payment from a since-deactivated customer must still
+ * show a name rather than "Unknown contact" (DS-D5).
+ */
+export function useContactNames(): ReadonlyMap<string, string> {
+  const query = useQuery({
+    queryKey: moneyInKeys.contactNames,
+    queryFn: async (): Promise<ReadonlyMap<string, string>> => {
+      const names = new Map<string, string>();
+      let cursor: string | undefined;
+      for (;;) {
+        const page = unwrap(
+          await api.GET('/v1/contacts', {
+            params: {
+              query: { limit: PICKER_PAGE_LIMIT, ...(cursor === undefined ? {} : { cursor }) },
+            },
+          }),
+        );
+        for (const contact of page.items) names.set(contact.id, contact.displayName);
+        if (page.nextCursor === null) return names;
+        cursor = page.nextCursor;
+      }
+    },
+  });
+
+  return query.data ?? new Map<string, string>();
 }
 
 /**

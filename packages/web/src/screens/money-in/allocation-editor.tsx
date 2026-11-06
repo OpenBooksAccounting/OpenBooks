@@ -1,8 +1,17 @@
 import type { ReactElement } from 'react';
 
 import { Button, ErrorBanner, MoneyInput, ResponsiveTable, formatMoney } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
-import { Amount, exceeds, isZeroAmount, subtractMinorUnits, sumMinorUnits } from './amounts';
+import {
+  Amount,
+  compareMinorUnits,
+  exceeds,
+  isPositiveAmount,
+  isZeroAmount,
+  subtractMinorUnits,
+  sumMinorUnits,
+} from './amounts';
 import type { OpenDocument } from './queries';
 import {
   DOCUMENT_OVER_ALLOCATED,
@@ -109,6 +118,19 @@ export interface AllocationEditorProps {
    * eligible for on arrival.
    */
   readonly asOfDate: string;
+  /** Who keeps any money left over, named in the footer ("$X will be kept as credit for …"). */
+  readonly creditFor?: string | undefined;
+}
+
+/**
+ * What ticking a row applies: the document in full, or whatever the payment has left when
+ * that is less (never more than the document owes, never zero while money remains).
+ */
+export function amountForTick(document: OpenDocument, available: string, applied: string): string {
+  const left = subtractMinorUnits(available, applied);
+  return isPositiveAmount(left) && compareMinorUnits(left, document.outstanding) < 0
+    ? left
+    : document.outstanding;
 }
 
 export function AllocationEditor({
@@ -119,6 +141,7 @@ export function AllocationEditor({
   isPending,
   emptyMessage,
   asOfDate,
+  creditFor,
 }: AllocationEditorProps): ReactElement {
   const applied = draftedTotal(drafts);
   const remainder = subtractMinorUnits(available, applied);
@@ -142,14 +165,15 @@ export function AllocationEditor({
               className="flex flex-col gap-2 rounded-md border border-border p-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-sm text-text">{document.number}</span>
+                <span className="text-sm text-text">{document.number}</span>
                 <Amount value={document.outstanding} />
               </div>
-              <div className="text-xs text-text-muted">Due {document.dueDate}</div>
+              <div className="text-sm text-text-muted">Due {formatDate(document.dueDate)}</div>
               <ApplyControls
                 document={document}
                 drafts={drafts}
                 isPending={isPending}
+                available={available}
                 onChange={onChange}
               />
               <DocumentNotices document={document} drafts={drafts} asOfDate={asOfDate} />
@@ -162,6 +186,9 @@ export function AllocationEditor({
             <caption className="sr-only">Open documents this payment can settle</caption>
             <thead>
               <tr className="border-b border-border text-left text-sm text-text-muted">
+                <th scope="col" className="w-8 py-1 pr-2 font-medium">
+                  <span className="sr-only">Apply</span>
+                </th>
                 <th scope="col" className="py-1 pr-3 font-medium">
                   Document
                 </th>
@@ -172,16 +199,25 @@ export function AllocationEditor({
                   Outstanding
                 </th>
                 <th scope="col" className="py-1 text-right font-medium">
-                  Apply
+                  Amount to apply
                 </th>
               </tr>
             </thead>
             <tbody>
               {documents.map((document) => (
                 <tr key={document.id} className="border-b border-border align-top">
-                  <td className="py-1 pr-3 font-mono text-sm text-text">{document.number}</td>
-                  <td className="py-1 pr-3 font-mono text-sm text-text-muted">
-                    {document.dueDate}
+                  <td className="py-1 pr-2">
+                    <TickBox
+                      document={document}
+                      drafts={drafts}
+                      isPending={isPending}
+                      available={available}
+                      onChange={onChange}
+                    />
+                  </td>
+                  <td className="py-1 pr-3 text-sm text-text">{document.number}</td>
+                  <td className="py-1 pr-3 text-sm text-text-muted">
+                    {formatDate(document.dueDate)}
                   </td>
                   <td className="py-1 pr-3 text-right">
                     <Amount value={document.outstanding} />
@@ -191,7 +227,9 @@ export function AllocationEditor({
                       document={document}
                       drafts={drafts}
                       isPending={isPending}
+                      available={available}
                       onChange={onChange}
+                      showTick={false}
                     />
                     <DocumentNotices document={document} drafts={drafts} asOfDate={asOfDate} />
                   </td>
@@ -202,38 +240,81 @@ export function AllocationEditor({
         </ResponsiveTable>
       )}
 
-      <AllocationFooter applied={applied} available={available} remainder={remainder} />
+      <AllocationFooter
+        applied={applied}
+        available={available}
+        remainder={remainder}
+        creditFor={creditFor}
+      />
     </div>
   );
 }
 
-/** The "In full" shortcut and the amount input for one document — shared by row and card. */
-function ApplyControls({
+/** The tick that applies a document, shared by the table row and the card. */
+function TickBox({
   document,
   drafts,
   isPending,
+  available,
   onChange,
 }: {
   readonly document: OpenDocument;
   readonly drafts: readonly AllocationDraft[];
   readonly isPending: boolean;
+  readonly available: string;
   readonly onChange: (drafts: readonly AllocationDraft[]) => void;
 }): ReactElement {
   const draft = draftFor(drafts, document.id);
 
   return (
-    <div className="flex items-center justify-end gap-1">
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={isPending}
-        aria-label={`Apply the full ${document.number} outstanding`}
-        onClick={() => {
-          onChange(withDraft(drafts, document.id, document.outstanding));
-        }}
-      >
-        In full
-      </Button>
+    <input
+      type="checkbox"
+      className="size-4 rounded-sm border border-control accent-accent"
+      aria-label={`Apply to ${document.number}`}
+      checked={draft !== undefined}
+      disabled={isPending}
+      onChange={(event) => {
+        onChange(
+          withDraft(
+            drafts,
+            document.id,
+            event.target.checked ? amountForTick(document, available, draftedTotal(drafts)) : null,
+          ),
+        );
+      }}
+    />
+  );
+}
+
+/** The amount input for one document (and, on a card, its tick) — shared by row and card. */
+function ApplyControls({
+  document,
+  drafts,
+  isPending,
+  available,
+  onChange,
+  showTick = true,
+}: {
+  readonly document: OpenDocument;
+  readonly drafts: readonly AllocationDraft[];
+  readonly isPending: boolean;
+  readonly available: string;
+  readonly onChange: (drafts: readonly AllocationDraft[]) => void;
+  readonly showTick?: boolean;
+}): ReactElement {
+  const draft = draftFor(drafts, document.id);
+
+  return (
+    <div className="flex items-center justify-end gap-2">
+      {showTick && (
+        <TickBox
+          document={document}
+          drafts={drafts}
+          isPending={isPending}
+          available={available}
+          onChange={onChange}
+        />
+      )}
       <MoneyInput
         className="w-32"
         aria-label={`Amount to apply to ${document.number}`}
@@ -263,9 +344,8 @@ function DocumentNotices({
   return (
     <>
       {over && (
-        <p className="pt-1 text-right text-xs text-warning-text">
-          More than the <Amount value={document.outstanding} /> outstanding. The server refuses an
-          over-allocated document; over-paying is fine and lands as credit.
+        <p className="pt-1 text-right text-sm text-warning-text">
+          More than the <Amount value={document.outstanding} /> this document still owes.
         </p>
       )}
       {document.targetType === 'invoice' && (
@@ -307,47 +387,47 @@ function DiscountHint({
   if (suggestion.data === null || suggestion.data === undefined) return null;
 
   return (
-    <p className="pt-1 text-right text-xs text-accent">
+    <p className="pt-1 text-right text-sm text-accent-text">
       Eligible for an early-pay discount of{' '}
       <span className="font-mono tabular-nums">
         {formatMoney(suggestion.data.discountAmountMinor)}
       </span>{' '}
-      if settled by {suggestion.data.deadline}.
+      if settled by {formatDate(suggestion.data.deadline)}.
     </p>
   );
 }
 
 /**
- * What the batch comes to, and what is left over — stated as a fact and not as a fault.
- *
- * D-37: "an unallocated remainder is a credit balance on the contact, applicable later".
- * A remainder is the ordinary outcome of a deposit that arrives before anyone has decided
- * what it settles, so this line reads as an account of where the money is.
+ * What the batch comes to, and what is left over, stated as a fact and not as a fault. An
+ * unapplied remainder is credit for the contact (D-37), so it is worded as money kept for
+ * them rather than as an error.
  */
 function AllocationFooter({
   applied,
   available,
   remainder,
+  creditFor,
 }: {
   readonly applied: string;
   readonly available: string;
   readonly remainder: string;
+  readonly creditFor: string | undefined;
 }): ReactElement {
   const overSource = exceeds(applied, available);
 
   return (
     <p className="text-sm text-text-muted">
-      Applying <Amount value={applied} /> of the <Amount value={available} /> this payment has left.{' '}
+      Applying <Amount value={applied} /> of <Amount value={available} />.{' '}
       {overSource ? (
         <span className="text-warning-text">
-          That is more than the payment holds. A payment can settle only what it was for — recording
-          more money is what makes more available.
+          That is more than this payment covers. Reduce an amount or enter a larger payment.
         </span>
       ) : isZeroAmount(remainder) ? (
         <span>Nothing is left over.</span>
       ) : (
         <span>
-          <Amount value={remainder} /> stays as credit on the contact, applicable to anything later.
+          <Amount value={remainder} /> will be kept as credit
+          {creditFor === undefined ? '' : ` for ${creditFor}`}.
         </span>
       )}
     </p>
@@ -395,12 +475,8 @@ export function AllocationRefusal({
 
     return (
       <RefusalPanel
-        title="One document was asked to settle more than it owes"
-        message={
-          'Allocations against one document may not exceed it — that would be a claim it was ' +
-          'settled twice. Over-paying is not the same thing and is allowed: apply what each ' +
-          'document owes and the rest stays as credit on the contact.'
-        }
+        title="An amount is more than the document owes"
+        message="Apply no more than a document owes. Anything left over is kept as credit."
         actions={
           <>
             {offenders.length > 0 && (
@@ -416,7 +492,7 @@ export function AllocationRefusal({
           <ul className="flex flex-col gap-1" aria-label="Documents asked for too much">
             {offenders.map(({ document, asked }) => (
               <li key={document.id} className="text-sm text-text-muted">
-                <span className="font-mono text-text">{document.number}</span> has{' '}
+                <span className="text-text">{document.number}</span> has{' '}
                 <Amount value={document.outstanding} /> outstanding and was asked for{' '}
                 <Amount value={asked} />.
               </li>
@@ -430,12 +506,8 @@ export function AllocationRefusal({
   if (token === SOURCE_OVER_ALLOCATED) {
     return (
       <RefusalPanel
-        title="This payment has less left than the batch asks for"
-        message={
-          'A payment can settle only what it was for; applying more would clear a balance the ' +
-          'ledger never received. Recording more money, or a further credit note, is what makes ' +
-          'more available.'
-        }
+        title="This payment does not cover these amounts"
+        message="Reduce an amount, or record a larger payment first."
         actions={<Button onClick={onDismiss}>Back to the amounts</Button>}
       >
         <p className="text-sm text-text-muted">

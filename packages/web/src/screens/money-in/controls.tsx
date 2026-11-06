@@ -20,20 +20,27 @@ export function DateField({
   value,
   hint,
   error,
+  required,
   onChange,
   className,
 }: {
   readonly label: string;
   readonly value: string;
+  readonly required?: boolean | undefined;
   readonly hint?: string | undefined;
   readonly error?: string | undefined;
   readonly onChange: (value: string) => void;
   readonly className?: string | undefined;
 }): ReactElement {
   return (
-    <Field {...(hint === undefined ? {} : { hint })} {...(error === undefined ? {} : { error })}>
+    <Field
+      {...(hint === undefined ? {} : { hint })}
+      {...(error === undefined ? {} : { error })}
+      {...(required === true ? { required: true } : {})}
+      {...(className === undefined ? {} : { className })}
+    >
       <FieldLabel>{label}</FieldLabel>
-      <DateControl value={value} onChange={onChange} className={className} />
+      <DateControl value={value} onChange={onChange} />
     </Field>
   );
 }
@@ -41,11 +48,9 @@ export function DateField({
 function DateControl({
   value,
   onChange,
-  className,
 }: {
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly className?: string | undefined;
 }): ReactElement {
   const control = useFieldControl();
   return (
@@ -56,7 +61,7 @@ function DateControl({
       onChange={(event) => {
         onChange(event.target.value);
       }}
-      className={cx(CONTROL_CLASSES, 'border-border font-mono tabular-nums', className)}
+      className={cx(CONTROL_CLASSES, 'tabular-nums')}
     />
   );
 }
@@ -95,7 +100,7 @@ function CheckboxControl({
       {...control}
       type="checkbox"
       checked={checked}
-      className="size-4 rounded-sm border border-border accent-accent"
+      className="size-4 rounded-sm border border-control accent-accent"
       onChange={(event) => {
         onCheckedChange(event.target.checked);
       }}

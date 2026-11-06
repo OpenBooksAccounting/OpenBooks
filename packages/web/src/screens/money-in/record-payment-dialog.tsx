@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 import { presentApiError } from '../../api';
 import { ContactFormDialog } from '../contacts/contact-form';
@@ -16,12 +16,14 @@ import {
   MoneyInput,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
-import { AllocationEditor, AllocationRefusal, reduceToOutstanding } from './allocation-editor';
+import { todayLocal } from '../../lib/dates';
+import { AllocationEditor, AllocationRefusal, draftFor } from './allocation-editor';
 import type { AllocationDraft } from './allocation-editor';
-import { todayCalendarDate } from './amounts';
+import { isPositiveAmount } from './amounts';
 import { DateField } from './controls';
-import type { CreatePaymentRequest, PaymentDirection } from './queries';
+import type { CreatePaymentRequest, OpenDocument, PaymentDirection } from './queries';
 import {
   moneyInKeys,
   useContactOptions,
@@ -32,51 +34,53 @@ import {
 } from './queries';
 
 /**
- * Recording a payment (OB-070; ROADMAP D-37).
+ * Recording a payment (OB-070, OB-270; ROADMAP D-37, D-UX-11).
  *
- * ## The form does not ask what the money settles
+ * A payment is money that moved; an allocation is a separate statement about what it
+ * settles, and the two need not match (D-37). Nothing here requires an invoice, and what is
+ * left over is credit for the contact, never an error.
  *
- * That is the decision this dialog exists to make legible. A payment is an amount of money
- * that moved; an allocation is a separate statement about what it settles, and nothing
- * requires the two to be equal at the moment the money is recorded. So the required fields
- * are the ones that describe the movement — who, when, how much, through which account —
- * and the document picker is closed by default, below them, behind a heading that says
- * applying is optional.
+ * ## The apply section is open, not optional (D-UX-11)
  *
- * This is not a convenience. A deposit arriving before anyone has decided what it settles is
- * the *common* case, along with a customer who rounds up and a transfer that pays three
- * invoices. A form that required an invoice would make all three unrecordable, and the
- * workaround people reach for — a suspense journal posted by hand — is exactly the
- * un-auditable move the subledger exists to replace. What is left over is not an error and
- * is never reported as one: it is a credit balance on the contact, applicable later.
+ * Once a contact is chosen their open documents are listed and, up to the amount entered,
+ * ticked oldest-first. Opened from an invoice or bill (`initial.allocateTo`) that one
+ * document comes first and the amount is pre-filled to what it still owes. Untick a row, or
+ * type a different amount, and the rest follows; any remainder is stated as credit.
  *
- * ## Applying in the same call, when the user does know
- *
- * `POST /v1/payments` takes `allocations`, so the ordinary case — one payment settling one
- * invoice — stays a single idempotent write. Two calls would leave a window in which the
- * money is recorded and unapplied, and a client that failed between them would have created
- * the orphan credit that makes people distrust the feature. The batch is still
- * all-or-nothing: over-allocating any target refuses the request and the payment is not
- * recorded either, which is why the refusal below offers a repair rather than a retry.
+ * Applying happens in the same `POST /v1/payments` as recording, so the payment and what it
+ * settles succeed or fail together: no window with the money recorded and unapplied.
  */
+
+/**
+ * The contract other screens open this dialog with (D-UX-11). `direction` is fixed by the
+ * caller; `contactId` pre-selects the contact; `allocateTo` pre-selects one of that
+ * contact's open documents for its outstanding amount and pre-fills the amount field.
+ * Passing `allocateTo` or `contactId` hides the Direction field, since the caller has
+ * already decided which side of the books this is.
+ */
+export interface RecordPaymentInitial {
+  readonly direction: PaymentDirection;
+  readonly contactId?: string;
+  readonly allocateTo?: { readonly documentId: string };
+}
 
 export interface RecordPaymentDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   /** The recorded payment's id, so the screen can open it and show the credit it created. */
   readonly onRecorded: (paymentId: string) => void;
+  readonly initial?: RecordPaymentInitial;
 }
 
 const DIRECTION_OPTIONS = [
-  { value: 'received', label: 'Received — money in, settles invoices' },
-  { value: 'made', label: 'Made — money out, settles bills' },
+  { value: 'received', label: 'Received (from a customer)' },
+  { value: 'made', label: 'Made (to a vendor)' },
 ];
 
 interface FormValues {
   direction: PaymentDirection;
   contactId: string | null;
   date: string;
-  amount: string | null;
   accountId: string | null;
   reference: string;
   memo: string;
@@ -86,6 +90,7 @@ export function RecordPaymentDialog({
   open,
   onOpenChange,
   onRecorded,
+  initial,
 }: RecordPaymentDialogProps): ReactElement {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -93,6 +98,7 @@ export function RecordPaymentDialog({
           rather than from whatever the last one was abandoned holding. */}
       {open && (
         <RecordPaymentForm
+          initial={initial}
           onRecorded={(paymentId) => {
             onOpenChange(false);
             onRecorded(paymentId);
@@ -103,52 +109,153 @@ export function RecordPaymentDialog({
   );
 }
 
+/**
+ * Oldest first by due date, then issue date; the document the caller asked for goes first
+ * so the money reaches it before anything older.
+ */
+function inApplyOrder(
+  documents: readonly OpenDocument[],
+  firstId: string | undefined,
+): readonly OpenDocument[] {
+  return [...documents].sort((a, b) => {
+    if (a.id === firstId) return -1;
+    if (b.id === firstId) return 1;
+    return (
+      a.dueDate.localeCompare(b.dueDate) ||
+      a.issueDate.localeCompare(b.issueDate) ||
+      a.number.localeCompare(b.number)
+    );
+  });
+}
+
+/**
+ * What the form applies, derived from the amount, the open documents, which ones the user
+ * unticked and which amounts they typed. Derived rather than stored so changing the amount
+ * re-spreads it without an effect, and so an untouched form is always "oldest first, up to
+ * the amount".
+ */
+function deriveDrafts(
+  ordered: readonly OpenDocument[],
+  amount: string | null,
+  excluded: ReadonlySet<string>,
+  overrides: Readonly<Record<string, string>>,
+): readonly AllocationDraft[] {
+  let remaining = amount === null ? 0n : BigInt(amount);
+  const drafts: AllocationDraft[] = [];
+
+  for (const document of ordered) {
+    if (excluded.has(document.id)) continue;
+
+    const typed = overrides[document.id];
+    if (typed !== undefined) {
+      drafts.push({ documentId: document.id, amount: typed });
+      remaining = remaining > BigInt(typed) ? remaining - BigInt(typed) : 0n;
+      continue;
+    }
+
+    if (remaining <= 0n) continue;
+    const owed = BigInt(document.outstanding);
+    const take = owed < remaining ? owed : remaining;
+    if (take <= 0n) continue;
+    drafts.push({ documentId: document.id, amount: take.toString() });
+    remaining -= take;
+  }
+
+  return drafts;
+}
+
 function RecordPaymentForm({
+  initial,
   onRecorded,
 }: {
+  readonly initial: RecordPaymentInitial | undefined;
   readonly onRecorded: (paymentId: string) => void;
 }): ReactElement {
   const formId = useId();
+  const toast = useToast();
   const [values, setValues] = useState<FormValues>({
-    direction: 'received',
-    contactId: null,
-    date: todayCalendarDate(),
-    amount: null,
+    direction: initial?.direction ?? 'received',
+    contactId: initial?.contactId ?? null,
+    date: todayLocal(),
     accountId: null,
     reference: '',
     memo: '',
   });
-  const [applying, setApplying] = useState(false);
-  const [drafts, setDrafts] = useState<readonly AllocationDraft[]>([]);
+  // `undefined` means the user has not touched the amount, so a pre-selected document's
+  // outstanding amount shows through; `null` is a field they emptied.
+  const [typedAmount, setTypedAmount] = useState<string | null | undefined>(undefined);
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const [overrides, setOverrides] = useState<Readonly<Record<string, string>>>({});
   // Inline contact creation from the picker: the typed name, or null when the form is shut.
   const [newContactName, setNewContactName] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
   const contacts = useContactOptions();
   const accounts = useMoneyAccountOptions();
-  const openDocuments = useOpenDocuments(values.direction, applying ? values.contactId : null);
+  const openDocuments = useOpenDocuments(values.direction, values.contactId);
   const record = useRecordPayment();
   const intentKey = useIntentKey();
 
-  // Which side the money is on decides what a new contact is: a received payment settles a
-  // customer's invoices, a made one a vendor's bills. Pre-marking the role means "New …"
-  // reads right and the contact lands where the next document will look for it.
-  const createsCustomer = values.direction === 'received';
+  const received = values.direction === 'received';
+  const party = received ? 'customer' : 'vendor';
+  const documentNoun = received ? 'invoices' : 'bills';
+  const lockDirection = initial?.allocateTo !== undefined || initial?.contactId !== undefined;
+  const allocateToId = initial?.allocateTo?.documentId;
 
-  const documents = openDocuments.data ?? [];
+  const documents = useMemo(() => openDocuments.data ?? [], [openDocuments.data]);
+  const ordered = useMemo(() => inApplyOrder(documents, allocateToId), [documents, allocateToId]);
+  const target =
+    allocateToId === undefined
+      ? undefined
+      : documents.find((candidate) => candidate.id === allocateToId);
+  const amount = typedAmount !== undefined ? typedAmount : (target?.outstanding ?? null);
+  const drafts = useMemo(
+    () => deriveDrafts(ordered, amount, excluded, overrides),
+    [ordered, amount, excluded, overrides],
+  );
+
+  const contactName =
+    contacts.find((contact) => contact.id === values.contactId)?.displayName ?? 'this contact';
   const fieldErrors = presentApiError(record.error).fieldErrors;
   const complete =
     values.contactId !== null &&
     values.accountId !== null &&
-    values.amount !== null &&
+    amount !== null &&
+    isPositiveAmount(amount) &&
     values.date !== '';
 
   function set<K extends keyof FormValues>(field: K, value: FormValues[K]): void {
     setValues((current) => ({ ...current, [field]: value }));
   }
 
+  function resetApplication(): void {
+    setExcluded(new Set());
+    setOverrides({});
+  }
+
+  /** Turns the editor's new draft list into the untick/typed-amount model it derives from. */
+  function applyEditorChange(next: readonly AllocationDraft[]): void {
+    const nextExcluded = new Set(excluded);
+    const nextOverrides = { ...overrides };
+
+    for (const document of documents) {
+      const before = draftFor(drafts, document.id);
+      const after = draftFor(next, document.id);
+      if (before !== undefined && after === undefined) {
+        nextExcluded.add(document.id);
+        delete nextOverrides[document.id];
+      } else if (after !== undefined && after.amount !== before?.amount) {
+        nextExcluded.delete(document.id);
+        nextOverrides[document.id] = after.amount;
+      }
+    }
+
+    setExcluded(nextExcluded);
+    setOverrides(nextOverrides);
+  }
+
   function body(): CreatePaymentRequest | null {
-    const { contactId, accountId, amount } = values;
+    const { contactId, accountId } = values;
     if (contactId === null || accountId === null || amount === null) return null;
 
     return {
@@ -159,15 +266,14 @@ function RecordPaymentForm({
       amount,
       reference: values.reference.trim() === '' ? null : values.reference.trim(),
       memo: values.memo.trim() === '' ? null : values.memo.trim(),
-      // Absent rather than empty when nobody has decided what this settles. `[]` and
-      // "no allocations" are the same request, and the shorter one says what happened.
-      ...(applying && drafts.length > 0
+      // Absent rather than empty when nothing is applied: `[]` and "no allocations" are the
+      // same request, and the shorter one says what happened.
+      ...(drafts.length > 0
         ? {
             allocations: drafts.map((draft) => {
               const document = documents.find((candidate) => candidate.id === draft.documentId);
               return {
-                targetType:
-                  document?.targetType ?? (values.direction === 'received' ? 'invoice' : 'bill'),
+                targetType: document?.targetType ?? (received ? 'invoice' : 'bill'),
                 targetId: draft.documentId,
                 amount: draft.amount,
               };
@@ -185,18 +291,27 @@ function RecordPaymentForm({
       { ...request, idempotencyKey: intentKey(JSON.stringify(request)) },
       {
         onSuccess: (payment) => {
+          toast.success('Payment recorded');
           onRecorded(payment.id);
         },
       },
     );
   }
 
+  const showRefusal = record.isError && drafts.length > 0;
+
   return (
     <DialogContent
       title="Record a payment"
-      description="Money that moved. What it settles is a separate decision, and it can wait."
+      description={received ? 'Money you received from a customer.' : 'Money you paid to a vendor.'}
+      error={record.isError && !showRefusal ? record.error : null}
       footer={
         <>
+          {!complete && (
+            <p className="mr-auto self-center text-sm text-text-muted">
+              Choose a {party}, an account and an amount to continue.
+            </p>
+          )}
           <DialogClose asChild>
             <Button disabled={record.isPending}>Cancel</Button>
           </DialogClose>
@@ -204,9 +319,10 @@ function RecordPaymentForm({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={record.isPending || !complete}
+            loading={record.isPending}
+            disabled={!complete}
           >
-            {record.isPending ? 'Recording…' : 'Record payment'}
+            Record payment
           </Button>
         </>
       }
@@ -214,204 +330,167 @@ function RecordPaymentForm({
       <form
         id={formId}
         noValidate
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
       >
-        {record.isError &&
-          (applying && drafts.length > 0 ? (
-            <AllocationRefusal
-              error={record.error}
-              drafts={drafts}
-              documents={documents}
-              available={values.amount ?? '0'}
-              onReduceToOutstanding={() => {
-                setDrafts(reduceToOutstanding(drafts, documents));
-                record.reset();
+        {showRefusal && (
+          <AllocationRefusal
+            error={record.error}
+            drafts={drafts}
+            documents={documents}
+            available={amount ?? '0'}
+            onReduceToOutstanding={() => {
+              applyEditorChange(
+                drafts.map((draft) => {
+                  const document = documents.find((candidate) => candidate.id === draft.documentId);
+                  return document !== undefined &&
+                    BigInt(draft.amount) > BigInt(document.outstanding)
+                    ? { documentId: draft.documentId, amount: document.outstanding }
+                    : draft;
+                }),
+              );
+              record.reset();
+            }}
+            onDismiss={() => {
+              record.reset();
+            }}
+          />
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {!lockDirection && (
+            <Field className="sm:col-span-2">
+              <FieldLabel>Direction</FieldLabel>
+              <Select
+                value={values.direction}
+                options={DIRECTION_OPTIONS}
+                onValueChange={(value) => {
+                  set('direction', value === 'made' ? 'made' : 'received');
+                  set('contactId', null);
+                  resetApplication();
+                }}
+              />
+            </Field>
+          )}
+
+          <Field required error={fieldErrors['contactId']} className="sm:col-span-2">
+            <FieldLabel>{received ? 'Customer' : 'Vendor'}</FieldLabel>
+            <Combobox
+              value={values.contactId}
+              options={contacts.map((contact) => ({
+                value: contact.id,
+                label: contact.displayName,
+                ...(contact.code === null ? {} : { detail: contact.code }),
+              }))}
+              placeholder={`Search ${party}s…`}
+              onValueChange={(contactId) => {
+                set('contactId', contactId);
+                resetApplication();
               }}
-              onDismiss={() => {
-                record.reset();
+              onCreate={{
+                label: (q) => (q.trim() === '' ? `New ${party}` : `Create "${q.trim()}"`),
+                onSelect: (q) => {
+                  setNewContactName(q.trim());
+                },
               }}
             />
-          ) : (
-            <ErrorBanner error={record.error} />
-          ))}
+          </Field>
 
-        <Field hint="A received payment settles invoices; one made settles bills. An allocation may never cross the two.">
-          <FieldLabel>Direction</FieldLabel>
-          <Select
-            value={values.direction}
-            options={DIRECTION_OPTIONS}
-            onValueChange={(value) => {
-              set('direction', value === 'made' ? 'made' : 'received');
-              setDrafts([]);
+          <DateField
+            label="Date"
+            required
+            value={values.date}
+            hint={received ? 'The day the money arrived.' : 'The day the money left.'}
+            error={fieldErrors['date']}
+            onChange={(date) => {
+              set('date', date);
             }}
           />
-        </Field>
 
-        <Field
-          error={fieldErrors['contactId']}
-          hint="Required even with nothing applied: an unapplied payment is a credit balance on a contact, and one belonging to nobody could never be found again."
-        >
-          <FieldLabel>Contact</FieldLabel>
-          <Combobox
-            value={values.contactId}
-            options={contacts.map((contact) => ({
-              value: contact.id,
-              label: contact.displayName,
-              ...(contact.code === null ? {} : { detail: contact.code }),
-            }))}
-            placeholder="Search contacts…"
-            onValueChange={(contactId) => {
-              set('contactId', contactId);
-              setDrafts([]);
-            }}
-            onCreate={{
-              label: (q) =>
-                q.trim() === ''
-                  ? createsCustomer
-                    ? 'New customer'
-                    : 'New vendor'
-                  : `Create "${q.trim()}"`,
-              onSelect: (q) => {
-                setNewContactName(q.trim());
-              },
-            }}
-          />
-        </Field>
+          <Field required error={fieldErrors['amount']}>
+            <FieldLabel>Amount</FieldLabel>
+            <MoneyInput
+              value={amount}
+              onValueChange={(next) => {
+                setTypedAmount(next);
+              }}
+            />
+          </Field>
 
-        <DateField
-          label="Date"
-          value={values.date}
-          hint="The date the money moved, and the entry date of the journal it posts. It must fall in an open period."
-          error={fieldErrors['date']}
-          onChange={(date) => {
-            set('date', date);
-          }}
-        />
+          <Field
+            required
+            error={fieldErrors['accountId']}
+            hint="The bank or cash account it went through."
+          >
+            <FieldLabel>Account</FieldLabel>
+            <Combobox
+              value={values.accountId}
+              options={accounts.map((account) => ({
+                value: account.id,
+                label: account.name,
+                detail: account.code,
+              }))}
+              placeholder="Search accounts…"
+              onValueChange={(accountId) => {
+                set('accountId', accountId);
+              }}
+            />
+          </Field>
 
-        <Field error={fieldErrors['amount']}>
-          <FieldLabel>Amount</FieldLabel>
-          <MoneyInput
-            value={values.amount}
-            onValueChange={(amount) => {
-              set('amount', amount);
-            }}
-          />
-        </Field>
+          <Field error={fieldErrors['reference']} hint="A check number or bank reference.">
+            <FieldLabel>Reference</FieldLabel>
+            <TextInput
+              value={values.reference}
+              autoComplete="off"
+              onChange={(event) => {
+                set('reference', event.target.value);
+              }}
+            />
+          </Field>
 
-        <Field
-          error={fieldErrors['accountId']}
-          hint="The bank or cash account the money moved through."
-        >
-          <FieldLabel>Account</FieldLabel>
-          <Combobox
-            value={values.accountId}
-            options={accounts.map((account) => ({
-              value: account.id,
-              label: account.name,
-              detail: account.code,
-            }))}
-            placeholder="Search accounts…"
-            onValueChange={(accountId) => {
-              set('accountId', accountId);
-            }}
-          />
-        </Field>
-
-        <Field
-          error={fieldErrors['reference']}
-          hint="The bank's reference, the cheque number — whatever identifies this movement on a statement. A payment has no number of its own."
-        >
-          <FieldLabel>Reference</FieldLabel>
-          <TextInput
-            value={values.reference}
-            autoComplete="off"
-            onChange={(event) => {
-              set('reference', event.target.value);
-            }}
-          />
-        </Field>
-
-        <Field error={fieldErrors['memo']}>
-          <FieldLabel>Memo</FieldLabel>
-          <TextInput
-            value={values.memo}
-            autoComplete="off"
-            onChange={(event) => {
-              set('memo', event.target.value);
-            }}
-          />
-        </Field>
+          <Field error={fieldErrors['memo']} className="sm:col-span-2">
+            <FieldLabel>Memo</FieldLabel>
+            <TextInput
+              value={values.memo}
+              autoComplete="off"
+              onChange={(event) => {
+                set('memo', event.target.value);
+              }}
+            />
+          </Field>
+        </div>
 
         <fieldset className="flex flex-col gap-2 rounded-md border border-border p-3">
-          <legend className="px-1 text-sm font-medium text-text">
-            Apply it to documents — optional
-          </legend>
-          <p className="text-xs text-text-subtle">
-            Leave this alone if nobody has decided what the money settles yet. Recording it
-            unapplied is not an omission: the amount becomes credit on the contact and can be
-            applied to any of their documents later, on this screen.
-          </p>
+          <legend className="px-1 text-sm font-medium text-text">Apply to {documentNoun}</legend>
 
-          {!applying && (
-            <div>
-              <Button
-                size="sm"
-                disabled={values.contactId === null}
-                onClick={() => {
-                  setApplying(true);
-                }}
-              >
-                Choose documents
-              </Button>
-              {values.contactId === null && (
-                <p className="pt-1 text-xs text-text-subtle">
-                  Pick a contact first — money settles that contact&rsquo;s documents and nobody
-                  else&rsquo;s.
-                </p>
-              )}
-            </div>
-          )}
-
-          {applying && openDocuments.isPending && (
-            <p className="text-sm text-text-muted">Loading open documents…</p>
-          )}
-
-          {applying && openDocuments.isError && <ErrorBanner error={openDocuments.error} />}
-
-          {applying && openDocuments.isSuccess && (
-            <>
-              <AllocationEditor
-                documents={documents}
-                drafts={drafts}
-                onChange={setDrafts}
-                available={values.amount ?? '0'}
-                isPending={record.isPending}
-                emptyMessage="This contact has nothing open on this side. The whole payment becomes credit on them."
-                asOfDate={values.date}
-              />
-              <div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setApplying(false);
-                    setDrafts([]);
-                  }}
-                >
-                  Record it unapplied instead
-                </Button>
-              </div>
-            </>
-          )}
-
-          {applying && drafts.length > 0 && (
-            <p className="text-xs text-text-subtle">
-              These go in the same write that records the payment, and they succeed or fail with it.
+          {values.contactId === null && (
+            <p className="text-sm text-text-muted">
+              Choose a {party} to see their open {documentNoun}.
             </p>
+          )}
+
+          {values.contactId !== null && openDocuments.isPending && (
+            <p className="text-sm text-text-muted">Loading open {documentNoun}…</p>
+          )}
+
+          {values.contactId !== null && openDocuments.isError && (
+            <ErrorBanner error={openDocuments.error} />
+          )}
+
+          {values.contactId !== null && openDocuments.isSuccess && (
+            <AllocationEditor
+              documents={ordered}
+              drafts={drafts}
+              onChange={applyEditorChange}
+              available={amount ?? '0'}
+              isPending={record.isPending}
+              emptyMessage={`${contactName} has no open ${documentNoun}. The whole payment will be kept as credit.`}
+              asOfDate={values.date}
+              creditFor={contactName}
+            />
           )}
         </fieldset>
       </form>
@@ -426,12 +505,12 @@ function RecordPaymentForm({
           if (!next) setNewContactName(null);
         }}
         initialDisplayName={newContactName ?? ''}
-        initialIsCustomer={createsCustomer}
-        initialIsVendor={!createsCustomer}
+        initialIsCustomer={received}
+        initialIsVendor={!received}
         onCreated={(created) => {
           void queryClient.invalidateQueries({ queryKey: moneyInKeys.contacts });
           set('contactId', created.id);
-          setDrafts([]);
+          resetApplication();
         }}
       />
     </DialogContent>

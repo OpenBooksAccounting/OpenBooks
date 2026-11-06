@@ -1,6 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -20,8 +21,10 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
+import { Toaster, ToastProvider } from '../../components';
 import { createQueryClient } from '../../query/client';
 import { MoneyInScreen } from '../money-in';
+import { RecordPaymentDialog } from './record-payment-dialog';
 import type { Aging, Payment, PaymentSummary } from './queries';
 
 type Route = (request: Request, url: URL) => Response | Promise<Response>;
@@ -139,7 +142,12 @@ function summaryOf(full: Payment): PaymentSummary {
 function renderScreen(): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <MoneyInScreen />
+      <ToastProvider>
+        <MemoryRouter>
+          <MoneyInScreen />
+        </MemoryRouter>
+        <Toaster />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -180,6 +188,7 @@ describe('MoneyInScreen — payments', () => {
 
     stubDirectories();
     stub('GET', '/v1/payments', () => json(200, { items: listed, nextCursor: null }));
+    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
     stub('POST', '/v1/payments', () => {
       listed = [summaryOf(recorded)];
       return json(201, recorded);
@@ -187,23 +196,23 @@ describe('MoneyInScreen — payments', () => {
     stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, recorded));
 
     renderScreen();
-    expect(await screen.findByText('No payments match these filters.')).toBeInTheDocument();
+    expect(await screen.findByText('No payments yet')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Record payment' }));
+    await user.click(screen.getAllByRole('button', { name: 'Record payment' })[0] as HTMLElement);
     const form = await screen.findByRole('dialog', { name: 'Record a payment' });
 
-    await user.click(within(form).getByRole('combobox', { name: 'Contact' }));
+    await user.click(within(form).getByRole('combobox', { name: /Customer/ }));
     // The listbox is portalled to the body by Radix's Popover, so it is not `within(form)`.
     // The option's accessible name carries its detail column — the contact's code — too.
     await user.click(await screen.findByRole('option', { name: /Acme Supplies/ }));
 
-    await user.type(within(form).getByRole('textbox', { name: 'Amount' }), '1500');
+    await user.type(within(form).getByRole('textbox', { name: /^Amount.*required/ }), '1500');
 
-    await user.click(within(form).getByRole('combobox', { name: 'Account' }));
+    await user.click(within(form).getByRole('combobox', { name: /Account/ }));
     await user.click(await screen.findByRole('option', { name: /Operating bank account/ }));
 
-    // Nothing was chosen to apply it to, and the form never asked.
-    expect(within(form).queryByRole('table')).toBeNull();
+    // Acme has nothing open, so nothing is applied and the form never asked for an invoice.
+    expect(await within(form).findByText(/has no open invoices/)).toBeInTheDocument();
 
     await user.click(within(form).getByRole('button', { name: 'Record payment' }));
 
@@ -221,12 +230,12 @@ describe('MoneyInScreen — payments', () => {
     // Every write carries a key, minted where the user's intent was formed.
     expect(posted?.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
 
-    const panel = await screen.findByRole('region', { name: 'Payment detail' });
-    expect(panel).toHaveTextContent('$1,500.00 on account');
-    expect(panel).toHaveTextContent(/it can be applied to any of their documents/);
-    expect(
-      within(panel).getByText(/Nothing has been applied from this payment yet/),
-    ).toBeInTheDocument();
+    // Success is announced, and the new payment opens with its credit stated.
+    expect(await screen.findByText('Payment recorded')).toBeInTheDocument();
+    const panel = await screen.findByRole('dialog', { name: 'Received from Acme Supplies' });
+    expect(panel).toHaveTextContent('$1,500.00 unapplied');
+    expect(panel).toHaveTextContent(/apply it to their documents/);
+    expect(within(panel).getByText(/Nothing has been applied yet/)).toBeInTheDocument();
   });
 
   /**
@@ -283,9 +292,9 @@ describe('MoneyInScreen — payments', () => {
 
     renderScreen();
     await user.click(
-      await screen.findByRole('button', { name: 'Open the 2026-03-02 payment for Acme Supplies' }),
+      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
     );
-    await user.click(await screen.findByRole('button', { name: 'Apply this credit' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply to documents' }));
 
     const amountField = await screen.findByRole('textbox', {
       name: 'Amount to apply to INV-1004',
@@ -297,10 +306,10 @@ describe('MoneyInScreen — payments', () => {
     await user.click(screen.getByRole('button', { name: 'Apply' }));
 
     const refusal = await screen.findByRole('alert');
-    expect(refusal).toHaveTextContent('One document was asked to settle more than it owes');
+    expect(refusal).toHaveTextContent('An amount is more than the document owes');
     // Formatted, not the server's minor units.
     expect(refusal).toHaveTextContent('INV-1004 has $500.00 outstanding and was asked for $800.00');
-    expect(refusal).toHaveTextContent(/the rest stays as credit on the contact/);
+    expect(refusal).toHaveTextContent(/Anything left over is kept as credit/);
 
     await user.click(
       within(refusal).getByRole('button', { name: 'Reduce to what is outstanding' }),
@@ -363,13 +372,13 @@ describe('MoneyInScreen — payments', () => {
 
     renderScreen();
     await user.click(
-      await screen.findByRole('button', { name: 'Open the 2026-03-02 payment for Acme Supplies' }),
+      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
     );
-    await user.click(await screen.findByRole('button', { name: 'Apply this credit' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply to documents' }));
 
     const hint = await screen.findByText(/Eligible for an early-pay discount/);
     expect(hint).toHaveTextContent('$10.00');
-    expect(hint).toHaveTextContent('2026-03-08');
+    expect(hint).toHaveTextContent('Mar 8, 2026');
 
     // Informational only: nothing on this row claims to apply it.
     expect(screen.queryByRole('button', { name: /discount/i })).toBeNull();
@@ -399,7 +408,7 @@ describe('MoneyInScreen — payments', () => {
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
 
     expect(
-      await screen.findByRole('button', { name: 'Open the 2026-03-09 payment for Acme Supplies' }),
+      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 9, 2026' }),
     ).toBeInTheDocument();
     expect(
       requestsTo('GET', '/v1/payments').some(
@@ -514,7 +523,7 @@ describe('MoneyInScreen — aging', () => {
     expect(rows[creditRow]).toHaveTextContent('-$750.00');
     expect(rows[invoiceRow]).toHaveTextContent('$500.00');
     expect(rows[creditRow]).toHaveTextContent('Not chased');
-    expect(detail).toHaveTextContent(/netting would invent an allocation nobody made/);
+    expect(detail).toHaveTextContent(/rather than subtracted from the documents above/);
   });
 
   /**
@@ -532,7 +541,7 @@ describe('MoneyInScreen — aging', () => {
     await user.click(screen.getByRole('button', { name: 'Aging' }));
     await screen.findByRole('table', { name: 'Aging by contact and bucket' });
 
-    const asOf = screen.getByLabelText('As at');
+    const asOf = screen.getByLabelText('As of');
     await user.clear(asOf);
     await user.type(asOf, '2026-02-28');
 
@@ -542,5 +551,191 @@ describe('MoneyInScreen — aging', () => {
       );
       expect(asked).toContain('2026-02-28');
     });
+  });
+});
+
+const OLD_INVOICE = '77777777-7777-4777-8777-777777777777';
+
+function invoiceRow(id: string, number: string, issueDate: string, dueDate: string, owed: string) {
+  return {
+    id,
+    contactId: ACME,
+    documentNumber: number,
+    reference: null,
+    issueDate,
+    dueDate,
+    status: 'approved',
+    totals: { subtotal: owed, tax: '0', total: owed, taxSummary: [] },
+    settlement: { allocated: '0', outstanding: owed },
+    createdAt: `${issueDate}T09:00:00.000Z`,
+    updatedAt: `${issueDate}T09:00:00.000Z`,
+  };
+}
+
+function stubOpenInvoices(): void {
+  stub('GET', '/v1/invoices', (_request, url) =>
+    json(200, {
+      items:
+        url.searchParams.get('status') === 'approved'
+          ? [
+              invoiceRow(INVOICE, 'INV-1004', '2026-02-01', '2026-03-03', '50000'),
+              invoiceRow(OLD_INVOICE, 'INV-1001', '2026-01-05', '2026-02-04', '20000'),
+            ]
+          : [],
+      nextCursor: null,
+    }),
+  );
+  stub('GET', '/v1/payment-terms/discount-suggestion', () => new Response(null, { status: 204 }));
+}
+
+function renderDialog(initial: Parameters<typeof RecordPaymentDialog>[0]['initial']): void {
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <ToastProvider>
+        <MemoryRouter>
+          <RecordPaymentDialog
+            open
+            onOpenChange={() => {}}
+            onRecorded={() => {}}
+            {...(initial === undefined ? {} : { initial })}
+          />
+        </MemoryRouter>
+        <Toaster />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('RecordPaymentDialog — D-UX-11 pre-application', () => {
+  /** Opened from an invoice: that document is ticked first and the amount is its balance. */
+  it('pre-selects the document and pre-fills the amount when opened with allocateTo', async () => {
+    stubDirectories();
+    stubOpenInvoices();
+
+    renderDialog({ direction: 'received', contactId: ACME, allocateTo: { documentId: INVOICE } });
+    const form = await screen.findByRole('dialog', { name: 'Record a payment' });
+
+    const target = await within(form).findByRole('checkbox', { name: 'Apply to INV-1004' });
+    expect(target).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: 'Apply to INV-1001' })).not.toBeChecked();
+    expect(within(form).getByRole('textbox', { name: /^Amount.*required/ })).toHaveValue('500.00');
+    expect(within(form).getByRole('textbox', { name: 'Amount to apply to INV-1004' })).toHaveValue(
+      '500.00',
+    );
+    // The caller already decided the side, so Direction is not asked again.
+    expect(within(form).queryByText('Direction')).toBeNull();
+  });
+
+  /** Opened from Payments with a contact: oldest first up to the amount, the rest is credit. */
+  it('applies oldest-first up to the amount, lets the user untick, and states the credit', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubOpenInvoices();
+
+    renderDialog({ direction: 'received', contactId: ACME });
+    const form = await screen.findByRole('dialog', { name: 'Record a payment' });
+    await within(form).findByRole('checkbox', { name: 'Apply to INV-1001' });
+
+    await user.type(within(form).getByRole('textbox', { name: /^Amount.*required/ }), '600');
+    // INV-1001 is older: paid in full ($200), INV-1004 takes the remaining $400 of its $500.
+    expect(within(form).getByRole('checkbox', { name: 'Apply to INV-1001' })).toBeChecked();
+    expect(within(form).getByRole('textbox', { name: 'Amount to apply to INV-1001' })).toHaveValue(
+      '200.00',
+    );
+    expect(within(form).getByRole('textbox', { name: 'Amount to apply to INV-1004' })).toHaveValue(
+      '400.00',
+    );
+
+    await user.click(within(form).getByRole('checkbox', { name: 'Apply to INV-1004' }));
+    expect(within(form).getByRole('checkbox', { name: 'Apply to INV-1004' })).not.toBeChecked();
+    expect(form).toHaveTextContent('$400.00 will be kept as credit for Acme Supplies.');
+  });
+});
+
+describe('MoneyInScreen — confirmations and feedback', () => {
+  it('asks before un-applying, and only deletes after the user confirms', async () => {
+    const user = userEvent.setup();
+    const applied = payment({
+      settlement: { allocated: '50000', outstanding: '100000' },
+      allocations: [
+        {
+          id: '88888888-8888-4888-8888-888888888888',
+          sourceType: 'payment',
+          sourceId: PAYMENT,
+          sourceNumber: null,
+          targetType: 'invoice',
+          targetId: INVOICE,
+          targetNumber: 'INV-1004',
+          amount: '50000',
+          date: '2026-03-02',
+          createdAt: '2026-03-02T09:00:00.000Z',
+        },
+      ],
+    });
+
+    stubDirectories();
+    stub('GET', '/v1/payments', () => json(200, { items: [summaryOf(applied)], nextCursor: null }));
+    stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, applied));
+    stub(
+      'DELETE',
+      '/v1/allocations/88888888-8888-4888-8888-888888888888',
+      () => new Response(null, { status: 204 }),
+    );
+
+    renderScreen();
+    await user.click(
+      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Remove from INV-1004' }));
+
+    const confirm = await screen.findByRole('dialog', { name: 'Remove from invoice' });
+    expect(confirm).toHaveTextContent(/takes \$500\.00 off INV-1004/);
+    // Nothing has happened yet.
+    expect(requestsTo('DELETE', '/v1/allocations/88888888-8888-4888-8888-888888888888')).toEqual(
+      [],
+    );
+
+    await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
+    await vi.waitFor(() => {
+      expect(
+        requestsTo('DELETE', '/v1/allocations/88888888-8888-4888-8888-888888888888'),
+      ).toHaveLength(1);
+    });
+    expect(await screen.findByText('Removed from INV-1004')).toBeInTheDocument();
+  });
+
+  it('voids through the More menu and a confirmation', async () => {
+    const user = userEvent.setup();
+    const existing = payment();
+
+    stubDirectories();
+    stub('GET', '/v1/payments', () =>
+      json(200, { items: [summaryOf(existing)], nextCursor: null }),
+    );
+    stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, existing));
+    stub('POST', `/v1/payments/${PAYMENT}/void`, () =>
+      json(200, payment({ status: 'void', voidJournalId: PAYMENT })),
+    );
+
+    renderScreen();
+    await user.click(
+      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
+    );
+    await user.click(await screen.findByRole('button', { name: /More/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Void payment…' }));
+
+    const confirm = await screen.findByRole('dialog', {
+      name: 'Void the $1,500.00 payment from Acme Supplies',
+    });
+    expect(requestsTo('POST', `/v1/payments/${PAYMENT}/void`)).toEqual([]);
+    const dateInput = within(confirm).getByLabelText(/Reversal date/);
+    await user.clear(dateInput);
+    await user.type(dateInput, '2026-03-02');
+    await user.type(within(confirm).getByRole('textbox', { name: 'Memo' }), 'Entered twice');
+    await user.click(within(confirm).getByRole('button', { name: 'Void payment' }));
+
+    expect(await screen.findByText('Payment voided')).toBeInTheDocument();
+    const [posted] = requestsTo('POST', `/v1/payments/${PAYMENT}/void`);
+    expect(await posted?.clone().json()).toEqual({ date: '2026-03-02', memo: 'Entered twice' });
   });
 });

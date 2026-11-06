@@ -1,20 +1,28 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import {
+  ActionMenu,
   Button,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
   ErrorBanner,
   Field,
   FieldLabel,
+  Pill,
   ResponsiveTable,
   TextInput,
+  formatMoney,
+  useToast,
 } from '../../components';
+import { formatDate, todayLocal } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import { AllocationEditor, AllocationRefusal, reduceToOutstanding } from './allocation-editor';
 import type { AllocationDraft } from './allocation-editor';
-import { Amount, isZeroAmount, todayCalendarDate } from './amounts';
+import { Amount, isZeroAmount } from './amounts';
 import { DateField } from './controls';
 import type { Allocation, Payment } from './queries';
 import {
@@ -29,31 +37,28 @@ import {
 } from './queries';
 
 /**
- * One payment: what moved, what it has settled, and what is still credit on the contact
- * (OB-070; ROADMAP D-34, D-37, D-39).
+ * One payment: what moved, what it has settled, and what is still credit for the contact
+ * (OB-070, OB-270; ROADMAP D-34, D-37, D-39).
+ *
+ * ## Why a dialog, not a panel above the list (S-8)
+ *
+ * The earlier panel rendered above the filters, so on a long list opening a row put the
+ * detail off-screen. A dialog renders where the user is and is addressable (`?payment=<id>`
+ * on the list), which is what lets every row be a real link (DS-P2).
  *
  * ## The credit is presented as an asset, not as an unfinished task
  *
- * `settlement.outstanding` on a payment is "how much of this is still available to apply",
- * the same arithmetic as an invoice's "still owed" (D-34) read from the other end. When it
- * is not zero this panel leads with it, in the accent role rather than the warning one,
- * worded as money on account. That is a deliberate choice against the obvious alternative —
- * an amber "unallocated" badge — because D-37 makes an unapplied payment a *credit balance
- * on the contact*, applicable later, and a screen that nags about it teaches people to
- * invent an allocation to make the warning go away. Inventing one is the failure the whole
- * subledger is built to prevent.
+ * `settlement.outstanding` on a payment is how much of it is still available to apply. When
+ * it is not zero the dialog leads with it in the accent role, not the warning one: D-37 makes
+ * an unapplied payment a credit for the contact, and a nagging badge teaches people to invent
+ * an allocation to make it go away.
  *
- * ## Un-applying is a delete, and it needs no reversal
+ * ## Un-applying is a delete and needs no reversal
  *
- * An allocation posts no journal: by the time it is written the payment's journal has
- * already debited the bank and credited the control account, and a second posting would
- * double-count. So the row is an ordinary mutable one, removing it restates no financial
- * statement, and what changes is what is outstanding — which is computed on read (D-34),
- * so there is nothing else to correct anywhere. The button says "Un-apply" rather than
- * "Delete" for that reason: nothing about the money is being deleted.
- *
- * Voiding is the opposite kind of act and is worded as one. It posts a reversing journal
- * and takes the allocations with it, because the money did not move.
+ * An allocation posts no journal, so removing one restates no statement; what changes is what
+ * is outstanding, which is computed on read (D-34). It still confirms (DS-F3) and offers an
+ * Undo, because it changes what a customer is shown as owing. Voiding is the other kind of
+ * act: it posts a reversing journal and takes the allocations with it (D-16).
  */
 
 export interface PaymentDetailProps {
@@ -64,35 +69,37 @@ export interface PaymentDetailProps {
 export function PaymentDetail({ paymentId, onClose }: PaymentDetailProps): ReactElement {
   const payment = usePayment(paymentId);
 
-  if (payment.isPending) {
-    return (
-      <p role="status" className="text-text-subtle">
-        Loading the payment…
-      </p>
-    );
-  }
-
-  if (payment.isError) {
-    return (
-      <ErrorBanner
-        error={payment.error}
-        onRetry={() => {
-          void payment.refetch();
-        }}
-      />
-    );
-  }
-
-  return <PaymentPanel payment={payment.data} onClose={onClose} />;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      {payment.isSuccess ? (
+        <PaymentPanel payment={payment.data} />
+      ) : (
+        <DialogContent title="Payment">
+          {payment.isPending && (
+            <p role="status" className="text-text-subtle">
+              Loading…
+            </p>
+          )}
+          {payment.isError && (
+            <ErrorBanner
+              error={payment.error}
+              onRetry={() => {
+                void payment.refetch();
+              }}
+            />
+          )}
+        </DialogContent>
+      )}
+    </Dialog>
+  );
 }
 
-function PaymentPanel({
-  payment,
-  onClose,
-}: {
-  readonly payment: Payment;
-  readonly onClose: () => void;
-}): ReactElement {
+function PaymentPanel({ payment }: { readonly payment: Payment }): ReactElement {
   const contacts = useContactOptions();
   const accounts = useMoneyAccountOptions();
   const [applying, setApplying] = useState(false);
@@ -105,86 +112,87 @@ function PaymentPanel({
   const credit = payment.settlement.outstanding;
 
   return (
-    <section
-      aria-label="Payment detail"
-      className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-text">
-            {payment.direction === 'received' ? 'Received from' : 'Paid to'} {contactName}
-          </h2>
-          <p className="text-sm text-text-muted">
-            <Amount value={payment.amount} /> on {payment.date}
-            {account === undefined ? '' : ` through ${account.name}`}
-            {payment.reference === null ? '' : ` · ${payment.reference}`}
-          </p>
-          {payment.memo !== null && <p className="text-sm text-text-subtle">{payment.memo}</p>}
-        </div>
-        <div className="flex items-center gap-2">
-          {voided && (
-            <span className="rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-xs text-warning-text">
-              Voided
-            </span>
+    <DialogContent
+      title={`${payment.direction === 'received' ? 'Received from' : 'Paid to'} ${contactName}`}
+      description={
+        <>
+          <Amount value={payment.amount} /> on {formatDate(payment.date)}
+          {account === undefined ? '' : ` through ${account.name}`}
+          {payment.reference === null ? '' : ` · ${payment.reference}`}
+        </>
+      }
+      footer={
+        <>
+          {!voided && (
+            <div className="mr-auto">
+              <ActionMenu
+                items={[
+                  {
+                    label: 'Void payment…',
+                    tone: 'danger',
+                    onSelect: () => {
+                      setVoiding(true);
+                    },
+                  },
+                ]}
+              />
+            </div>
           )}
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-      </div>
+          <DialogClose asChild>
+            <Button>Close</Button>
+          </DialogClose>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {(voided || payment.memo !== null) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {voided && <Pill tone="muted">Voided</Pill>}
+            {payment.memo !== null && <p className="text-sm text-text-subtle">{payment.memo}</p>}
+          </div>
+        )}
 
-      {voided ? (
-        <p className="rounded-md border border-border bg-surface-sunken px-3 py-2 text-sm text-text-muted">
-          This payment was reversed by a second journal, and the allocations it had made were
-          removed — the money did not move, so nothing it settled is settled. Both journals stay
-          visible; nothing was deleted.
-        </p>
-      ) : (
-        <CreditOnAccount credit={credit} contactName={contactName} />
-      )}
+        {voided ? (
+          <p className="rounded-md border border-border bg-surface-sunken px-3 py-2 text-sm text-text-muted">
+            This payment was voided. Anything it had been applied to is owed again.
+          </p>
+        ) : (
+          <CreditUnapplied credit={credit} contactName={contactName} />
+        )}
 
-      <AllocationList allocations={payment.allocations} disabled={voided} />
-
-      {!voided && (
-        <ApplySection
+        <AllocationList
           payment={payment}
-          open={applying}
-          onOpenChange={setApplying}
-          credit={credit}
+          contactName={contactName}
+          allocations={payment.allocations}
+          disabled={voided}
         />
-      )}
 
-      {!voided && (
-        <div className="flex justify-end border-t border-border pt-3">
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={() => {
-              setVoiding(true);
-            }}
-          >
-            Void this payment
-          </Button>
-        </div>
-      )}
+        {!voided && (
+          <ApplySection
+            payment={payment}
+            open={applying}
+            onOpenChange={setApplying}
+            credit={credit}
+            contactName={contactName}
+          />
+        )}
+      </div>
 
       <VoidPaymentDialog
         payment={payment}
+        contactName={contactName}
         open={voiding}
         onOpenChange={setVoiding}
-        allocationCount={payment.allocations.length}
       />
-    </section>
+    </DialogContent>
   );
 }
 
 /**
- * D-37, in the one place a user meets it.
- *
- * Zero is stated too, rather than the panel disappearing: "fully applied" is information,
- * and an absent line is indistinguishable from a line that failed to render.
+ * D-37, in the one place a user meets it. Zero is stated too: "fully applied" is information,
+ * and an absent line is indistinguishable from one that failed to render.
  */
-function CreditOnAccount({
+function CreditUnapplied({
   credit,
   contactName,
 }: {
@@ -194,7 +202,7 @@ function CreditOnAccount({
   if (isZeroAmount(credit)) {
     return (
       <p className="rounded-md border border-border bg-surface-sunken px-3 py-2 text-sm text-text-muted">
-        Fully applied — every part of this payment is against a document.
+        Fully applied.
       </p>
     );
   }
@@ -202,39 +210,51 @@ function CreditOnAccount({
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-border bg-accent-soft p-3">
       <p className="text-sm font-semibold text-text">
-        <Amount value={credit} /> on account
+        <Amount value={credit} /> unapplied
       </p>
       <p className="text-sm text-text-muted">
-        Recorded, and not yet against anything. This is {contactName}&rsquo;s credit: it is real
-        money already in the books, and it can be applied to any of their documents whenever someone
-        decides what it was for.
+        Kept as credit for {contactName}. You can apply it to their documents whenever you like.
       </p>
     </div>
   );
 }
 
+function documentLabel(allocation: Allocation): string {
+  return (
+    allocation.targetNumber ??
+    (allocation.targetType === 'invoice' ? 'Invoice (no number)' : 'Bill (no number)')
+  );
+}
+
 function AllocationList({
+  payment,
+  contactName,
   allocations,
   disabled,
 }: {
+  readonly payment: Payment;
+  readonly contactName: string;
   readonly allocations: readonly Allocation[];
   readonly disabled: boolean;
 }): ReactElement {
   const unapply = useDeleteAllocation();
+  const allocate = useAllocatePayment();
   const intentKey = useIntentKey();
+  const toast = useToast();
+  const [removing, setRemoving] = useState<Allocation | null>(null);
 
   if (allocations.length === 0) {
-    return (
-      <p className="text-sm text-text-muted">Nothing has been applied from this payment yet.</p>
-    );
+    return <p className="text-sm text-text-muted">Nothing has been applied yet.</p>;
   }
+
+  const noun = payment.direction === 'received' ? 'invoice' : 'bill';
 
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-md font-semibold text-text">Applied to</h3>
       <ResponsiveTable>
         <table className="w-full border-collapse text-base">
-          <caption className="sr-only">What this payment has settled</caption>
+          <caption className="sr-only">What this payment has been applied to</caption>
           <thead>
             <tr className="border-b border-border text-left text-sm text-text-muted">
               <th scope="col" className="py-1 pr-3 font-medium">
@@ -254,13 +274,17 @@ function AllocationList({
           <tbody>
             {allocations.map((allocation) => (
               <tr key={allocation.id} className="border-b border-border">
-                <td className="py-1 pr-3 font-mono text-sm text-text">
-                  {allocation.targetNumber ?? allocation.targetId}
+                <td className="py-1 pr-3 text-sm">
+                  <Link
+                    to={documentRoute(allocation.targetType, allocation.targetId)}
+                    className="text-accent-text hover:underline"
+                  >
+                    {documentLabel(allocation)}
+                  </Link>
                 </td>
-                {/* The allocation's own date, not the payment's: aging as at a date counts
-                    only the allocations dated on or before it (D-40), so this is the date
-                    that decides which report this settlement appears in. */}
-                <td className="py-1 pr-3 font-mono text-sm text-text-muted">{allocation.date}</td>
+                {/* The allocation's own date, not the payment's: reports as of a date count
+                    only the allocations dated on or before it (D-40). */}
+                <td className="py-1 pr-3 text-sm text-text-muted">{formatDate(allocation.date)}</td>
                 <td className="py-1 pr-3 text-right">
                   <Amount value={allocation.amount} />
                 </td>
@@ -268,16 +292,13 @@ function AllocationList({
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={disabled || unapply.isPending}
-                    aria-label={`Un-apply ${allocation.targetNumber ?? 'this allocation'}`}
+                    disabled={disabled}
+                    aria-label={`Remove from ${documentLabel(allocation)}`}
                     onClick={() => {
-                      unapply.mutate({
-                        allocationId: allocation.id,
-                        idempotencyKey: intentKey(`unapply:${allocation.id}`),
-                      });
+                      setRemoving(allocation);
                     }}
                   >
-                    Un-apply
+                    Remove
                   </Button>
                 </td>
               </tr>
@@ -286,19 +307,46 @@ function AllocationList({
         </table>
       </ResponsiveTable>
 
-      {unapply.isError && (
-        <ErrorBanner
-          error={unapply.error}
-          onRetry={() => {
-            unapply.reset();
-          }}
-        />
-      )}
-
-      <p className="text-xs text-text-subtle">
-        Un-applying removes the row outright and restates no financial statement — an allocation
-        posts no journal. What it changes is what is outstanding, and that is computed on read.
-      </p>
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open) setRemoving(null);
+        }}
+        title={`Remove from ${noun}`}
+        confirmLabel="Remove"
+        consequence={
+          removing === null
+            ? ''
+            : `This takes ${formatMoney(removing.amount)} off ${documentLabel(removing)} and keeps it as credit for ${contactName}. The ${noun} will owe that amount again.`
+        }
+        onConfirm={async () => {
+          if (removing === null) return;
+          const target = removing;
+          await unapply.mutateAsync({
+            allocationId: target.id,
+            idempotencyKey: intentKey(`unapply:${target.id}`),
+          });
+          toast.success(`Removed from ${documentLabel(target)}`, {
+            undo: {
+              run: async () => {
+                const restored = [
+                  {
+                    targetType: target.targetType,
+                    targetId: target.targetId,
+                    amount: target.amount,
+                  },
+                ];
+                await allocate.mutateAsync({
+                  paymentId: payment.id,
+                  date: target.date,
+                  allocations: restored,
+                  idempotencyKey: intentKey(`reapply:${target.id}`),
+                });
+              },
+            },
+          });
+        }}
+      />
     </div>
   );
 }
@@ -308,17 +356,20 @@ function ApplySection({
   open,
   onOpenChange,
   credit,
+  contactName,
 }: {
   readonly payment: Payment;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly credit: string;
+  readonly contactName: string;
 }): ReactElement {
   const [drafts, setDrafts] = useState<readonly AllocationDraft[]>([]);
   const [date, setDate] = useState(payment.date);
   const openDocuments = useOpenDocuments(payment.direction, open ? payment.contactId : null);
   const allocate = useAllocatePayment();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const documents = openDocuments.data ?? [];
 
@@ -331,13 +382,8 @@ function ApplySection({
             onOpenChange(true);
           }}
         >
-          Apply this credit
+          Apply to documents
         </Button>
-        {isZeroAmount(credit) && (
-          <p className="pt-1 text-xs text-text-subtle">
-            There is nothing left on this payment to apply.
-          </p>
-        )}
       </div>
     );
   }
@@ -365,6 +411,7 @@ function ApplySection({
       },
       {
         onSuccess: () => {
+          toast.success('Payment applied');
           setDrafts([]);
           onOpenChange(false);
         },
@@ -374,7 +421,7 @@ function ApplySection({
 
   return (
     <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-      <h3 className="text-md font-semibold text-text">Apply this credit</h3>
+      <h3 className="text-md font-semibold text-text">Apply to documents</h3>
 
       {allocate.isError && (
         <AllocationRefusal
@@ -392,7 +439,7 @@ function ApplySection({
         />
       )}
 
-      {openDocuments.isPending && <p className="text-sm text-text-muted">Loading documents…</p>}
+      {openDocuments.isPending && <p className="text-sm text-text-muted">Loading…</p>}
       {openDocuments.isError && <ErrorBanner error={openDocuments.error} />}
 
       {openDocuments.isSuccess && (
@@ -403,15 +450,16 @@ function ApplySection({
             onChange={setDrafts}
             available={credit}
             isPending={allocate.isPending}
-            emptyMessage="This contact has nothing open on this side, so the credit stays on account."
+            emptyMessage={`${contactName} has nothing open, so the credit stays with them.`}
             asOfDate={date}
+            creditFor={contactName}
           />
 
           <DateField
             label="Applies from"
             value={date}
             className="w-44"
-            hint="Aging as at a date counts only the allocations dated on or before it, so this decides which report the settlement appears in."
+            hint="Reports as of an earlier date will not include it."
             onChange={setDate}
           />
 
@@ -427,10 +475,11 @@ function ApplySection({
             </Button>
             <Button
               variant="primary"
-              disabled={allocate.isPending || drafts.length === 0}
+              loading={allocate.isPending}
+              disabled={drafts.length === 0}
               onClick={submit}
             >
-              {allocate.isPending ? 'Applying…' : 'Apply'}
+              Apply
             </Button>
           </div>
         </>
@@ -440,93 +489,110 @@ function ApplySection({
 }
 
 /**
- * Voiding, which is a reversal and never a deletion (D-16).
- *
- * The reversal takes its own date because the payment's own period is usually closed by
- * the time anyone voids it, and the reversing journal has to land somewhere postable.
+ * Voiding posts a reversing journal and never deletes (D-16). The user chooses the reversal
+ * date: the payment's own period may be closed, or the reversal may belong in the original
+ * period, so defaulting to today without asking would be a silent choice. Built on `Dialog`
+ * (confirm shape, error inside) because `ConfirmDialog` has no slot for fields.
  */
 function VoidPaymentDialog({
   payment,
+  contactName,
   open,
   onOpenChange,
-  allocationCount,
 }: {
   readonly payment: Payment;
+  readonly contactName: string;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly allocationCount: number;
 }): ReactElement {
-  const [date, setDate] = useState(todayCalendarDate);
-  const [memo, setMemo] = useState('');
-  const voidPayment = useVoidPayment();
-  const intentKey = useIntentKey();
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
-        <DialogContent
-          title="Void this payment"
-          description="A reversing journal, not a deletion. The payment stays visible with both journals against it."
-          footer={
-            <>
-              <DialogClose asChild>
-                <Button disabled={voidPayment.isPending}>Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="danger"
-                disabled={voidPayment.isPending || date === ''}
-                onClick={() => {
-                  const body = { date, memo: memo.trim() === '' ? null : memo.trim() };
-                  voidPayment.mutate(
-                    {
-                      paymentId: payment.id,
-                      body,
-                      idempotencyKey: intentKey(`void:${payment.id}:${JSON.stringify(body)}`),
-                    },
-                    {
-                      onSuccess: () => {
-                        onOpenChange(false);
-                      },
-                    },
-                  );
-                }}
-              >
-                {voidPayment.isPending ? 'Voiding…' : 'Void payment'}
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-3">
-            {voidPayment.isError && <ErrorBanner error={voidPayment.error} />}
-
-            {allocationCount > 0 && (
-              <p className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text">
-                This will also remove the {allocationCount} allocation(s) this payment made. The
-                money did not move, so nothing it settled is settled — the documents go back to
-                being outstanding.
-              </p>
-            )}
-
-            <DateField
-              label="Reversal date"
-              value={date}
-              hint="The reversing journal's own entry date, which must itself fall in an open period."
-              onChange={setDate}
-            />
-
-            <Field>
-              <FieldLabel>Memo</FieldLabel>
-              <TextInput
-                value={memo}
-                autoComplete="off"
-                onChange={(event) => {
-                  setMemo(event.target.value);
-                }}
-              />
-            </Field>
-          </div>
-        </DialogContent>
+        <VoidPaymentForm payment={payment} contactName={contactName} onDone={onOpenChange} />
       )}
     </Dialog>
+  );
+}
+
+function VoidPaymentForm({
+  payment,
+  contactName,
+  onDone,
+}: {
+  readonly payment: Payment;
+  readonly contactName: string;
+  readonly onDone: (open: boolean) => void;
+}): ReactElement {
+  const [date, setDate] = useState(todayLocal);
+  const [memo, setMemo] = useState('');
+  const voidPayment = useVoidPayment();
+  const intentKey = useIntentKey();
+  const toast = useToast();
+  const count = payment.allocations.length;
+
+  function submit(): void {
+    const body = { date, memo: memo.trim() === '' ? null : memo.trim() };
+    voidPayment.mutate(
+      {
+        paymentId: payment.id,
+        body,
+        idempotencyKey: intentKey(`void:${payment.id}:${JSON.stringify(body)}`),
+      },
+      {
+        onSuccess: () => {
+          toast.success('Payment voided');
+          onDone(false);
+        },
+      },
+    );
+  }
+
+  return (
+    <DialogContent
+      title={`Void the ${formatMoney(payment.amount)} payment ${
+        payment.direction === 'received' ? 'from' : 'to'
+      } ${contactName}`}
+      description={
+        count === 0
+          ? 'This reverses the payment.'
+          : `This reverses the payment and removes the ${count === 1 ? 'amount' : `${count} amounts`} applied from it, so those documents are owed again.`
+      }
+      error={voidPayment.isError ? voidPayment.error : null}
+      footer={
+        <>
+          <DialogClose asChild>
+            <Button disabled={voidPayment.isPending}>Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="danger"
+            loading={voidPayment.isPending}
+            disabled={date === ''}
+            onClick={submit}
+          >
+            Void payment
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <DateField
+          label="Reversal date"
+          required
+          value={date}
+          hint="Must fall in an open period."
+          onChange={setDate}
+        />
+        <Field>
+          <FieldLabel>Memo</FieldLabel>
+          <TextInput
+            value={memo}
+            autoComplete="off"
+            onChange={(event) => {
+              setMemo(event.target.value);
+            }}
+          />
+        </Field>
+      </div>
+    </DialogContent>
   );
 }

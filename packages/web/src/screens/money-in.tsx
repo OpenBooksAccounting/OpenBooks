@@ -1,9 +1,12 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
+import { Button, PageHeader } from '../components';
 import { AgingView } from './money-in/aging';
 import { ViewSwitch } from './money-in/controls';
 import { PaymentsView } from './money-in/payments';
+import { RecordPaymentDialog } from './money-in/record-payment-dialog';
 
 /**
  * Money in and money out (OB-070; ROADMAP D-13, D-21, D-34, D-37, D-39, D-40).
@@ -19,17 +22,15 @@ import { PaymentsView } from './money-in/payments';
  *
  * Three consequences shape everything below, and each of them is a thing a user can see:
  *
- * 1. **Recording a payment never asks for an invoice.** The picker is optional, closed by
- *    default, below the fields that describe the movement. A deposit arriving before
- *    anyone has decided what it settles is the common case, not an incomplete entry.
- * 2. **The remainder is presented as an asset the user can spend.** "On account" is a
- *    column in the list and the first thing on the detail panel, in the accent role rather
- *    than the warning one. A screen that nagged about it would teach people to invent an
- *    allocation, which is precisely the un-auditable move the subledger replaces.
+ * 1. **Recording a payment never requires an invoice.** The apply section is open and
+ *    pre-filled oldest-first (D-UX-11), but the user can untick everything; a deposit
+ *    arriving before anyone has decided what it settles is a normal entry.
+ * 2. **The remainder is presented as an asset the user can spend.** "Unapplied" is a column
+ *    in the list and the first thing in the detail dialog, in the accent role rather than the
+ *    warning one, worded as credit kept for the contact.
  * 3. **The asymmetry is stated rather than discovered.** Over-allocating a *document* is
- *    refused (C3) and over-*paying* is fine. The allocation form says both, and when the
- *    server refuses, the refusal offers the repair — reduce to what the document owes and
- *    leave the difference as credit.
+ *    refused (C3) and over-*paying* is fine. When the server refuses, the refusal offers the
+ *    repair: reduce to what the document owes and leave the difference as credit.
  *
  * ## What this screen never computes
  *
@@ -56,25 +57,76 @@ const VIEWS: readonly { readonly id: View; readonly label: string }[] = [
   { id: 'aging', label: 'Aging' },
 ];
 
+/**
+ * The title follows the Direction filter (kept in the URL), so the page is called "Payments
+ * received" when it shows only those and plain "Payments" when it shows both directions.
+ */
+function titleFor(view: View, direction: string): string {
+  if (view === 'aging') return 'Aging';
+  if (direction === 'any') return 'Payments';
+  return direction === 'made' ? 'Payments made' : 'Payments received';
+}
+
 export function MoneyInScreen(): ReactElement {
   const [view, setView] = useState<View>('payments');
+  const [recording, setRecording] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const direction = params.get('direction') ?? 'received';
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold text-text">Money</h1>
+      <PageHeader
+        title={titleFor(view, direction)}
+        subtitle={
+          view === 'payments'
+            ? 'Money that came in or went out, and what each payment was applied to.'
+            : 'Who owes you, or whom you owe, grouped by how overdue it is.'
+        }
+        actions={
+          view === 'payments' ? (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setRecording(true);
+              }}
+            >
+              Record payment
+            </Button>
+          ) : undefined
+        }
+      />
 
       <ViewSwitch label="View" value={view} options={VIEWS} onChange={setView} />
 
-      {/**
-       * Unmounted rather than hidden, and the two hold their own state.
-       *
-       * Unlike the reports screen — where one period is one enquiry across four viewers —
-       * these two share no controls worth carrying: a payment list is filtered by contact
-       * and direction, and an aging report is drawn at a date. What they do share is the
-       * cache, so a payment recorded on the first tab invalidates the second's report and
-       * the credit is on it when the reader arrives.
-       */}
-      {view === 'payments' ? <PaymentsView /> : <AgingView />}
+      {/* Unmounted rather than hidden: the two hold their own state and share only the cache,
+          so a payment recorded on the first tab is already on the second's report. */}
+      {view === 'payments' ? (
+        <PaymentsView
+          onRecord={() => {
+            setRecording(true);
+          }}
+        />
+      ) : (
+        <AgingView />
+      )}
+
+      <RecordPaymentDialog
+        open={recording}
+        onOpenChange={setRecording}
+        initial={{ direction: direction === 'made' ? 'made' : 'received' }}
+        onRecorded={(paymentId) => {
+          // Opened rather than merely listed: the dialog states the credit the receipt just
+          // created, which is the fact the person who recorded it needs.
+          setParams(
+            (previous) => {
+              const next = new URLSearchParams(previous);
+              next.set('payment', paymentId);
+              return next;
+            },
+            { replace: true },
+          );
+        }}
+      />
     </div>
   );
 }

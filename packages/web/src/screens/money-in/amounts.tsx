@@ -106,18 +106,3 @@ export function AmountCell({
     </td>
   );
 }
-
-/**
- * `YYYY-MM-DD` in the reader's own timezone.
- *
- * Not `toISOString().slice(0, 10)`. A calendar date is not an instant — that is why
- * `scripts/codegen.mjs` maps `DATE` to `string` — and slicing a UTC instant puts a reader
- * west of UTC on tomorrow's date every evening, which on this screen would default a
- * payment into a period that may not be open.
- */
-export function todayCalendarDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}

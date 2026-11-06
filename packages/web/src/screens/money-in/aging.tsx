@@ -3,13 +3,16 @@ import { useState } from 'react';
 
 import {
   Combobox,
+  EmptyState,
   ErrorBanner,
   Field,
   FieldLabel,
+  FilterPanel,
   ResponsiveTable,
   Select,
 } from '../../components';
-import { Amount, AmountCell, todayCalendarDate } from './amounts';
+import { formatDate, todayLocal } from '../../lib/dates';
+import { Amount, AmountCell } from './amounts';
 import { CheckboxField, DateField } from './controls';
 import type { AgingAmounts, AgingControls, AgingDocument, AgingRow } from './queries';
 import { useAging, useContactOptions } from './queries';
@@ -51,8 +54,8 @@ import { useAging, useContactOptions } from './queries';
  */
 
 const LEDGER_OPTIONS = [
-  { value: 'receivable', label: 'Receivable — what customers owe us' },
-  { value: 'payable', label: 'Payable — what we owe vendors' },
+  { value: 'receivable', label: 'Customers who owe you' },
+  { value: 'payable', label: 'Vendors you owe' },
 ];
 
 /**
@@ -116,7 +119,7 @@ function creditsLast(documents: readonly AgingDocument[]): {
 
 export function AgingView(): ReactElement {
   const [controls, setControls] = useState<AgingControls>({
-    asOf: todayCalendarDate(),
+    asOf: todayLocal(),
     ledger: 'receivable',
     contactId: null,
     detail: false,
@@ -132,10 +135,10 @@ export function AgingView(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-        <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-col gap-2">
+        <FilterPanel>
           <Field className="w-72">
-            <FieldLabel>Ledger</FieldLabel>
+            <FieldLabel>Show</FieldLabel>
             <Select
               value={controls.ledger}
               options={LEDGER_OPTIONS}
@@ -146,10 +149,9 @@ export function AgingView(): ReactElement {
           </Field>
 
           <DateField
-            label="As at"
+            label="As of"
             className="w-44"
             value={controls.asOf}
-            hint="Changing this re-runs the report on the server."
             onChange={(asOf) => {
               set('asOf', asOf);
             }}
@@ -185,13 +187,10 @@ export function AgingView(): ReactElement {
               set('includeZero', includeZero);
             }}
           />
-        </div>
+        </FilterPanel>
 
-        <p className="text-xs text-text-subtle">
-          Computed as at the date above, from the documents and the allocations dated on or before
-          it — so last month&rsquo;s aging still prints last month&rsquo;s figures next year. It is
-          not a filter over what is already loaded, and it cannot be: today&rsquo;s allocations
-          against a past date&rsquo;s documents would be a report nobody could reproduce.
+        <p className="text-sm text-text-subtle">
+          Figures are worked out as of the date above, so a past date shows what was owed then.
         </p>
       </div>
 
@@ -214,19 +213,16 @@ export function AgingView(): ReactElement {
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1 border-b border-border-strong pb-2">
             <h2 className="text-lg font-semibold text-text">
-              {report.data.ledger === 'receivable' ? 'Accounts receivable' : 'Accounts payable'}{' '}
-              aging
+              {report.data.ledger === 'receivable' ? 'Customers who owe you' : 'Vendors you owe'}
             </h2>
             <p className="text-sm text-text-muted">
-              As at {report.data.asOf}, aged from the due date — which is what &ldquo;overdue&rdquo;
-              means to the person chasing it.
+              As of {formatDate(report.data.asOf)}, grouped by how long past the due date each
+              amount is.
             </p>
           </div>
 
           {report.data.rows.length === 0 ? (
-            <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-              Nothing is outstanding on this side as at {report.data.asOf}.
-            </p>
+            <EmptyState title={`Nothing is outstanding as of ${formatDate(report.data.asOf)}`} />
           ) : (
             <>
               <SummaryTable rows={report.data.rows} totals={report.data.totals} />
@@ -343,10 +339,9 @@ function DetailTable({ row }: { readonly row: AgingRow }): ReactElement | null {
                   className="py-1 pr-3 text-left text-sm font-medium"
                 >
                   <span className="text-text">Money on account</span>
-                  <span className="block text-xs font-normal text-text-subtle">
-                    Already in the control account and not yet applied to anything. Shown as its own
-                    negative row rather than netted across the documents above — netting would
-                    invent an allocation nobody made.
+                  <span className="block text-sm font-normal text-text-subtle">
+                    Money received that has not been applied to anything yet. Shown separately
+                    rather than subtracted from the documents above.
                   </span>
                 </th>
               </tr>
@@ -374,20 +369,20 @@ function DetailRow({ entry }: { readonly entry: AgingDocument }): ReactElement {
 
   return (
     <tr className="border-b border-border">
-      <td className="py-1 pr-3 font-mono text-sm text-text">
+      <td className="py-1 pr-3 text-sm text-text">
         {entry.documentNumber}
         {entry.reference !== null && (
-          <span className="block text-xs text-text-subtle">{entry.reference}</span>
+          <span className="block text-sm text-text-subtle">{entry.reference}</span>
         )}
       </td>
       <td className="py-1 pr-3 text-sm text-text-muted">{DOCUMENT_LABELS[entry.documentType]}</td>
-      <td className="py-1 pr-3 font-mono text-sm text-text-muted">{entry.issueDate}</td>
-      <td className="py-1 pr-3 font-mono text-sm text-text-muted">
+      <td className="py-1 pr-3 text-sm text-text-muted">{formatDate(entry.issueDate)}</td>
+      <td className="py-1 pr-3 text-sm text-text-muted">
         {/* Null on exactly the credit rows, and said in words rather than left blank: a
             blank cell reads as missing data, and this one is a statement. */}
-        {entry.dueDate ?? (credit ? 'Not chased' : '\u2014')}
+        {entry.dueDate === null ? (credit ? 'Not chased' : '\u2014') : formatDate(entry.dueDate)}
       </td>
-      <td className="py-1 pr-3 text-right font-mono text-sm text-text-muted">
+      <td className="py-1 pr-3 text-right text-sm tabular-nums text-text-muted">
         {entry.daysPastDue === null ? '\u2014' : entry.daysPastDue}
       </td>
       <td className="px-3 py-1 text-right">
