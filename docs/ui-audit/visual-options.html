@@ -1,0 +1,1113 @@
+<title>OpenBooks Visual Options</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<style>
+  /* Layout: one reading column; each example stacks "Today" above the chosen option so the
+   difference reads top-to-bottom at full width. Mocks are scoped to .mock and carry their
+   own app tokens, independent of this page's theme. */
+  :root {
+    --bg: oklch(0.985 0.003 264);
+    --panel: oklch(1 0 0);
+    --fg: oklch(0.209 0.016 266);
+    --muted: oklch(0.45 0.018 264);
+    --line: oklch(0.9 0.008 264);
+    --accent: oklch(0.522 0.196 261);
+    --accent-soft: oklch(0.943 0.028 258);
+    --ok: oklch(0.47 0.104 158);
+    --ok-soft: oklch(0.948 0.036 155);
+    --bad: oklch(0.475 0.176 27);
+    --bad-soft: oklch(0.945 0.028 22);
+    --font:
+      ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+      sans-serif;
+    --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --bg: oklch(0.145 0.012 267);
+      --panel: oklch(0.19 0.014 266);
+      --fg: oklch(0.95 0.005 264);
+      --muted: oklch(0.74 0.015 264);
+      --line: oklch(0.3 0.017 266);
+      --accent: oklch(0.72 0.14 259);
+      --accent-soft: oklch(0.3 0.1 264);
+      --ok: oklch(0.8 0.1 155);
+      --ok-soft: oklch(0.3 0.07 158);
+      --bad: oklch(0.82 0.09 22);
+      --bad-soft: oklch(0.32 0.11 27);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme='dark'] {
+    --bg: oklch(0.145 0.012 267);
+    --panel: oklch(0.19 0.014 266);
+    --fg: oklch(0.95 0.005 264);
+    --muted: oklch(0.74 0.015 264);
+    --line: oklch(0.3 0.017 266);
+    --accent: oklch(0.72 0.14 259);
+    --accent-soft: oklch(0.3 0.1 264);
+    --ok: oklch(0.8 0.1 155);
+    --ok-soft: oklch(0.3 0.07 158);
+    --bad: oklch(0.82 0.09 22);
+    --bad-soft: oklch(0.32 0.11 27);
+    color-scheme: dark;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.55 var(--font);
+  }
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding-block: 32px 64px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+  }
+  h1 {
+    font-size: 30px;
+    line-height: 1.15;
+    margin: 0;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  h2 {
+    font-size: 21px;
+    margin: 0;
+    text-wrap: balance;
+  }
+  h3 {
+    font-size: 13px;
+    margin: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  p {
+    margin: 0;
+    max-width: 68ch;
+  }
+  .lede {
+    color: var(--muted);
+  }
+  header.top {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .controls {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 5;
+    background: var(--bg);
+    padding-block: 10px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 22px;
+    align-items: center;
+  }
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    height: env(safe-area-inset-top, 0px);
+    z-index: 10;
+    background: var(--bg);
+  }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .seg button {
+    font: inherit;
+    font-size: 14px;
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--line);
+  }
+  .seg button[aria-pressed='true'] {
+    background: var(--accent);
+    color: oklch(1 0 0);
+  }
+  .seg button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .ctl-label {
+    font-size: 13px;
+    color: var(--muted);
+    margin-right: 6px;
+  }
+
+  .options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+  }
+  .opt {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .opt h2 {
+    font-size: 17px;
+  }
+  .opt ul {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tag {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  section.ex {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ex-head {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .frame {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .frame-label {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .frame-label b {
+    font-size: 14px;
+  }
+  .scroller {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .meas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    font-size: 12.5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--ok-soft);
+    color: var(--ok);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .chip.fail {
+    background: var(--bad-soft);
+    color: var(--bad);
+  }
+  .note {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .decide {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .decide ol {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 75ch;
+  }
+
+  /* ---------- Mock app tokens (OpenBooks tokens.css, verbatim values for "today") ---------- */
+  .mock {
+    --canvas: oklch(0.985 0.003 264);
+    --surface: oklch(1 0 0);
+    --sunken: oklch(0.967 0.005 264);
+    --selected: oklch(0.943 0.028 258);
+    --divider: oklch(0.928 0.008 264);
+    --ctl-border: oklch(0.928 0.008 264);
+    --text: oklch(0.209 0.016 266);
+    --muted: oklch(0.494 0.018 264);
+    --subtle: oklch(0.594 0.017 264);
+    --accent: oklch(0.522 0.196 261);
+    --accent-hover: oklch(0.452 0.176 262);
+    --accent-on: oklch(1 0 0);
+    --accent-text: oklch(0.522 0.196 261);
+    --danger: oklch(0.547 0.204 26);
+    --danger-hover: oklch(0.475 0.176 27);
+    --danger-on: oklch(1 0 0);
+    --danger-text: oklch(0.475 0.176 27);
+    --danger-soft: oklch(0.945 0.028 22);
+    --success-text: oklch(0.468 0.104 158);
+    --success-soft: oklch(0.948 0.036 155);
+    --warning-text: oklch(0.552 0.114 66);
+    --warning-soft: oklch(0.958 0.042 92);
+    --fs-body: 14px;
+    --fs-sm: 13px;
+    --fs-hint: 12px;
+    --fs-meta: 12px;
+    --fs-title: 28px;
+    --fs-card: 28px;
+    --row-py: 9px;
+    --ctl-h: 36px;
+    --date-font: var(--mono);
+    --amt-font: var(--mono);
+    --id-font: var(--mono);
+    --dialog-w: 512px;
+    background: var(--canvas);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--fs-body);
+    line-height: 1.5;
+  }
+  .mock[data-t='dark'] {
+    --canvas: oklch(0.121 0.012 267);
+    --surface: oklch(0.163 0.014 267);
+    --sunken: oklch(0.121 0.012 267);
+    --selected: oklch(0.298 0.106 264);
+    --divider: oklch(0.256 0.017 266);
+    --ctl-border: oklch(0.256 0.017 266);
+    --text: oklch(0.967 0.005 264);
+    --muted: oklch(0.714 0.015 264);
+    --subtle: oklch(0.594 0.017 264);
+    --accent: oklch(0.588 0.187 259);
+    --accent-hover: oklch(0.685 0.152 259);
+    --accent-text: oklch(0.685 0.152 259);
+    --danger: oklch(0.605 0.212 25);
+    --danger-hover: oklch(0.547 0.204 26);
+    --danger-text: oklch(0.888 0.062 22);
+    --danger-soft: oklch(0.312 0.112 27);
+    --success-text: oklch(0.892 0.072 155);
+    --success-soft: oklch(0.312 0.07 158);
+    --warning-text: oklch(0.907 0.096 88);
+    --warning-soft: oklch(0.362 0.074 62);
+  }
+
+  /* Shared fixes in A and B: contrast-only token moves (numbers in the measurement chips). */
+  .mock:is([data-v='a'], [data-v='b']) {
+    --subtle: oklch(0.52 0.018 264);
+    --ctl-border: oklch(0.66 0.015 264);
+    --warning-text: oklch(0.5 0.11 66);
+    --date-font: var(--font);
+    --id-font: var(--font);
+    --fs-hint: 13px;
+    --dialog-w: 640px;
+  }
+  .mock:is([data-v='a'], [data-v='b'])[data-t='dark'] {
+    --subtle: oklch(0.7 0.016 264);
+    --ctl-border: oklch(0.5 0.016 266);
+    --accent: oklch(0.522 0.196 261);
+    --accent-hover: oklch(0.452 0.176 262);
+    --danger: oklch(0.547 0.204 26);
+    --danger-hover: oklch(0.475 0.176 27);
+    --warning-text: oklch(0.907 0.096 88);
+  }
+  /* B: comfortable density. */
+  .mock[data-v='b'] {
+    --fs-body: 16px;
+    --fs-sm: 14px;
+    --fs-hint: 14px;
+    --fs-meta: 13px;
+    --fs-card: 30px;
+    --row-py: 13px;
+    --ctl-h: 40px;
+    --amt-font: var(--font);
+    --dialog-w: 680px;
+  }
+
+  .mock .pad {
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .mock .ttl {
+    font-size: var(--fs-title);
+    font-weight: 600;
+    line-height: 1.2;
+    margin: 0;
+  }
+  .mock .sub {
+    color: var(--muted);
+    font-size: var(--fs-sm);
+  }
+  .mock .cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .mock .card {
+    background: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .mock .card .lbl {
+    font-size: var(--fs-meta);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--subtle);
+  }
+  .mock[data-v='b'] .card .lbl,
+  .mock[data-v='a'] .card .lbl {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .mock .card .val {
+    font-size: var(--fs-card);
+    font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .mock .card .val.red {
+    color: var(--danger-text);
+  }
+  .mock .card .val.green {
+    color: var(--success-text);
+  }
+  .mock .card .foot {
+    font-size: var(--fs-sm);
+    color: var(--muted);
+  }
+  .mock .filters {
+    display: flex;
+    gap: 12px;
+    align-items: end;
+    flex-wrap: wrap;
+  }
+  .mock .fld {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mock .fld label {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+  }
+  .mock .req {
+    color: var(--danger-text);
+    margin-left: 2px;
+  }
+  .mock .ctl {
+    height: var(--ctl-h);
+    border: 1px solid var(--ctl-border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-body);
+    min-width: 0;
+  }
+  .mock .ctl.ph {
+    color: var(--subtle);
+  }
+  .mock .ctl.err {
+    border-color: var(--danger);
+  }
+  .mock .ctl .chev {
+    color: var(--subtle);
+    font-size: 11px;
+  }
+  .mock .hint {
+    font-size: var(--fs-hint);
+    color: var(--subtle);
+  }
+  .mock .errtxt {
+    font-size: var(--fs-hint);
+    color: var(--danger-text);
+  }
+  .mock table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .mock th {
+    text-align: left;
+    font-weight: 500;
+    font-size: var(--fs-meta);
+    color: var(--subtle);
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--divider);
+    white-space: nowrap;
+  }
+  .mock td {
+    padding: var(--row-py) 10px;
+    border-bottom: 1px solid var(--divider);
+    white-space: nowrap;
+  }
+  .mock .num {
+    text-align: right;
+    font-family: var(--amt-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .mock .date {
+    font-family: var(--date-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .mock .id {
+    font-family: var(--id-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .mock .rowno {
+    color: var(--subtle);
+    font-size: var(--fs-sm);
+  }
+  .mock .link {
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+  .mock .pill {
+    display: inline-block;
+    font-size: var(--fs-meta);
+    font-weight: 500;
+    padding: 1px 8px;
+    border-radius: 999px;
+  }
+  .mock .pill.over {
+    background: var(--danger-soft);
+    color: var(--danger-text);
+  }
+  .mock .pill.open {
+    background: var(--selected);
+    color: var(--accent-text);
+  }
+  .mock .pill.draft {
+    background: var(--sunken);
+    color: var(--subtle);
+  }
+  .mock .pill.paid {
+    background: var(--success-soft);
+    color: var(--success-text);
+  }
+  .mock:is([data-v='a'], [data-v='b']) .pill.draft {
+    color: var(--muted);
+  }
+  .mock .btn {
+    height: var(--ctl-h);
+    padding: 0 14px;
+    border-radius: 6px;
+    font: inherit;
+    font-size: var(--fs-body);
+    font-weight: 500;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: default;
+  }
+  .mock .btn.pri {
+    background: var(--accent);
+    color: var(--accent-on);
+  }
+  .mock .btn.pri.hov {
+    background: var(--accent-hover);
+  }
+  .mock .btn.sec {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--ctl-border);
+  }
+  .mock .btn.dan {
+    background: var(--danger);
+    color: var(--danger-on);
+  }
+  .mock .btn.dan.hov {
+    background: var(--danger-hover);
+  }
+  .mock .btn.ghost {
+    background: transparent;
+    color: var(--text);
+  }
+  .mock .dialog-stage {
+    background: color-mix(in oklab, var(--canvas) 70%, black 30%);
+    padding: 28px;
+    display: flex;
+    justify-content: center;
+  }
+  .mock .dialog {
+    width: var(--dialog-w);
+    max-width: 100%;
+    background: var(--surface);
+    border-radius: 10px;
+    border: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
+    max-height: 560px;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+  }
+  .mock .dialog .dh {
+    padding: 18px 20px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mock .dialog .dh h4 {
+    margin: 0;
+    font-size: calc(var(--fs-body) + 4px);
+  }
+  .mock .dialog .db {
+    padding: 8px 20px 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .mock .dialog .df {
+    padding: 12px 20px;
+    border-top: 1px solid var(--divider);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .mock .grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .mock .apply {
+    border: 1px solid var(--divider);
+    border-radius: 8px;
+  }
+  .mock .apply-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--divider);
+  }
+  .mock .apply-row:first-child {
+    border-top: 0;
+  }
+  .mock .box {
+    width: 18px;
+    height: 18px;
+    border: 1.5px solid var(--ctl-border);
+    border-radius: 4px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    color: var(--accent-on);
+  }
+  .mock .box.on {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .mock .collapsed {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    border: 1px solid var(--divider);
+    border-radius: 6px;
+    color: var(--muted);
+  }
+  .mock .prose {
+    font-size: var(--fs-sm);
+    color: var(--subtle);
+  }
+  .mock:is([data-v='a'], [data-v='b']) .prose {
+    color: var(--muted);
+    max-width: 65ch;
+    font-size: var(--fs-body);
+  }
+  .mock .detail-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .mock .crumbs {
+    font-size: var(--fs-meta);
+    color: var(--subtle);
+  }
+  .mock .bal {
+    display: flex;
+    gap: 32px;
+    align-items: baseline;
+    flex-wrap: wrap;
+  }
+  .mock .bal .big {
+    font-size: var(--fs-card);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .mock .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .w-list {
+    min-width: 820px;
+  }
+  .w-dialog {
+    min-width: 360px;
+  }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <h1>OpenBooks visual options</h1>
+    <p class="lede">
+      Each example shows the app as it renders today, built from the real values in
+      <code>styles/tokens.css</code>, above the option you pick in the bar below. The chips under
+      each mock are measured live in your browser: font size, and contrast against the surface the
+      element actually sits on. Red chips fail WCAG AA: 4.5:1 for text, 3:1 for control borders.
+    </p>
+  </header>
+
+  <div class="options">
+    <div class="opt">
+      <span class="tag">Option A</span>
+      <h2>Compact, fixed</h2>
+      <ul>
+        <li>Keeps today's density: 14px body, 36px controls</li>
+        <li>Faint gray text and field borders pass contrast</li>
+        <li>Hints and errors go from 12px to 13px</li>
+        <li>Dates and IDs in the normal font; amounts stay monospace</li>
+        <li>Dialogs widen to 640px; help text capped at 65 characters</li>
+      </ul>
+    </div>
+    <div class="opt">
+      <span class="tag">Option B</span>
+      <h2>Comfortable</h2>
+      <ul>
+        <li>Everything in A, plus a larger type scale</li>
+        <li>16px body, 14px hints and labels, 13px minimum</li>
+        <li>40px controls and roomier table rows</li>
+        <li>Amounts in the normal font with aligned digits</li>
+        <li>Fewer rows per screen: about 25% less dense</li>
+      </ul>
+    </div>
+    <div class="opt">
+      <span class="tag">Both options</span>
+      <h2>Same in A and B</h2>
+      <ul>
+        <li>Dark theme: blue and red buttons darken so white text passes</li>
+        <li>Field borders: 1.24:1 today, 3.1:1 light / 3.2:1 dark</li>
+        <li>Remove the row-number column from lists</li>
+        <li>One status pill per document, not three labels</li>
+        <li>Fix the width-limit bug (V-1), so nothing stretches</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="controls" role="group" aria-label="Comparison settings">
+    <span
+      ><span class="ctl-label">Compare today with</span>
+      <span class="seg" id="seg-v"
+        ><button type="button" id="v-a" data-v="a" aria-pressed="true">Option A</button
+        ><button type="button" id="v-b" data-v="b" aria-pressed="false">Option B</button></span
+      ></span
+    >
+    <span
+      ><span class="ctl-label">App theme</span>
+      <span class="seg" id="seg-t"
+        ><button type="button" id="t-light" data-t="light" aria-pressed="true">Light</button
+        ><button type="button" id="t-dark" data-t="dark" aria-pressed="false">Dark</button></span
+      ></span
+    >
+    <span
+      ><span class="ctl-label">Date style</span>
+      <span class="seg" id="seg-d"
+        ><button type="button" id="d-us" data-d="us" aria-pressed="true">Oct 5, 2026</button
+        ><button type="button" id="d-num" data-d="num" aria-pressed="false">10/05/2026</button
+        ><button type="button" id="d-iso" data-d="iso" aria-pressed="false">
+          2026-10-05
+        </button></span
+      ></span
+    >
+  </div>
+
+  <section class="ex" data-ex="list">
+    <div class="ex-head">
+      <h2>1. Invoice list</h2>
+      <p class="note">
+        This screen is used most. Check the uppercase card labels, the gray column headers, the
+        "Draft" pill, the row-number column beside the invoice number, and the monospace dates.
+      </p>
+    </div>
+  </section>
+
+  <section class="ex" data-ex="form">
+    <div class="ex-head">
+      <h2>2. A form: record a payment</h2>
+      <p class="note">
+        Today the dialog is 512px wide and scrolls even on a large screen, so the part that settles
+        the invoice is collapsed below the fold. Field borders are barely visible. Hints are 12px
+        gray paragraphs. The options keep the same fields but shorten the hints (from the copy pass
+        in theme T4), mark required fields, and show the invoices to apply up front.
+      </p>
+    </div>
+  </section>
+
+  <section class="ex" data-ex="detail">
+    <div class="ex-head">
+      <h2>3. Invoice header</h2>
+      <p class="note">
+        Today the number "7" is the headline, the status appears three times, and Void is a red
+        button with the same weight as Send. The options lead with the balance, show status once,
+        make Record payment the main action, and move Void into a menu.
+      </p>
+    </div>
+  </section>
+
+  <section class="ex" data-ex="buttons">
+    <div class="ex-head">
+      <h2>4. Buttons and badges</h2>
+      <p class="note">
+        Switch the app theme to <b>Dark</b> here. White text on today's blue measures 4.2:1 at rest
+        and 2.9:1 on hover. The options darken the fill so the label passes in both states.
+      </p>
+    </div>
+  </section>
+
+  <section class="ex" data-ex="prose">
+    <div class="ex-head">
+      <h2>5. Help text on a settings page</h2>
+      <p class="note">
+        The width-limit bug (V-1) lets help paragraphs run the full page width, about 180 characters
+        per line, in 13px gray. The options cap lines at 65 characters, use the darker gray, and
+        shorten the copy.
+      </p>
+    </div>
+  </section>
+
+  <div class="decide">
+    <h2>What to decide</h2>
+    <ol>
+      <li>
+        <b>A or B.</b> A keeps today's density for bookkeepers who scan long tables. B is easier to
+        read for owners who use the app occasionally. A mix also works: B's type sizes with A's row
+        height.
+      </li>
+      <li>
+        <b>Date style.</b> "Oct 5, 2026" is unambiguous and reads well in prose. "10/05/2026" is the
+        US-familiar choice. ISO in the normal font is the compact choice for accountants.
+      </li>
+      <li>
+        <b>Amounts: monospace or not.</b> A keeps monospace, as the current code comments intend: a
+        mis-keyed digit changes the width. B uses aligned digits in the normal font, which keeps
+        columns lined up but reads more like the rest of the page.
+      </li>
+    </ol>
+  </div>
+</div>
+
+<script>
+  (() => {
+    const state = { v: 'a', t: 'light', d: 'us' };
+    try {
+      const s = JSON.parse(localStorage.getItem('ob-visual') || '{}');
+      Object.assign(state, s);
+    } catch (e) {}
+
+    const MON = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    const fmtDate = (iso, v) => {
+      if (v === 'today' || state.d === 'iso') return iso;
+      const [y, m, d] = iso.split('-');
+      return state.d === 'us' ? `${MON[+m - 1]} ${+d}, ${y}` : `${m}/${d}/${y}`;
+    };
+    const LABEL = { today: 'Today', a: 'Option A: Compact, fixed', b: 'Option B: Comfortable' };
+
+    const invoices = [
+      ['7', 'Summit Outfitters', '2026-10-05', 'over', 'Overdue', '4,200.00', '2,100.00'],
+      ['10', 'Meridian Health Group', '2026-10-08', 'over', 'Overdue', '2,400.00', '2,400.00'],
+      ['12', 'Lumen Optics', '2026-11-06', 'open', 'Unpaid', '1,330.00', '1,330.00'],
+      ['Draft', 'Lumen Optics', '2026-11-06', 'draft', 'Draft', '8,750.00', '—'],
+      ['13', 'Birchwood Brewing', '2026-11-14', 'open', 'Unpaid', '3,100.00', '3,100.00'],
+      ['3', 'Kestrel Architecture', '2026-09-30', 'paid', 'Paid', '760.00', '0.00'],
+    ];
+
+    const views = {
+      list: (v) => {
+        const today = v === 'today';
+        const rows = invoices
+          .map(
+            (r, i) => `<tr>
+        ${today ? `<td class="rowno">${i + 1}</td>` : ''}
+        <td class="id link">${r[0] === 'Draft' ? 'Draft' : today ? r[0] : '#' + r[0]}</td>
+        <td>${r[1]}</td>
+        <td class="date">${fmtDate(r[2], v)}</td>
+        <td><span class="pill ${r[3]}" ${i === 3 ? 'data-m="Draft pill"' : i === 2 ? 'data-m="Unpaid pill"' : ''}>${r[4]}</span></td>
+        <td class="num">$${r[5]}</td>
+        <td class="num">${r[6] === '—' ? '—' : '$' + r[6]}</td></tr>`,
+          )
+          .join('');
+        return `<div class="pad w-list">
+        <div><p class="ttl">${today ? 'Sales Invoices' : 'Invoices'}</p><span class="sub">Manage and track your customer billing lifecycle.</span></div>
+        <div class="cards">
+          <div class="card"><div class="lbl" data-m="Card label">${today ? 'Total unpaid' : 'Total unpaid'}</div><div class="val">$14,270.00</div><div class="foot">Across 8 open invoices</div></div>
+          <div class="card"><div class="lbl">Total overdue</div><div class="val red">$7,410.00</div><div class="foot">4 overdue</div></div>
+          <div class="card"><div class="lbl">Paid in last 30 days</div><div class="val green">$1,300.00</div><div class="foot">Money in from customers</div></div>
+        </div>
+        <div class="filters">
+          <div class="fld" style="flex:1 1 260px"><div class="ctl ph" data-b="Search field border">Search by invoice number or customer…</div></div>
+          <div class="fld" style="width:200px"><label>Customer</label><div class="ctl" data-b="Select border">Any customer <span class="chev">▾</span></div></div>
+          <div class="fld" style="width:160px"><label>Status</label><div class="ctl">Any status <span class="chev">▾</span></div></div>
+        </div>
+        <table><thead><tr>${today ? '<th>#</th>' : ''}<th data-m="Column header">Invoice number</th><th>Customer</th><th>Due</th><th>Status</th><th style="text-align:right">Total</th><th style="text-align:right">Still owed</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
+      },
+      form: (v) => {
+        const today = v === 'today';
+        if (today) {
+          return `<div class="dialog-stage w-dialog"><div class="dialog">
+          <div class="dh"><h4>Record a payment</h4><span class="sub">Money that moved. What it settles is a separate decision, and it can wait.</span></div>
+          <div class="db">
+            <div class="fld"><label>Direction</label><div class="ctl">Received — money in, settles invoices <span class="chev">▾</span></div>
+              <span class="hint" data-m="Field hint">A received payment settles invoices; one made settles bills. An allocation may never cross the two.</span></div>
+            <div class="fld"><label>Contact</label><div class="ctl" data-b="Input border">Summit Outfitters</div>
+              <span class="hint">Required even with nothing applied: an unapplied payment is a credit balance on a contact, and one belonging to nobody could never be found again.</span></div>
+            <div class="fld"><label>Date</label><div class="ctl"><span class="date">11/06/2026</span></div>
+              <span class="hint">The date the money moved, and the entry date of the journal it posts. It must fall in an open period.</span></div>
+            <div class="fld"><label>Amount</label><div class="ctl err" style="justify-content:flex-end">0.00</div>
+              <span class="errtxt" data-m="Error text">must be greater than 0</span></div>
+            <div class="fld"><label>Account</label><div class="ctl ph">Search accounts…</div>
+              <span class="hint">The bank or cash account the money moved through.</span></div>
+            <div class="fld"><label>Reference</label><div class="ctl"></div>
+              <span class="hint">The bank's reference, the cheque number — whatever identifies this movement on a statement. A payment has no number of its own.</span></div>
+            <div class="fld"><label>Memo</label><div class="ctl"></div></div>
+            <div class="collapsed">Apply it to documents — optional <span class="chev">▸</span></div>
+          </div>
+          <div class="df"><button class="btn ghost" type="button" tabindex="-1">Cancel</button><button class="btn pri" type="button" tabindex="-1">Record payment</button></div>
+        </div></div>`;
+        }
+        return `<div class="dialog-stage w-dialog"><div class="dialog">
+        <div class="dh"><h4>Record a payment from a customer</h4></div>
+        <div class="db">
+          <div class="grid2">
+            <div class="fld"><label>Customer<span class="req" aria-hidden="true">*</span></label><div class="ctl" data-b="Input border">Summit Outfitters <span class="chev">▾</span></div></div>
+            <div class="fld"><label>Amount<span class="req" aria-hidden="true">*</span></label><div class="ctl err" style="justify-content:flex-end">0.00</div>
+              <span class="errtxt" data-m="Error text">Enter an amount greater than $0.00</span></div>
+            <div class="fld"><label>Date received<span class="req" aria-hidden="true">*</span></label><div class="ctl"><span class="date">${fmtDate('2026-11-06', v)}</span></div></div>
+            <div class="fld"><label>Deposited to<span class="req" aria-hidden="true">*</span></label><div class="ctl">Operating checking <span class="chev">▾</span></div></div>
+          </div>
+          <div class="fld"><label>Reference</label><div class="ctl ph">Check number or bank reference</div>
+            <span class="hint" data-m="Field hint">Helps you find this payment on your bank statement.</span></div>
+          <div class="fld"><label>Apply to invoices</label>
+            <div class="apply">
+              <div class="apply-row"><span class="box on">✓</span><span class="id">#7</span><span style="flex:1">Due <span class="date">${fmtDate('2026-10-05', v)}</span></span><span class="num">$2,100.00</span></div>
+              <div class="apply-row"><span class="box"></span><span class="id">#14</span><span style="flex:1">Due <span class="date">${fmtDate('2026-11-21', v)}</span></span><span class="num">$1,950.00</span></div>
+            </div>
+            <span class="hint">Anything not applied is kept as credit for this customer.</span></div>
+        </div>
+        <div class="df"><button class="btn ghost" type="button" tabindex="-1">Cancel</button><button class="btn pri" type="button" tabindex="-1">Record payment</button></div>
+      </div></div>`;
+      },
+      detail: (v) => {
+        const today = v === 'today';
+        if (today) {
+          return `<div class="pad" style="min-width:640px">
+          <span class="crumbs">Sales › Invoices › #7</span>
+          <div class="detail-top">
+            <div class="row"><p class="ttl" style="font-size:22px">7</p><span class="pill over">OVERDUE</span><span style="color:var(--danger-text);font-weight:500">Past due</span></div>
+            <div class="row"><button class="btn pri" type="button" tabindex="-1">Send</button><button class="btn sec" type="button" tabindex="-1">Print</button><button class="btn dan" type="button" tabindex="-1">Void</button></div>
+          </div>
+          <div class="card bal" style="justify-content:space-between">
+            <div><div class="lbl" data-m="Card label">Due date</div><div class="big date">2026-10-05</div><div style="color:var(--danger-text);font-size:var(--fs-sm)">Overdue</div></div>
+            <div class="bal"><div><div class="lbl">Still owed</div><div class="big" style="color:var(--danger-text)">$2,100.00</div></div><div><div class="lbl">Total paid</div><div class="big">$2,100.00</div></div></div>
+          </div></div>`;
+        }
+        return `<div class="pad" style="min-width:640px">
+        <span class="crumbs" data-m="Breadcrumb">Invoices › #7</span>
+        <div class="detail-top">
+          <div style="display:flex;flex-direction:column;gap:4px"><div class="row"><p class="ttl" style="font-size:calc(var(--fs-title) - 4px)">Invoice #7 · Summit Outfitters</p><span class="pill over">Overdue 32 days</span></div>
+            <span class="sub">Issued <span class="date">${fmtDate('2026-09-05', v)}</span> · Due <span class="date">${fmtDate('2026-10-05', v)}</span></span></div>
+          <div class="row"><button class="btn pri" type="button" tabindex="-1">Record payment</button><button class="btn sec" type="button" tabindex="-1">Send reminder</button><button class="btn sec" type="button" tabindex="-1" aria-label="More actions">More ▾</button></div>
+        </div>
+        <div class="card bal">
+          <div><div class="lbl" data-m="Card label">Balance due</div><div class="big">$2,100.00</div></div>
+          <div class="sub">of $4,200.00 · $2,100.00 paid on <span class="date">${fmtDate('2026-09-25', v)}</span></div>
+        </div></div>`;
+      },
+      buttons: (v) => `<div class="pad" style="min-width:560px">
+      <div class="row">
+        <button class="btn pri" type="button" tabindex="-1" data-m="Primary label">Record payment</button>
+        <button class="btn pri hov" type="button" tabindex="-1" data-m="Primary, hover">Hover</button>
+        <button class="btn sec" type="button" tabindex="-1" data-b="Secondary border">Print</button>
+        <button class="btn dan" type="button" tabindex="-1" data-m="Danger label">Void</button>
+      </div>
+      <div class="row">
+        <span class="pill over">Overdue</span><span class="pill open">Unpaid</span>
+        <span class="pill draft" data-m="Draft pill">Draft</span><span class="pill paid">Paid</span>
+        <span class="pill" style="background:var(--warning-soft);color:var(--warning-text)" data-m="Warning pill">Unclassified</span>
+      </div></div>`,
+      prose: (v) => {
+        const today = v === 'today';
+        const text = today
+          ? 'The accounting calendar. A period is a calendar month, and twelve of them are generated at a time from the month this organization’s fiscal year begins in — January. Every entry must fall inside one, and generating them is always something you do, never something a posting does for you.'
+          : 'Your books are divided into monthly periods. Create a year of periods before you record anything dated in that year. You can close a period once its month is reconciled.';
+        return `<div class="pad" style="min-width:${today ? 980 : 360}px">
+        <p class="ttl" style="font-size:calc(var(--fs-body) + 4px)">Fiscal periods</p>
+        <p class="prose" data-m="Help paragraph">${text}</p></div>`;
+      },
+    };
+
+    // Measurement: composite the element's colour over its nearest painted background and
+    // report WCAG contrast, so the chips describe exactly what is drawn.
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 1;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    const rgb = (c) => {
+      cx.clearRect(0, 0, 1, 1);
+      cx.fillStyle = '#000';
+      cx.fillStyle = c;
+      cx.fillRect(0, 0, 1, 1);
+      const d = cx.getImageData(0, 0, 1, 1).data;
+      return [d[0], d[1], d[2], d[3] / 255];
+    };
+    const lum = ([r, g, b]) => {
+      const f = (x) => {
+        x /= 255;
+        return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const bgOf = (el) => {
+      for (let e = el.parentElement; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        const k = rgb(c);
+        if (k[3] > 0.5) return k;
+      }
+      return [255, 255, 255, 1];
+    };
+    const ownBg = (el) => {
+      const k = rgb(getComputedStyle(el).backgroundColor);
+      return k[3] > 0.5 ? k : bgOf(el);
+    };
+    const ratio = (a, b) => {
+      const x = lum(a),
+        y = lum(b);
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    };
+
+    function measure(host, out) {
+      const chips = [];
+      host.querySelectorAll('[data-m]').forEach((el) => {
+        const s = getComputedStyle(el);
+        const fs = parseFloat(s.fontSize);
+        const r = ratio(rgb(s.color), ownBg(el));
+        const large = fs >= 24 || (fs >= 18.66 && parseInt(s.fontWeight, 10) >= 700);
+        const ok = r >= (large ? 3 : 4.5);
+        chips.push(
+          `<span class="chip${ok ? '' : ' fail'}">${el.dataset.m}: ${fs}px · ${r.toFixed(2)}:1 ${ok ? '✓' : '✗'}</span>`,
+        );
+      });
+      host.querySelectorAll('[data-b]').forEach((el) => {
+        const r = ratio(rgb(getComputedStyle(el).borderTopColor), bgOf(el));
+        const ok = r >= 3;
+        chips.push(
+          `<span class="chip${ok ? '' : ' fail'}">${el.dataset.b}: ${r.toFixed(2)}:1 ${ok ? '✓' : '✗'}</span>`,
+        );
+      });
+      out.innerHTML = chips.join('');
+    }
+
+    function frame(ex, v) {
+      const f = document.createElement('div');
+      f.className = 'frame';
+      f.innerHTML = `<div class="frame-label"><b>${LABEL[v]}</b></div>
+      <div class="scroller"><div class="mock" data-v="${v}" data-t="${state.t}">${views[ex](v)}</div></div>
+      <div class="meas" aria-label="Measurements for ${LABEL[v]}"></div>`;
+      return f;
+    }
+
+    function render() {
+      document.querySelectorAll('section.ex').forEach((sec) => {
+        sec.querySelectorAll('.frame').forEach((n) => n.remove());
+        const ex = sec.dataset.ex;
+        for (const v of ['today', state.v]) {
+          const f = frame(ex, v);
+          sec.appendChild(f);
+          measure(f.querySelector('.mock'), f.querySelector('.meas'));
+        }
+      });
+      for (const [seg, key] of [
+        ['seg-v', 'v'],
+        ['seg-t', 't'],
+        ['seg-d', 'd'],
+      ]) {
+        document
+          .querySelectorAll(`#${seg} button`)
+          .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[key] === state[key])));
+      }
+      try {
+        localStorage.setItem('ob-visual', JSON.stringify(state));
+      } catch (e) {}
+    }
+
+    document.querySelectorAll('.seg button').forEach((b) =>
+      b.addEventListener('click', () => {
+        for (const k of ['v', 't', 'd']) if (b.dataset[k]) state[k] = b.dataset[k];
+        render();
+      }),
+    );
+    render();
+  })();
+</script>

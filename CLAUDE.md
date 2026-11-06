@@ -179,6 +179,15 @@ nothing following the convention can sort after it; a registry test asserts it.
   `packages/plugin-api/src/providers.ts` must also be re-exported from that package's `index.ts` barrel,
   or no consumer can import it.
 - Prettier: 100 col, single quotes, semicolons, trailing commas.
+- **UI follows [`docs/design-system.md`](docs/design-system.md)**, adopted 2026-11-06 ("Option A").
+  Any new or changed screen in `packages/web` conforms to it, and reviews cite its rule IDs
+  (`DS-C3`). The rules most often broken: hints and errors are 13px, never 12px (DS-T1);
+  monospace is for money only (DS-T3); widths are the closed set `form`/`dialog`/`prose`/`content`,
+  because Tailwind's `max-w-sm`…`max-w-7xl` produce **no CSS** under D-24 (DS-L6); every
+  mutation shows pending, success and an in-place error (DS-F1–F4); irreversible actions use
+  `ConfirmDialog` (DS-F3); dates render through `formatDate` (DS-D1); and no decision IDs or raw
+  identifiers appear in copy (DS-X1, DS-D5). Where the code still differs, the doc wins;
+  Initiative UX in `ROADMAP.md` tracks the migration.
 - Pre-release, **migrations are edited in place** rather than appended to (D-15). This
   inverts permanently at first release.
 - Migration prefixes are four digits, and `0999_app_grants` is the ceiling on purpose:
