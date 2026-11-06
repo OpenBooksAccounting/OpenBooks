@@ -146,6 +146,24 @@ export default tseslint.config(
     },
   },
 
+  // --- Initiative UX guards (DS section 10) ---------------------------------
+  // 'warn' while the screen sweeps land; the orchestrator flips them to 'error' when each
+  // is clean. no-raw-date is type-aware and relies on the projectService set above.
+  {
+    files: ['packages/web/**/*.tsx'],
+    rules: {
+      'openbooks/no-dead-class': 'warn',
+      'openbooks/no-raw-date': 'warn',
+    },
+  },
+  {
+    files: ['packages/web/src/screens/**/*.tsx', 'packages/web/src/components/**/*.tsx'],
+    ignores: ['**/*.test.tsx'],
+    rules: {
+      'openbooks/no-internal-ids-in-copy': 'warn',
+    },
+  },
+
   // --- Tests ----------------------------------------------------------------
   {
     files: ['**/test/**/*.ts', '**/*.test.ts'],

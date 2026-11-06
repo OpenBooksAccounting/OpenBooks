@@ -2,6 +2,9 @@ import { noProcessEnv } from './rules/no-process-env.js';
 import { noFloatMoney } from './rules/no-float-money.js';
 import { noJournalWrites } from './rules/no-journal-writes.js';
 import { noRawColor } from './rules/no-raw-color.js';
+import { noDeadClass } from './rules/no-dead-class.js';
+import { noInternalIdsInCopy } from './rules/no-internal-ids-in-copy.js';
+import { noRawDate } from './rules/no-raw-date.js';
 
 /**
  * Project-specific lint rules. Each one enforces a guarantee the spec states in
@@ -20,6 +23,9 @@ const plugin = {
     'no-float-money': noFloatMoney,
     'no-journal-writes': noJournalWrites,
     'no-raw-color': noRawColor,
+    'no-dead-class': noDeadClass,
+    'no-internal-ids-in-copy': noInternalIdsInCopy,
+    'no-raw-date': noRawDate,
   },
 };
 
