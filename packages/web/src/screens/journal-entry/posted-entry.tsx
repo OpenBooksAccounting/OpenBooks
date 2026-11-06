@@ -1,13 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { api, idempotencyHeader, presentApiError, unwrap } from '../../api';
 import { permissionSet, useIdentity } from '../../auth/identity';
 import {
+  ActionMenu,
   Button,
   Dialog,
   DialogContent,
+  DocumentHeader,
   ErrorBanner,
   Field,
   FieldLabel,
@@ -15,9 +18,11 @@ import {
   ResponsiveTable,
   TextInput,
   formatMoney,
+  useToast,
 } from '../../components';
+import { formatDate, formatTimestamp, todayLocal } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import { totalsOf } from './balance';
-import { todayIsoDate } from './draft-state';
 import { idempotencyKeyFor, releaseIdempotencyKey } from './idempotency-keys';
 import { journalEntryKeys } from './queries';
 import type { PostedJournal, ReferenceData } from './queries';
@@ -52,7 +57,9 @@ export interface PostedEntryProps {
   readonly reference: ReferenceData;
   /** A reversal is itself a posted journal, so reversing simply replaces what is shown. */
   readonly onReversed: (reversal: PostedJournal) => void;
-  readonly onBackToDrafts: () => void;
+  /** Where Back goes, and what it is called — the caller knows where the user came from (B-12). */
+  readonly backLabel: string;
+  readonly onBack: () => void;
 }
 
 const REVERSE_JOURNAL = 'reverseJournal';
@@ -68,74 +75,73 @@ function AccountCell({
   return (
     <span className="flex flex-col">
       <span className="text-text">{account?.name ?? 'Unknown account'}</span>
-      {account !== undefined && (
-        <span className="font-mono text-xs text-text-subtle">{account.code}</span>
-      )}
+      {account !== undefined && <span className="text-sm text-text-muted">{account.code}</span>}
     </span>
   );
 }
 
 /**
- * The entry's standing in the reversal chain, as a banner (OB-236). Three states, and
- * they are exclusive — the double-reversal guard means an entry cannot both reverse
- * another and have been reversed. "Reversed" is the one that changes what the user may
- * do: a superseded entry cannot be reversed again, so the control below is withheld.
+ * What the entry's reversal status means, with a link to the other half of the pair
+ * (B-12: the chain used to be a dead end). Three states, and they are exclusive — the
+ * double-reversal guard means an entry cannot both reverse another and have been
+ * reversed. "Reversed" is the one that changes what the user may do: a superseded entry
+ * cannot be reversed again, so the control is withheld. The status pill lives in the
+ * header (DS-P3), so this carries the explanation only.
  */
-function StatusBanner({ journal }: { readonly journal: PostedJournal }): ReactElement {
+function StatusNote({ journal }: { readonly journal: PostedJournal }): ReactElement {
   if (journal.reversedByJournalId) {
     return (
-      <div className="flex flex-wrap items-start gap-3 rounded-lg border border-danger-border bg-danger-soft p-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold text-danger-text">This entry has been reversed</p>
-            <Pill tone="negative">Reversed</Pill>
-          </div>
-          <p className="text-sm text-text-muted">
-            A later reversing entry has undone it. Both remain in the books (D-02), and it cannot be
-            reversed again.
-          </p>
-        </div>
-      </div>
+      <p className="max-w-prose text-base text-text-muted">
+        A later entry has reversed this one, and it can’t be reversed again. Both stay in the books.{' '}
+        <Link
+          className="text-accent-text hover:underline"
+          to={documentRoute('journal', journal.reversedByJournalId)}
+        >
+          View reversal
+        </Link>
+      </p>
     );
   }
   if (journal.reversesJournalId) {
     return (
-      <div className="flex flex-wrap items-start gap-3 rounded-lg border border-accent-soft bg-accent-soft p-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold text-text">This entry reverses another</p>
-            <Pill tone="accent">Reversal</Pill>
-          </div>
-          <p className="text-sm text-text-muted">Both entries remain in the books.</p>
-        </div>
-      </div>
+      <p className="max-w-prose text-base text-text-muted">
+        This entry reverses an earlier one. Both stay in the books.{' '}
+        <Link
+          className="text-accent-text hover:underline"
+          to={documentRoute('journal', journal.reversesJournalId)}
+        >
+          View original
+        </Link>
+      </p>
     );
   }
   return (
-    <div className="flex flex-wrap items-start gap-3 rounded-lg border border-success-border bg-success-soft p-3">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="text-sm font-semibold text-success-text">Posted to the ledger</p>
-        <p className="text-sm text-text-muted">
-          This entry is part of the books and cannot be edited or deleted. A correction is a
-          reversal.
-        </p>
-      </div>
-    </div>
+    <p className="max-w-prose text-base text-text-muted">
+      Posted entries can’t be edited or deleted. To correct one, reverse it.
+    </p>
   );
+}
+
+function StatusPill({ journal }: { readonly journal: PostedJournal }): ReactElement {
+  if (journal.reversedByJournalId) return <Pill tone="negative">Reversed</Pill>;
+  if (journal.reversesJournalId) return <Pill tone="accent">Reversal</Pill>;
+  return <Pill tone="positive">Posted</Pill>;
 }
 
 export function PostedEntry({
   journal,
   reference,
   onReversed,
-  onBackToDrafts,
+  backLabel,
+  onBack,
 }: PostedEntryProps): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const identity = useIdentity();
   const canReverse = permissionSet(identity.data ?? null).has('journals.reverse');
 
   const [confirmingReversal, setConfirmingReversal] = useState(false);
-  const [reversalDate, setReversalDate] = useState(() => todayIsoDate());
+  const [reversalDate, setReversalDate] = useState(() => todayLocal());
   const [reversalMemo, setReversalMemo] = useState('');
   const [failure, setFailure] = useState<unknown>(null);
 
@@ -179,6 +185,7 @@ export function PostedEntry({
       void queryClient.invalidateQueries({ queryKey: journalEntryKeys.drafts });
       setConfirmingReversal(false);
       setReversalMemo('');
+      toast.success('Entry reversed');
       onReversed(reversal);
     } catch (error) {
       setFailure(error);
@@ -187,7 +194,34 @@ export function PostedEntry({
 
   return (
     <section className="flex flex-col gap-4" aria-label="Posted journal entry">
-      <StatusBanner journal={journal} />
+      <DocumentHeader
+        breadcrumb={
+          <button type="button" className="text-sm hover:underline" onClick={onBack}>
+            ← {backLabel}
+          </button>
+        }
+        title={journal.memo ?? `Journal entry on ${formatDate(journal.date)}`}
+        status={<StatusPill journal={journal} />}
+        meta={`Dated ${formatDate(journal.date)} · Posted ${formatTimestamp(journal.postedAt)}`}
+        balance={{ label: 'Total', amount: formatMoney(String(totals.debits)) }}
+        actions={
+          canReverse && journal.reversedByJournalId === null ? (
+            // Withheld once the entry has been reversed: the server's double-reversal guard
+            // would refuse a second reversal, so the affordance would only ever fail (D-02).
+            <ActionMenu
+              items={[
+                {
+                  label: 'Reverse entry…',
+                  tone: 'danger',
+                  onSelect: () => setConfirmingReversal(true),
+                },
+              ]}
+            />
+          ) : undefined
+        }
+      />
+
+      <StatusNote journal={journal} />
 
       {/*
         Only when the dialog is closed. A reversal can only fail from inside that
@@ -199,21 +233,6 @@ export function PostedEntry({
         dialog open, which is the reversal-succeeded-then-refetch-failed case.
       */}
       {presented !== null && !confirmingReversal && <ErrorBanner error={failure} />}
-
-      <dl className="flex flex-wrap gap-6">
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-text-subtle">Entry date</dt>
-          <dd className="text-text">{journal.date}</dd>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-text-subtle">Description</dt>
-          <dd className="text-text">{journal.memo ?? '—'}</dd>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-text-subtle">Journal</dt>
-          <dd className="font-mono text-xs text-text-muted">{journal.journalId}</dd>
-        </div>
-      </dl>
 
       <ResponsiveTable>
         <table className="w-full border-collapse text-base">
@@ -256,7 +275,7 @@ export function PostedEntry({
                   {line.dimensionValueIds.length === 0
                     ? '—'
                     : line.dimensionValueIds
-                        .map((id) => reference.valuesById.get(id)?.name ?? id)
+                        .map((id) => reference.valuesById.get(id)?.name ?? 'Unknown')
                         .join(', ')}
                 </td>
                 <td className="border-b border-border p-2 text-right font-mono tabular-nums">
@@ -284,49 +303,30 @@ export function PostedEntry({
         </table>
       </ResponsiveTable>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-        <Button onClick={onBackToDrafts}>Back to drafts</Button>
-
-        <div className="flex-1" />
-
-        {/* Withheld once the entry has been reversed: the server's double-reversal guard
-            would refuse a second reversal, so the affordance would only ever fail (D-02). */}
-        {canReverse && journal.reversedByJournalId === null && (
-          <Button
-            variant="danger"
-            disabled={reverse.isPending}
-            onClick={() => setConfirmingReversal(true)}
-          >
-            Reverse entry
-          </Button>
-        )}
-      </div>
-
       <Dialog open={confirmingReversal} onOpenChange={setConfirmingReversal}>
         <DialogContent
           title="Reverse this entry"
-          description={
-            'A new journal is posted with every line’s side inverted. The original is ' +
-            'untouched, and after this both entries exist.'
-          }
+          description={`Posts a new entry for ${formatMoney(String(totals.debits))} with every line flipped. The original stays.`}
           footer={
             <>
-              <Button onClick={() => setConfirmingReversal(false)}>Cancel</Button>
+              <Button disabled={reverse.isPending} onClick={() => setConfirmingReversal(false)}>
+                Cancel
+              </Button>
               <Button
                 variant="danger"
-                disabled={reverse.isPending}
+                loading={reverse.isPending}
                 onClick={() => {
                   void handleReverse();
                 }}
               >
-                {reverse.isPending ? 'Reversing…' : 'Post reversal'}
+                Post reversal
               </Button>
             </>
           }
         >
           <div className="flex flex-col gap-4">
             {presented !== null && <ErrorBanner error={failure} />}
-            <Field error={fieldErrors['date']}>
+            <Field required error={fieldErrors['date']}>
               <FieldLabel>Reversal date</FieldLabel>
               <TextInput
                 type="date"

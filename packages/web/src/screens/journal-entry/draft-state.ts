@@ -166,18 +166,3 @@ export function withAxisValue(
     dimensionValueIds: valueId === null ? others : [...others, valueId],
   };
 }
-
-/**
- * Today, from the local calendar rather than from UTC.
- *
- * `toISOString().slice(0, 10)` is the obvious version and it is wrong for a third of
- * every day west of Greenwich: an entry made at 7pm in New York would be dated
- * tomorrow, land in next month's period, and be refused or misfiled depending on which
- * periods are open.
- */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}

@@ -122,7 +122,7 @@ describe('RecurringJournalsScreen', () => {
     // it — "Every 2 months", never a bare "Monthly" that drops the multiplier.
     expect(screen.getByText('Every 2 months')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('2026-08-01')).toBeInTheDocument();
+    expect(screen.getByText('Aug 1, 2026')).toBeInTheDocument();
   });
 
   it('shows a paused template with no next run date rather than one the engine will not honour', async () => {
@@ -131,7 +131,7 @@ describe('RecurringJournalsScreen', () => {
 
     expect(await screen.findByText('Monthly rent accrual')).toBeInTheDocument();
     expect(screen.getByText('Paused')).toBeInTheDocument();
-    expect(screen.queryByText('2026-08-01')).not.toBeInTheDocument();
+    expect(screen.queryByText('Aug 1, 2026')).not.toBeInTheDocument();
   });
 
   it('creates a template with one idempotency key and the exact balanced body the contract describes', async () => {
@@ -165,12 +165,12 @@ describe('RecurringJournalsScreen', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'New recurring journal' });
 
-    await user.type(within(dialog).getByLabelText('Name'), 'Monthly rent accrual');
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Monthly rent accrual');
 
     // `fireEvent.change`, not `user.type`: a native date input has no segmented keyboard
     // model in jsdom to drive one key at a time, `journal-entry.test.tsx`'s own reason for
     // reaching for the same escape hatch on the one control `user-event` cannot drive.
-    fireEvent.change(within(dialog).getByLabelText('Start date'), {
+    fireEvent.change(within(dialog).getByLabelText(/^Start date/), {
       target: { value: '2026-08-01' },
     });
 
@@ -245,5 +245,45 @@ describe('RecurringJournalsScreen', () => {
     expect(patch?.body).toEqual({ isActive: false });
     expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
     expect(patch?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('stops repeating only after a confirmation, in plain words', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      listRoute([template({ isActive: true })]),
+      {
+        method: 'POST',
+        path: '/v1/recurring-journals/:templateId/deactivate',
+        reply: () => ({ status: 200, body: template({ isActive: false }) }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<RecurringJournalsScreen />);
+
+    // No red "Retire" button in the row: stopping lives in the row's menu.
+    expect(await screen.findByRole('button', { name: 'Pause Monthly rent accrual' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Retire/ })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'More actions for Monthly rent accrual' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Stop repeating…' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Stop repeating this journal?' });
+    expect(dialog).toHaveTextContent('No new journals will be created');
+    expect(dialog).not.toHaveTextContent(/materiali|retire|actor/i);
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Stop repeating' }));
+    await waitFor(() => {
+      expect(stub.calls.some((call) => call.path.endsWith('/deactivate'))).toBe(true);
+    });
+  });
+
+  it('describes what each run does without scheduler jargon', async () => {
+    installApiStub([...referenceRoutes(), listRoute([template({})])]);
+    renderWithQueryClient(<RecurringJournalsScreen />);
+
+    expect(
+      await screen.findByText('Create a draft each time (review before it posts)'),
+    ).toBeVisible();
   });
 });

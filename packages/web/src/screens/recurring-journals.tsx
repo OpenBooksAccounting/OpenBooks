@@ -1,7 +1,18 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner, Field, FieldLabel, Select } from '../components';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+  useToast,
+} from '../components';
+import { useUrlFilters } from '../lib/use-url-filters';
 import { DeactivateTemplateDialog } from './recurring-journals/deactivate-dialog';
 import { TemplateList } from './recurring-journals/list';
 import {
@@ -14,7 +25,7 @@ import type { RecurringJournalTemplate } from './recurring-journals/queries';
 import { TemplateFormDialog } from './recurring-journals/template-form';
 
 /**
- * Recurring journals (OB-167) — templates the scheduler materialises into ordinary GL
+ * Recurring journals (OB-167) — templates the scheduler turns into ordinary GL
  * journals each cycle (OB-162; ROADMAP D-90) — `recurring-invoices.tsx`'s shape.
  *
  * ## What a template is not, and why this screen stays small
@@ -30,15 +41,16 @@ import { TemplateFormDialog } from './recurring-journals/template-form';
  *
  * - **Pause** — `PATCH { isActive: false }` — reversible, a toggle on the list.
  * - **Resume** — `PATCH { isActive: true }` — the same toggle, the other way.
- * - **Retire** — `POST …/deactivate` — a one-way door, confirmed in its own dialog.
+ * - **Stop repeating** (the wire route is `deactivate`) — `POST …/deactivate` — a one-way
+ *   door, confirmed in its own dialog.
  *
  * There is no dedicated pause/resume route; both are the general update carrying one
- * field. Folding retire into the same toggle would make an irreversible action one
+ * field. Folding stop into the same toggle would make an irreversible action one
  * accidental second click away from a reversible one, which is why it stays a separate,
  * confirmed control (`deactivate-dialog.tsx`).
  */
 
-type ActiveFilter = 'active' | 'all';
+const DEFAULT_FILTERS = { status: 'active' };
 
 const FILTER_OPTIONS = [
   { value: 'active', label: 'Active only' },
@@ -46,7 +58,9 @@ const FILTER_OPTIONS = [
 ];
 
 export function RecurringJournalsScreen(): ReactElement {
-  const [filter, setFilter] = useState<ActiveFilter>('active');
+  const [{ status }, setFilters] = useUrlFilters(DEFAULT_FILTERS);
+  const filter = status === 'all' ? 'all' : 'active';
+  const toast = useToast();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringJournalTemplate | null>(null);
   const [deactivating, setDeactivating] = useState<RecurringJournalTemplate | null>(null);
@@ -65,38 +79,35 @@ export function RecurringJournalsScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Recurring journals</h1>
-          <p className="max-w-form text-text-muted">
-            Templates the scheduler turns into ordinary GL journals each cycle — fixed accounts,
-            fixed amounts, posted verbatim.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={reference.data === null}
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          New recurring journal
-        </Button>
-      </div>
+      <PageHeader
+        title="Recurring journals"
+        subtitle="Journal entries that repeat on a schedule, like rent or insurance."
+        actions={
+          <Button
+            variant="primary"
+            disabled={reference.data === null}
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            New recurring journal
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
+      <FilterPanel activeCount={filter === 'all' ? 1 : 0}>
         <Field className="w-48">
           <FieldLabel>Status</FieldLabel>
           <Select
             value={filter}
             options={FILTER_OPTIONS}
             onValueChange={(value) => {
-              setFilter(value === 'all' ? 'all' : 'active');
+              setFilters({ status: value === 'all' ? 'all' : 'active' });
             }}
           />
         </Field>
-      </div>
+      </FilterPanel>
 
       {reference.error != null && (
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
@@ -116,11 +127,27 @@ export function RecurringJournalsScreen(): ReactElement {
       <TemplateList
         templates={templates}
         loading={list.isPending}
-        emptyMessage={
-          filter === 'active'
-            ? 'No active recurring journals. A new one starts active — pausing or retiring it is ' +
-              'always available afterwards.'
-            : 'No recurring journals yet.'
+        empty={
+          filter === 'active' ? (
+            <EmptyState
+              title="No active recurring journals"
+              body="Set up an entry that repeats on a schedule, like rent or insurance. You can pause it any time."
+              action={
+                <Button
+                  variant="primary"
+                  disabled={reference.data === null}
+                  onClick={() => {
+                    setEditing(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  New recurring journal
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState title="No recurring journals yet" />
+          )
         }
         togglePendingId={togglePendingId}
         onEdit={(template) => {
@@ -135,7 +162,14 @@ export function RecurringJournalsScreen(): ReactElement {
               active: !template.isActive,
               idempotencyKey: intentKey(`${template.isActive ? 'pause' : 'resume'}:${template.id}`),
             },
-            { onSettled: () => setTogglePendingId(null) },
+            {
+              onSuccess: () => {
+                toast.success(
+                  template.isActive ? 'Recurring journal paused' : 'Recurring journal resumed',
+                );
+              },
+              onSettled: () => setTogglePendingId(null),
+            },
           );
         }}
         onDeactivate={(template) => {
@@ -146,12 +180,12 @@ export function RecurringJournalsScreen(): ReactElement {
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}

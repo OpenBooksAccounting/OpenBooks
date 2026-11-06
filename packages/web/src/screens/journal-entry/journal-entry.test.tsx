@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import type { UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -355,7 +356,9 @@ function renderScreen(): void {
   });
   render(
     <QueryClientProvider client={client}>
-      <JournalEntryScreen />
+      <MemoryRouter>
+        <JournalEntryScreen />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -371,7 +374,14 @@ function postCalls(): readonly RecordedCall[] {
 }
 
 function postButton(): HTMLElement {
-  return screen.getByRole('button', { name: 'Post entry' });
+  return screen.getByRole('button', { name: 'Post journal entry' });
+}
+
+/** Post is deliberate (B-10): the toolbar button opens a confirmation, and this confirms it. */
+async function postIt(user: UserEvent): Promise<void> {
+  await user.click(postButton());
+  const dialog = await screen.findByRole('dialog', { name: 'Post this entry to the ledger?' });
+  await user.click(within(dialog).getByRole('button', { name: 'Post entry' }));
 }
 
 // --- Tests ------------------------------------------------------------------
@@ -443,11 +453,11 @@ describe('posting', () => {
     server.setPostResponse(() =>
       json(500, apiError('internal_error', 'The request could not be completed.')),
     );
-    await user.click(postButton());
+    await postIt(user);
     await screen.findByText('Something went wrong');
 
     server.setPostResponse(() => json(201, POSTED));
-    await user.click(postButton());
+    await postIt(user);
     await screen.findByRole('region', { name: 'Posted journal entry' });
 
     const posts = postCalls();
@@ -472,9 +482,9 @@ describe('posting', () => {
         }),
     );
 
-    await user.click(postButton());
+    await postIt(user);
 
-    const inFlight = await screen.findByRole('button', { name: 'Posting…' });
+    const inFlight = await screen.findByRole('button', { name: 'Post entry' });
     expect(inFlight).toBeDisabled();
     await user.click(inFlight);
 
@@ -493,7 +503,7 @@ describe('posting', () => {
     await startDraft(user);
 
     await user.type(screen.getByRole('textbox', { name: 'Debit, line 1' }), '1500');
-    await user.click(postButton());
+    await postIt(user);
     await screen.findByRole('region', { name: 'Posted journal entry' });
 
     const patches = server.calls.filter((call) => call.method === 'PATCH');
@@ -518,7 +528,7 @@ describe('a refused post', () => {
       ),
     );
 
-    await user.click(postButton());
+    await postIt(user);
 
     const indicator = await screen.findByRole('status');
     expect(within(indicator).getByText('Debits and credits must be equal.')).toBeInTheDocument();
@@ -538,7 +548,7 @@ describe('a refused post', () => {
       ),
     );
 
-    await user.click(postButton());
+    await postIt(user);
 
     expect(await screen.findByText('This line has no account.')).toBeInTheDocument();
     expect(
@@ -564,7 +574,7 @@ describe('a refused post', () => {
       json(412, apiError('precondition_failed', 'The period containing 2026-07-01 is closed.')),
     );
 
-    await user.click(postButton());
+    await postIt(user);
 
     expect(await screen.findByText('The period containing 2026-07-01 is closed.')).toBeVisible();
     expect(screen.getByRole('region', { name: 'Journal entry draft' })).toBeInTheDocument();
@@ -574,7 +584,7 @@ describe('a refused post', () => {
 describe('a posted entry', () => {
   async function post(user: UserEvent): Promise<void> {
     await startDraft(user);
-    await user.click(postButton());
+    await postIt(user);
     await screen.findByRole('region', { name: 'Posted journal entry' });
   }
 
@@ -589,9 +599,18 @@ describe('a posted entry', () => {
     await post(user);
 
     const entry = screen.getByRole('region', { name: 'Posted journal entry' });
-    expect(within(entry).getByRole('button', { name: 'Reverse entry' })).toBeInTheDocument();
+    await user.click(within(entry).getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Reverse entry…' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
 
-    for (const forbidden of [/edit/i, /delete/i, /discard/i, /save/i, /remove/i, /post entry/i]) {
+    for (const forbidden of [
+      /edit/i,
+      /delete/i,
+      /discard/i,
+      /save/i,
+      /remove/i,
+      /post journal entry/i,
+    ]) {
       expect(screen.queryByRole('button', { name: forbidden })).toBeNull();
     }
 
@@ -609,21 +628,61 @@ describe('a posted entry', () => {
     expect(within(entry).getByText('Cash at bank')).toBeInTheDocument();
     expect(within(entry).getByText('Acme Supplies')).toBeInTheDocument();
     expect(within(entry).getByText('Sales team')).toBeInTheDocument();
-    expect(within(entry).getAllByText('$1,500.00')).toHaveLength(4);
+    // Two lines, the two totals, and the header's total.
+    expect(within(entry).getAllByText('$1,500.00')).toHaveLength(5);
   });
 
   it('reverses through a deliberate confirmation and shows the reversal', async () => {
     const user = userEvent.setup();
     await post(user);
 
-    await user.click(screen.getByRole('button', { name: 'Reverse entry' }));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Reverse entry…' }));
+
+    // Reversal asks first: opening it posts nothing.
+    expect(server.calls.filter((call) => call.path.endsWith('/reverse'))).toHaveLength(0);
     await user.click(await screen.findByRole('button', { name: 'Post reversal' }));
 
-    expect(await screen.findByText(/This entry reverses another/)).toBeInTheDocument();
+    expect(await screen.findByText(/This entry reverses an earlier one/)).toBeInTheDocument();
 
     const reversals = server.calls.filter((call) => call.path.endsWith('/reverse'));
     expect(reversals).toHaveLength(1);
     expect(reversals[0]?.idempotencyKey).toEqual(expect.any(String));
+  });
+});
+
+describe('confirmations', () => {
+  it('asks before posting, naming the lines, total and date, and posts only on confirm', async () => {
+    const user = userEvent.setup();
+    await startDraft(user);
+
+    await user.click(postButton());
+    const dialog = await screen.findByRole('dialog', { name: 'Post this entry to the ledger?' });
+    expect(dialog).toHaveTextContent('It can’t be edited afterwards'.replace('’', "'"));
+    expect(postCalls()).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(postCalls()).toHaveLength(0);
+
+    await postIt(user);
+    await screen.findByRole('region', { name: 'Posted journal entry' });
+    expect(postCalls()).toHaveLength(1);
+  });
+
+  it('asks before discarding a draft', async () => {
+    const user = userEvent.setup();
+    await startDraft(user);
+
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Discard draft…' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this draft?' });
+    expect(server.calls.some((call) => call.method === 'DELETE')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Discard draft' }));
+    await waitFor(() => {
+      expect(server.calls.some((call) => call.method === 'DELETE')).toBe(true);
+    });
   });
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 
 import {
   Button,
@@ -10,12 +11,17 @@ import {
   FilterPanel,
   Pill,
   ResponsiveTable,
+  ROW_LINK_ROW_CLASSES,
+  RowLink,
   TextInput,
 } from '../../components';
-import { formatDate } from '../../lib/dates';
+import { formatDate, formatTimestamp } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
+import { useUrlFilters } from '../../lib/use-url-filters';
+import { enumLabel } from '../../lib/vocab';
 import { useIsCompact } from '../../lib/use-viewport';
 import { formatMoney } from '../../money/format';
-import { NO_JOURNAL_FILTERS, useJournalsList } from './queries';
+import { useJournalsList } from './queries';
 import type { JournalSummary, JournalsFilters } from './queries';
 
 /**
@@ -26,26 +32,33 @@ import type { JournalSummary, JournalsFilters } from './queries';
  * Newest first, paged on demand with "Load more" (OB-259, B-1: the first version fetched
  * one page oldest-first and ignored `nextCursor`, so recent entries were unreachable).
  * Filters are an entry-date range and a memo/reference search — the ways a person looks
- * for a specific entry. There is still no summary card: the trial balance and the audit
- * report cover the aggregate view. Filter state is local rather than in the URL so the
- * list renders without a router (its isolated test), at the cost of not being linkable.
+ * for a specific entry. They live in the URL (`useUrlFilters`) so a filtered view survives
+ * a reload and can be linked. There is still no summary card: the trial balance and the
+ * audit report cover the aggregate view.
  *
- * `source` is read back verbatim rather than being a closed set the client re-labels
- * beyond "Manual"/"Reversal" — `journals.ts`'s route documents only that it is a string,
- * so an unrecognised value (a future source the server adds) is shown as-is rather than
- * hidden behind a label this file does not know.
+ * `source` is a free string on the wire; the labels below cover every source the server
+ * writes today, and anything else reads "Unknown" rather than a raw code (DS-D5).
  */
-export interface JournalsListProps {
-  readonly onOpen: (journalId: string) => void;
-}
-
 const KNOWN_SOURCE_LABELS: Readonly<Record<string, string>> = {
   manual: 'Manual',
   reversal: 'Reversal',
+  recurring: 'Recurring',
+  invoice: 'Invoice',
+  bill: 'Bill',
+  expense: 'Expense',
+  credit_note: 'Credit note',
+  vendor_credit: 'Vendor credit',
+  payment: 'Payment',
+  clearing: 'Payment matching',
+  inventory: 'Inventory',
+  depreciation: 'Depreciation',
+  disposal: 'Asset disposal',
+  opening: 'Opening balance',
 };
 
+/** An unrecognised source reads "Unknown" rather than a raw code (DS-D5). */
 function sourceLabel(source: string): string {
-  return KNOWN_SOURCE_LABELS[source] ?? source;
+  return enumLabel(KNOWN_SOURCE_LABELS, source);
 }
 
 /**
@@ -58,25 +71,21 @@ function ReversedBadge({ journal }: { readonly journal: JournalSummary }): React
   return journal.reversedByJournalId ? <Pill tone="negative">Reversed</Pill> : null;
 }
 
-/** A local, browser-formatted rendering of the posted instant. Not a report figure —
- * `postedAt` is when the write happened, shown for orientation, not for arithmetic. */
-function formatPostedAt(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
-}
+/** A plain object type, which `useUrlFilters` requires (an interface has no index signature). */
+const URL_FILTER_DEFAULTS = { from: '', to: '', q: '' };
 
 /** Search is applied after typing pauses, so each keystroke is not a request. */
 const SEARCH_DEBOUNCE_MS = 300;
 
-export function JournalsList({ onOpen }: JournalsListProps): ReactElement {
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [search, setSearch] = useState('');
-  const [q, setQ] = useState('');
+export function JournalsList(): ReactElement {
+  const navigate = useNavigate();
+  const [filterValues, setFilters, clearUrlFilters] = useUrlFilters(URL_FILTER_DEFAULTS);
+  const { from, to, q } = filterValues;
+  const [search, setSearch] = useState(q);
   useEffect(() => {
-    const timer = setTimeout(() => setQ(search.trim()), SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => setFilters({ q: search.trim() }), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, setFilters]);
 
   const filters: JournalsFilters = { from, to, q };
   const activeCount = [from, to, q].filter((value) => value !== '').length;
@@ -86,10 +95,8 @@ export function JournalsList({ onOpen }: JournalsListProps): ReactElement {
   const isCompact = useIsCompact();
 
   function clearFilters(): void {
-    setFrom(NO_JOURNAL_FILTERS.from);
-    setTo(NO_JOURNAL_FILTERS.to);
-    setSearch(NO_JOURNAL_FILTERS.q);
-    setQ(NO_JOURNAL_FILTERS.q);
+    setSearch('');
+    clearUrlFilters();
   }
 
   const controls = (
@@ -100,11 +107,15 @@ export function JournalsList({ onOpen }: JournalsListProps): ReactElement {
       </Field>
       <Field className="w-full md:w-40">
         <FieldLabel>From</FieldLabel>
-        <TextInput type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <TextInput
+          type="date"
+          value={from}
+          onChange={(e) => setFilters({ from: e.target.value })}
+        />
       </Field>
       <Field className="w-full md:w-40">
         <FieldLabel>To</FieldLabel>
-        <TextInput type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <TextInput type="date" value={to} onChange={(e) => setFilters({ to: e.target.value })} />
       </Field>
     </FilterPanel>
   );
@@ -120,12 +131,20 @@ export function JournalsList({ onOpen }: JournalsListProps): ReactElement {
     body = filtered ? (
       <EmptyState title="No journals match" filtered={{ onClear: clearFilters }} />
     ) : (
-      <EmptyState title="No journals have been posted yet." />
+      <EmptyState
+        title="No journals have been posted yet."
+        body="Journals are the entries behind every invoice, bill and bank match. You can also create a manual entry."
+        action={
+          <Button variant="primary" onClick={() => void navigate('/journal-entry')}>
+            New journal entry
+          </Button>
+        }
+      />
     );
   } else {
     body = (
       <>
-        <JournalRows items={list.items} isCompact={isCompact} onOpen={onOpen} />
+        <JournalRows items={list.items} isCompact={isCompact} />
         {list.hasMore && (
           <div>
             <Button onClick={list.loadMore} loading={list.isFetchingMore}>
@@ -148,16 +167,14 @@ export function JournalsList({ onOpen }: JournalsListProps): ReactElement {
 function JournalRows({
   items,
   isCompact,
-  onOpen,
 }: {
   readonly items: readonly JournalSummary[];
   readonly isCompact: boolean;
-  readonly onOpen: (journalId: string) => void;
 }): ReactElement {
   return isCompact ? (
     <ul className="flex flex-col gap-3" aria-label="Posted journals">
       {items.map((journal) => (
-        <JournalCard key={journal.journalId} journal={journal} onOpen={onOpen} />
+        <JournalCard key={journal.journalId} journal={journal} />
       ))}
     </ul>
   ) : (
@@ -191,18 +208,17 @@ function JournalRows({
         </thead>
         <tbody>
           {items.map((journal) => (
-            <tr key={journal.journalId} className="border-t border-border hover:bg-surface-hover">
-              <td className="p-2">
-                <button
-                  type="button"
-                  onClick={() => onOpen(journal.journalId)}
-                  className="rounded-sm text-text tabular-nums underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
-                >
+            <tr
+              key={journal.journalId}
+              className={`border-t border-border ${ROW_LINK_ROW_CLASSES}`}
+            >
+              <td className="p-2 tabular-nums">
+                <RowLink to={documentRoute('journal', journal.journalId)}>
                   {journal.sequenceNumber}
-                </button>
+                </RowLink>
               </td>
               <td className="p-2 tabular-nums text-text-muted">{formatDate(journal.date)}</td>
-              <td className="min-w-0 max-w-xs truncate p-2 text-text">{journal.memo ?? '—'}</td>
+              <td className="min-w-0 max-w-form truncate p-2 text-text">{journal.memo ?? '—'}</td>
               <td className="p-2">
                 <Pill tone={journal.reversesJournalId ? 'accent' : 'neutral'}>
                   {sourceLabel(journal.source)}
@@ -211,11 +227,11 @@ function JournalRows({
               <td className="p-2">
                 <ReversedBadge journal={journal} />
               </td>
-              <td className="p-2 text-right font-mono text-text">
+              <td className="p-2 text-right font-mono tabular-nums text-text">
                 {formatMoney(journal.totalMinor)}
               </td>
               <td className="p-2 tabular-nums text-text-muted">
-                {formatPostedAt(journal.postedAt)}
+                {formatTimestamp(journal.postedAt)}
               </td>
             </tr>
           ))}
@@ -225,18 +241,11 @@ function JournalRows({
   );
 }
 
-function JournalCard({
-  journal,
-  onOpen,
-}: {
-  readonly journal: JournalSummary;
-  readonly onOpen: (journalId: string) => void;
-}): ReactElement {
+function JournalCard({ journal }: { readonly journal: JournalSummary }): ReactElement {
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => onOpen(journal.journalId)}
+      <Link
+        to={documentRoute('journal', journal.journalId)}
         className="flex w-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-left hover:bg-surface-hover"
       >
         <div className="flex items-start justify-between gap-3">
@@ -256,15 +265,17 @@ function JournalCard({
 
         <div className="flex items-end justify-between gap-3 border-t border-border pt-3">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Date</p>
+            <p className="text-sm font-medium text-text-muted">Date</p>
             <p className="mt-0.5 text-sm tabular-nums text-text">{formatDate(journal.date)}</p>
           </div>
           <div className="text-right">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Amount</p>
-            <p className="mt-0.5 font-mono text-sm text-text">{formatMoney(journal.totalMinor)}</p>
+            <p className="text-sm font-medium text-text-muted">Amount</p>
+            <p className="mt-0.5 font-mono tabular-nums text-sm text-text">
+              {formatMoney(journal.totalMinor)}
+            </p>
           </div>
         </div>
-      </button>
+      </Link>
     </li>
   );
 }

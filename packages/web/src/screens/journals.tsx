@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
-import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { ApiError } from '../api';
-import { Button, ErrorBanner, PageHeader } from '../components';
+import { Button, EmptyState, ErrorBanner, PageHeader } from '../components';
 import { PostedEntry } from './journal-entry/posted-entry';
 import { useReferenceData } from './journal-entry/queries';
 import { JournalsList } from './journals/journals-list';
@@ -59,7 +59,7 @@ function JournalsListRoute(): ReactElement {
         }
       />
 
-      <JournalsList onOpen={(journalId) => void navigate(journalPath(journalId))} />
+      <JournalsList />
     </div>
   );
 }
@@ -70,20 +70,30 @@ function JournalsListRoute(): ReactElement {
  * `onReversed` navigates to the reversal's own URL rather than swapping the journal held
  * in place: a reversal is a distinct posted journal with its own id (D-02), so landing
  * on its URL keeps the address bar naming what is actually on screen — the same move
- * `sales.tsx`'s `DocumentRoute` makes after Approve. `onBackToDrafts` is `<PostedEntry>`'s
- * prop name from the journal-entry screen it was built for; here it is simply "back to
- * the list" — the component's contract is not this ticket's to rename.
+ * `sales.tsx`'s `DocumentRoute` makes after Approve. `<PostedEntry>` is told where
+ * Back goes and what to call it, since it is shared with the journal-entry screen.
  */
 function JournalDetailRoute(): ReactElement {
   const navigate = useNavigate();
+  const location = useLocation();
   const { journalId } = useParams();
   const id = journalId ?? null;
 
   const reference = useReferenceData();
   const opened = useJournal(id);
 
+  // Back goes where the user came from when the app put them here (a list row, or the
+  // other half of a reversal pair); a deep link or reload has no history to return to, so
+  // it falls back to the list (B-12).
+  const cameFromApp = location.key !== 'default';
+
   function toList(): void {
     void navigate('/journals');
+  }
+
+  function goBack(): void {
+    if (cameFromApp) void navigate(-1);
+    else toList();
   }
 
   if (reference.error != null) {
@@ -98,10 +108,11 @@ function JournalDetailRoute(): ReactElement {
   // than a retryable failure.
   if (opened.error instanceof ApiError && opened.error.status === 404) {
     return (
-      <div className="flex flex-col items-start gap-3 rounded-lg border border-border bg-surface p-6">
-        <p className="text-base font-medium text-text">This journal was not found.</p>
-        <Button onClick={toList}>Back to journals</Button>
-      </div>
+      <EmptyState
+        title="This journal was not found"
+        body="It may have been removed, or the link may be wrong."
+        action={<Button onClick={toList}>Back to journals</Button>}
+      />
     );
   }
   if (opened.error != null) {
@@ -117,7 +128,8 @@ function JournalDetailRoute(): ReactElement {
       journal={opened.journal}
       reference={reference.data}
       onReversed={(reversal: PostedJournal) => void navigate(journalPath(reversal.journalId))}
-      onBackToDrafts={toList}
+      backLabel={cameFromApp ? 'Back' : 'Back to journals'}
+      onBack={goBack}
     />
   );
 }

@@ -13,6 +13,7 @@ import {
   ResponsiveTable,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import { BalanceIndicator } from './balance-indicator';
@@ -120,6 +121,7 @@ function TemplateFormContent({
   const create = useCreateTemplate();
   const update = useUpdateTemplate();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const pending = create.isPending || update.isPending;
   const error: unknown = create.error ?? update.error;
@@ -169,7 +171,12 @@ function TemplateFormContent({
       const body = toCreateRequest(state);
       create.mutate(
         { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
-        { onSuccess: onDone },
+        {
+          onSuccess: () => {
+            toast.success('Recurring journal created');
+            onDone();
+          },
+        },
       );
       return;
     }
@@ -181,7 +188,12 @@ function TemplateFormContent({
         patch,
         idempotencyKey: intentKey(`update:${template.id}:${JSON.stringify(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success('Recurring journal saved');
+          onDone();
+        },
+      },
     );
   }
 
@@ -196,15 +208,20 @@ function TemplateFormContent({
   return (
     <DialogContent
       title={template === null ? 'New recurring journal' : 'Edit recurring journal'}
-      description="A schedule and the balanced lines it posts, verbatim, each cycle."
-      className="max-w-3xl"
+      description="Set how often it repeats and what it posts."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={pending || !complete}>
-            {pending ? 'Saving…' : template === null ? 'Create' : 'Save'}
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            loading={pending}
+            disabled={!complete}
+          >
+            {template === null ? 'Create' : 'Save'}
           </Button>
         </>
       }
@@ -220,12 +237,15 @@ function TemplateFormContent({
       >
         {error !== undefined && error !== null && <ErrorBanner error={error} />}
 
-        <Field error={fieldErrors['name']} hint="What an operator picks this template out by.">
+        <Field
+          required
+          error={fieldErrors['name']}
+          hint="A name you’ll recognize, e.g. Monthly rent."
+        >
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={state.name}
             disabled={pending}
-            placeholder="e.g. Monthly rent accrual"
             onChange={(event) => {
               edit({ name: event.target.value });
             }}
@@ -233,7 +253,7 @@ function TemplateFormContent({
         </Field>
 
         <Field hint={MATERIALIZATION_MODE_EXPLANATIONS[state.materializationMode]}>
-          <FieldLabel>Each cycle</FieldLabel>
+          <FieldLabel>What happens each time</FieldLabel>
           <Select
             options={MATERIALIZATION_MODE_OPTIONS}
             value={state.materializationMode}
@@ -245,7 +265,7 @@ function TemplateFormContent({
         </Field>
 
         <div className="flex flex-wrap items-end gap-4">
-          <Field className="w-40">
+          <Field required className="w-40">
             <FieldLabel>Frequency</FieldLabel>
             <Select
               options={FREQUENCY_OPTIONS}
@@ -258,9 +278,10 @@ function TemplateFormContent({
           </Field>
 
           <Field
+            required
             className="w-32"
             error={fieldErrors['intervalCount']}
-            hint="How many frequency units between cycles."
+            hint="For example, 2 with Monthly is every 2 months."
           >
             <FieldLabel>Every</FieldLabel>
             <TextInput
@@ -280,7 +301,12 @@ function TemplateFormContent({
 
         <div className="flex flex-wrap gap-4">
           {template === null && (
-            <Field className="w-44" error={fieldErrors['startDate']} hint="The first run date.">
+            <Field
+              required
+              className="w-44"
+              error={fieldErrors['startDate']}
+              hint="When it first runs."
+            >
               <FieldLabel>Start date</FieldLabel>
               <TextInput
                 type="date"
@@ -296,7 +322,7 @@ function TemplateFormContent({
           <Field
             className="w-44"
             error={fieldErrors['endDate']}
-            hint="Optional. Leave blank for open-ended."
+            hint="Leave blank to repeat until you stop it."
           >
             <FieldLabel>End date</FieldLabel>
             <TextInput
@@ -310,11 +336,8 @@ function TemplateFormContent({
           </Field>
         </div>
 
-        <Field
-          error={fieldErrors['memo']}
-          hint="Carried onto each cycle's journal header. Optional."
-        >
-          <FieldLabel>Memo</FieldLabel>
+        <Field error={fieldErrors['memo']} hint="Added to every entry it creates.">
+          <FieldLabel>Description</FieldLabel>
           <TextInput
             value={state.memo}
             disabled={pending}
@@ -330,7 +353,7 @@ function TemplateFormContent({
             <thead>
               <tr className="text-left text-xs text-text-subtle">
                 <th scope="col" className="p-1 font-medium">
-                  Account
+                  Account<span aria-hidden="true"> *</span>
                 </th>
                 <th scope="col" className="p-1 font-medium">
                   Debit
@@ -379,10 +402,10 @@ function TemplateFormContent({
             Add line
           </Button>
           {state.lines.length < 2 ? (
-            <span className="text-xs text-text-subtle">At least two lines are required.</span>
+            <span className="text-sm text-text-muted">At least two lines are required.</span>
           ) : (
             !linesComplete && (
-              <span className="text-xs text-text-subtle">
+              <span className="text-sm text-text-muted">
                 Every line needs an account, a side and an amount.
               </span>
             )

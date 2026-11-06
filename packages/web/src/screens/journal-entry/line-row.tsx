@@ -58,7 +58,7 @@ function optionValue(value: string): string | null {
 
 function CellError({ message }: { readonly message: string | undefined }): ReactElement | null {
   return message === undefined ? null : (
-    <p role="alert" className="mt-1 text-xs text-danger-text">
+    <p role="alert" className="mt-1 text-sm text-danger-text">
       {message}
     </p>
   );

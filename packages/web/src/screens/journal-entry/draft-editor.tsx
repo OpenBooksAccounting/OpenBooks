@@ -12,19 +12,23 @@ import {
 } from '../../api';
 import type { IdempotentVariables } from '../../api';
 import {
+  ActionMenu,
   Button,
-  Dialog,
-  DialogContent,
+  ConfirmDialog,
   ErrorBanner,
   Field,
   FieldLabel,
   ResponsiveTable,
   Select,
   TextInput,
+  formatMoney,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
+import { formatDate } from '../../lib/dates';
+import { useUnsavedChangesGuard } from '../../lib/use-unsaved-changes-guard';
 import { BalanceIndicator } from './balance-indicator';
-import { totalsOf } from './balance';
+import { toWireAmount, totalsOf } from './balance';
 import { blankLine, patchFromState, stateFromDraft } from './draft-state';
 import type { DraftEntryType, EditorLine, EditorState } from './draft-state';
 import { idempotencyKeyFor, releaseIdempotencyKey } from './idempotency-keys';
@@ -84,11 +88,13 @@ export function DraftEditor({
   onDiscarded,
 }: DraftEditorProps): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const [state, setState] = useState<EditorState>(() => stateFromDraft(draft));
   const [dirty, setDirty] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [confirmingPost, setConfirmingPost] = useState(false);
   /**
    * The last refusal, held rather than derived from the mutations.
    *
@@ -177,6 +183,9 @@ export function DraftEditor({
 
   const busy = saveDraft.isPending || postDraft.isPending || discardDraft.isPending;
 
+  // beforeunload only: the app uses BrowserRouter, so in-app navigation cannot be blocked.
+  useUnsavedChangesGuard(dirty);
+
   function edit(next: EditorState): void {
     setState(next);
     setDirty(true);
@@ -215,6 +224,7 @@ export function DraftEditor({
     setFailure(null);
     try {
       await save();
+      toast.success('Draft saved');
     } catch (error) {
       setFailure(error);
     }
@@ -228,6 +238,7 @@ export function DraftEditor({
         idempotencyKey: idempotencyKeyFor(POST_DRAFT, draft.id),
       });
       forgetDraft();
+      toast.success('Journal entry posted');
       onPosted(journal);
     } catch (error) {
       // The draft is untouched: a refused post rolls back the whole transaction, so what
@@ -237,15 +248,11 @@ export function DraftEditor({
   }
 
   async function handleDiscard(): Promise<void> {
-    setFailure(null);
-    setConfirmingDiscard(false);
-    try {
-      await discardDraft.mutateAsync({ idempotencyKey: newIdempotencyKey() });
-      forgetDraft();
-      onDiscarded();
-    } catch (error) {
-      setFailure(error);
-    }
+    // Errors are rendered by the ConfirmDialog itself (DS-F4), so this rethrows.
+    await discardDraft.mutateAsync({ idempotencyKey: newIdempotencyKey() });
+    forgetDraft();
+    toast.success('Draft discarded');
+    onDiscarded();
   }
 
   return (
@@ -261,7 +268,7 @@ export function DraftEditor({
       )}
 
       <div className="flex flex-wrap gap-4">
-        <Field className="w-48" error={fieldErrors['entryDate']}>
+        <Field className="w-48" required error={fieldErrors['entryDate']}>
           <FieldLabel>Entry date</FieldLabel>
           <TextInput
             type="date"
@@ -311,13 +318,17 @@ export function DraftEditor({
         </Field>
       </div>
 
+      <p className="text-sm text-text-muted">
+        Add at least two lines. Total debits must equal total credits.
+      </p>
+
       <ResponsiveTable>
         <table className="w-full border-collapse">
           <caption className="sr-only">Journal lines</caption>
           <thead>
             <tr className="text-left text-xs text-text-subtle">
               <th scope="col" className="p-1 font-medium">
-                Account
+                Account<span aria-hidden="true"> *</span>
               </th>
               <th scope="col" className="p-1 font-medium">
                 Contact
@@ -379,17 +390,26 @@ export function DraftEditor({
       <BalanceIndicator totals={totals} linesError={fieldErrors['lines']} />
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-        <span className="text-sm text-text-subtle">
+        <span className="text-sm text-text-muted">
           {dirty ? 'Unsaved changes' : 'All changes saved'}
         </span>
 
         <div className="flex-1" />
 
-        <Button variant="danger" disabled={busy} onClick={() => setConfirmingDiscard(true)}>
-          Discard
-        </Button>
+        {/* Discard is destructive, so it is a menu item that opens a confirmation rather
+            than a red button beside Post (DS-A3). */}
+        <ActionMenu
+          items={[
+            {
+              label: 'Discard draft…',
+              tone: 'danger',
+              onSelect: () => setConfirmingDiscard(true),
+            },
+          ]}
+        />
 
         <Button
+          loading={saveDraft.isPending}
           disabled={busy || !dirty}
           onClick={() => {
             void handleSave();
@@ -401,47 +421,39 @@ export function DraftEditor({
         {/**
          * Separate and deliberate: this is the act that reaches the ledger, and after it
          * the entry cannot be edited or deleted by anyone — the app user holds no
-         * `UPDATE` or `DELETE` on `journals` at all (A6). Disabled while a post is in
-         * flight, and carrying one key per draft besides, so neither a double click nor
-         * a retry after a refusal can produce two journals.
+         * `UPDATE` or `DELETE` on `journals` at all (A6). It asks first (B-10), and the
+         * confirmation carries one key per draft, so neither a double click nor a retry
+         * after a refusal can produce two journals.
          */}
-        <Button
-          variant="primary"
-          disabled={busy}
-          onClick={() => {
-            void handlePost();
-          }}
-        >
-          {postDraft.isPending ? 'Posting…' : 'Post entry'}
+        <Button variant="primary" disabled={busy} onClick={() => setConfirmingPost(true)}>
+          Post journal entry
         </Button>
       </div>
 
-      <Dialog open={confirmingDiscard} onOpenChange={setConfirmingDiscard}>
-        <DialogContent
-          title="Discard this draft?"
-          description={
-            'The draft and its lines are deleted. Nothing in the ledger changes, because ' +
-            'nothing about this draft ever reached it.'
-          }
-          footer={
-            <>
-              <Button onClick={() => setConfirmingDiscard(false)}>Keep editing</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  void handleDiscard();
-                }}
-              >
-                Discard draft
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            This cannot be undone, and it does not need to be: a draft has not been posted.
-          </p>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirmingPost}
+        onOpenChange={setConfirmingPost}
+        title="Post this entry to the ledger?"
+        consequence={`Post ${String(state.lines.length)} ${
+          state.lines.length === 1 ? 'line' : 'lines'
+        }, total ${formatMoney(toWireAmount(totals.debits))}, dated ${
+          state.entryDate === '' ? 'with no date yet' : formatDate(state.entryDate)
+        }? It can't be edited afterwards; corrections are reversing entries.`}
+        confirmLabel="Post entry"
+        onConfirm={handlePost}
+      />
+
+      <ConfirmDialog
+        open={confirmingDiscard}
+        onOpenChange={setConfirmingDiscard}
+        tone="danger"
+        title="Discard this draft?"
+        consequence={`The draft${
+          state.memo.trim() === '' ? '' : ` “${state.memo.trim()}”`
+        } and its lines will be deleted. Nothing in the ledger changes.`}
+        confirmLabel="Discard draft"
+        onConfirm={handleDiscard}
+      />
     </section>
   );
 }

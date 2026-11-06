@@ -180,20 +180,22 @@ describe('JournalsScreen', () => {
 
     renderScreen();
 
-    await user.click(await screen.findByRole('button', { name: '42' }));
+    await user.click(await screen.findByRole('link', { name: '42' }));
 
     const entry = await screen.findByRole('region', { name: 'Posted journal entry' });
     expect(within(entry).getByText('Cash sale')).toBeInTheDocument();
   });
 
   it('shows Reverse entry when the caller holds journals.reverse', async () => {
+    const user = userEvent.setup();
     stubIdentity(['journals.read', 'journals.reverse']);
     stubReferenceData();
     stub('GET', `/v1/journals/${JOURNAL_ID}`, () => json(200, postedJournal()));
 
     renderScreen(`/journals/${JOURNAL_ID}`);
 
-    expect(await screen.findByRole('button', { name: 'Reverse entry' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Reverse entry…' })).toBeInTheDocument();
   });
 
   /**
@@ -209,7 +211,7 @@ describe('JournalsScreen', () => {
     renderScreen(`/journals/${JOURNAL_ID}`);
 
     await screen.findByRole('region', { name: 'Posted journal entry' });
-    expect(screen.queryByRole('button', { name: 'Reverse entry' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
   });
 
   it('lands on the reversal’s own URL, not the original re-rendered', async () => {
@@ -226,11 +228,31 @@ describe('JournalsScreen', () => {
 
     renderScreen(`/journals/${JOURNAL_ID}`);
 
-    await user.click(await screen.findByRole('button', { name: 'Reverse entry' }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Reverse entry…' }));
     await user.click(await screen.findByRole('button', { name: 'Post reversal' }));
 
-    expect(await screen.findByText(/This entry reverses another/)).toBeInTheDocument();
-    expect(screen.getByText(REVERSAL_ID)).toBeInTheDocument();
+    expect(await screen.findByText(/This entry reverses an earlier one/)).toBeInTheDocument();
+    // The reversal links back to the original (B-12), at the original's own URL.
+    expect(screen.getByRole('link', { name: 'View original' })).toHaveAttribute(
+      'href',
+      `/journals/${JOURNAL_ID}`,
+    );
+  });
+
+  it('links a reversed entry to the entry that reversed it', async () => {
+    stubIdentity(['journals.read', 'journals.reverse']);
+    stubReferenceData();
+    stub('GET', `/v1/journals/${JOURNAL_ID}`, () =>
+      json(200, postedJournal({ reversedByJournalId: REVERSAL_ID })),
+    );
+
+    renderScreen(`/journals/${JOURNAL_ID}`);
+
+    const link = await screen.findByRole('link', { name: 'View reversal' });
+    expect(link).toHaveAttribute('href', `/journals/${REVERSAL_ID}`);
+    // A reversed entry cannot be reversed again, so there is nothing to menu.
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
   });
 
   it('shows a friendly message and a way back for a journal that does not exist', async () => {
@@ -240,7 +262,7 @@ describe('JournalsScreen', () => {
 
     renderScreen(`/journals/${JOURNAL_ID}`);
 
-    expect(await screen.findByText('This journal was not found.')).toBeInTheDocument();
+    expect(await screen.findByText('This journal was not found')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Back to journals' })).toBeInTheDocument();
   });
 });

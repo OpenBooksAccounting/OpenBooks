@@ -35,7 +35,7 @@ function Amount({
 }): ReactElement {
   return (
     <div className="flex flex-col gap-0.5">
-      <dt className="text-xs text-text-subtle">{label}</dt>
+      <dt className="text-sm text-text-muted">{label}</dt>
       <dd
         className={cx(
           'font-mono text-md tabular-nums',

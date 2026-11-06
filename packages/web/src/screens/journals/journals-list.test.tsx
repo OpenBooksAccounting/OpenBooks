@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -78,10 +79,16 @@ beforeEach(() => {
   });
 });
 
-function renderList(onOpen: (journalId: string) => void = () => {}): void {
+function renderList(): void {
   render(
     <QueryClientProvider client={testQueryClient()}>
-      <JournalsList onOpen={onOpen} />
+      <MemoryRouter initialEntries={['/journals']}>
+        <Routes>
+          <Route path="/journals" element={<JournalsList />} />
+          <Route path="/journals/:journalId" element={<p>Opened a journal</p>} />
+          <Route path="/journal-entry" element={<p>New entry page</p>} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -89,15 +96,17 @@ function renderList(onOpen: (journalId: string) => void = () => {}): void {
 describe('JournalsList', () => {
   it('lists posted journals by their entry number and opens the one clicked', async () => {
     const user = userEvent.setup();
-    const onOpen = vi.fn();
     stub('GET', '/v1/journals', () => json(200, { items: [journal()], nextCursor: null }));
 
-    renderList(onOpen);
+    renderList();
 
-    const row = await screen.findByRole('button', { name: '42' });
-    await user.click(row);
+    const link = await screen.findByRole('link', { name: '42' });
+    expect(link).toHaveAttribute('href', `/journals/${JOURNAL_ID}`);
+    // Whole-row navigation (DS-P2): the link's overlay covers the row, so the link is the
+    // one control and clicking it opens the journal.
+    await user.click(link);
 
-    expect(onOpen).toHaveBeenCalledWith(JOURNAL_ID);
+    expect(await screen.findByText('Opened a journal')).toBeInTheDocument();
   });
 
   it('shows a reversal distinctly from a manual entry', async () => {
@@ -111,6 +120,17 @@ describe('JournalsList', () => {
     renderList();
 
     expect(await screen.findByText('Reversal')).toBeInTheDocument();
+  });
+
+  it('labels an unrecognised source as Unknown rather than the raw code', async () => {
+    stub('GET', '/v1/journals', () =>
+      json(200, { items: [journal({ source: 'future_thing' })], nextCursor: null }),
+    );
+
+    renderList();
+
+    expect(await screen.findByText('Unknown')).toBeInTheDocument();
+    expect(screen.queryByText('future_thing')).not.toBeInTheDocument();
   });
 
   it('flags an entry that has since been reversed', async () => {
@@ -128,6 +148,8 @@ describe('JournalsList', () => {
     renderList();
 
     expect(await screen.findByText('No journals have been posted yet.')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'New journal entry' }));
+    expect(await screen.findByText('New entry page')).toBeInTheDocument();
   });
 
   it('shows the amount right-aligned in money format', async () => {
@@ -154,14 +176,14 @@ describe('JournalsList', () => {
 
     renderList();
 
-    await screen.findByRole('button', { name: '42' });
+    await screen.findByRole('link', { name: '42' });
     expect(seen[0]?.searchParams.get('order')).toBe('desc');
     expect(screen.queryByText(/Showing the first page/)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Load more' }));
 
-    expect(await screen.findByRole('button', { name: '41' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '42' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '41' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '42' })).toBeInTheDocument();
     expect(seen[1]?.searchParams.get('cursor')).toBe('cursor-2');
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   });
@@ -178,7 +200,7 @@ describe('JournalsList', () => {
     });
 
     renderList();
-    await screen.findByRole('button', { name: '42' });
+    await screen.findByRole('link', { name: '42' });
 
     await user.type(screen.getByLabelText('Search memo or reference'), 'rent');
     expect(await screen.findByText('No matches for these filters')).toBeInTheDocument();
@@ -186,11 +208,11 @@ describe('JournalsList', () => {
     expect(filtered?.searchParams.get('q')).toBe('rent');
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(await screen.findByRole('button', { name: '42' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '42' })).toBeInTheDocument();
     expect(seen.at(-1)?.searchParams.has('q')).toBe(false);
 
     await user.type(screen.getByLabelText('From'), '2026-07-01');
-    await screen.findByRole('button', { name: '42' });
+    await screen.findByRole('link', { name: '42' });
     expect(seen.at(-1)?.searchParams.get('from')).toBe('2026-07-01');
   });
 

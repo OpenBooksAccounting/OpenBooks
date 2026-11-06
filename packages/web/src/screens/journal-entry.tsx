@@ -3,9 +3,9 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { api, idempotencyHeader, newIdempotencyKey, unwrap } from '../api';
-import { Button, ErrorBanner } from '../components';
+import { Button, EmptyState, ErrorBanner, PageHeader } from '../components';
+import { formatDate, todayLocal } from '../lib/dates';
 import { DraftEditor } from './journal-entry/draft-editor';
-import { todayIsoDate } from './journal-entry/draft-state';
 import { PostedEntry } from './journal-entry/posted-entry';
 import { journalEntryKeys, useDraft, useDrafts, useReferenceData } from './journal-entry/queries';
 import type { JournalDraftSummary, PostedJournal } from './journal-entry/queries';
@@ -39,10 +39,10 @@ function DraftList({
 }): ReactElement {
   if (drafts.length === 0) {
     return (
-      <p className="text-text-muted">
-        No drafts. Start a new entry — nothing is required to save one, and nothing it holds reaches
-        the ledger until it is posted.
-      </p>
+      <EmptyState
+        title="No drafts"
+        body="Start a manual journal entry. Nothing reaches the ledger until you post it."
+      />
     );
   }
 
@@ -55,10 +55,12 @@ function DraftList({
             onClick={() => onOpen(draft.id)}
             className="flex w-full items-baseline gap-4 rounded-lg border border-border bg-surface p-3 text-left hover:bg-surface-hover"
           >
-            <span className="font-mono text-sm text-text">{draft.entryDate ?? 'No date'}</span>
+            <span className="text-sm tabular-nums text-text">
+              {formatDate(draft.entryDate, 'No date')}
+            </span>
             <span className="min-w-0 flex-1 truncate text-text">{draft.memo ?? 'Untitled'}</span>
             {draft.reference !== null && (
-              <span className="font-mono text-xs text-text-subtle">{draft.reference}</span>
+              <span className="text-sm text-text-muted">{draft.reference}</span>
             )}
           </button>
         </li>
@@ -86,7 +88,7 @@ export function JournalEntryScreen(): ReactElement {
            * commonest keystroke. Everything else is left empty, because a form that
            * cannot be saved until it is already correct is not a draft.
            */
-          body: { entryDate: todayIsoDate() },
+          body: { entryDate: todayLocal() },
           params: { header: idempotencyHeader(variables.idempotencyKey) },
         }),
       ),
@@ -101,22 +103,28 @@ export function JournalEntryScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold text-text">Journal entry</h1>
-        <div className="flex-1" />
-        {view.kind !== 'drafts' && (
-          <Button onClick={() => setView({ kind: 'drafts' })}>Drafts</Button>
-        )}
-        <Button
-          variant="primary"
-          disabled={createDraft.isPending}
-          onClick={() => {
-            void handleNewEntry();
-          }}
-        >
-          New entry
-        </Button>
-      </div>
+      {view.kind !== 'posted' && (
+        <PageHeader
+          title="Journal entries"
+          subtitle="Draft entries you are still working on. Open one to edit it, or start a new one."
+          actions={
+            <>
+              {view.kind !== 'drafts' && (
+                <Button onClick={() => setView({ kind: 'drafts' })}>Drafts</Button>
+              )}
+              <Button
+                variant="primary"
+                loading={createDraft.isPending}
+                onClick={() => {
+                  void handleNewEntry();
+                }}
+              >
+                New entry
+              </Button>
+            </>
+          }
+        />
+      )}
 
       {createDraft.error !== null && <ErrorBanner error={createDraft.error} />}
 
@@ -131,7 +139,8 @@ export function JournalEntryScreen(): ReactElement {
           journal={view.journal}
           reference={reference.data}
           onReversed={(reversal) => setView({ kind: 'posted', journal: reversal })}
-          onBackToDrafts={() => setView({ kind: 'drafts' })}
+          backLabel="Back to drafts"
+          onBack={() => setView({ kind: 'drafts' })}
         />
       ) : view.kind === 'draft' ? (
         draft.error != null ? (

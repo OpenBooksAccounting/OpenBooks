@@ -40,8 +40,8 @@ export const FREQUENCY_OPTIONS: ReadonlyArray<{ value: TemplateFrequency; label:
 ];
 
 export const MATERIALIZATION_MODE_LABELS: Readonly<Record<TemplateMaterializationMode, string>> = {
-  draft: 'Draft — land for review each cycle',
-  posted: 'Posted — post automatically each cycle',
+  draft: 'Create a draft each time (review before it posts)',
+  posted: 'Post automatically each time',
 };
 
 export const MATERIALIZATION_MODE_OPTIONS: ReadonlyArray<{
@@ -53,18 +53,13 @@ export const MATERIALIZATION_MODE_OPTIONS: ReadonlyArray<{
 ];
 
 /**
- * What each mode does, said in full at the control — `recurring-invoices/vocabulary.ts`'s
- * `MATERIALIZATION_MODE_EXPLANATIONS`, for the same reason: the surprising half (`posted`
- * posts a journal unattended, via a system actor, with nobody reviewing it first) is worth
- * stating where the choice is made rather than left for the first cycle to demonstrate.
+ * What each mode does, said at the control. The surprising half — `posted` goes into the
+ * books with nobody reviewing it first — is worth stating where the choice is made rather
+ * than leaving the first cycle to demonstrate it.
  */
 export const MATERIALIZATION_MODE_EXPLANATIONS: Readonly<
   Record<TemplateMaterializationMode, string>
 > = {
-  draft:
-    'Each cycle lands an editable draft journal, exactly as if it had been started by hand. ' +
-    'Nothing posts until someone approves it.',
-  posted:
-    'Each cycle posts its journal directly under the org’s automation actor — unattended, ' +
-    'with nobody reviewing it first.',
+  draft: 'Each time it runs, you get a draft to review. Nothing posts until you approve it.',
+  posted: 'Each time it runs, the entry goes straight into the books with no review.',
 };
