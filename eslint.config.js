@@ -147,20 +147,22 @@ export default tseslint.config(
   },
 
   // --- Initiative UX guards (DS section 10) ---------------------------------
-  // 'warn' while the screen sweeps land; the orchestrator flips them to 'error' when each
-  // is clean. no-raw-date is type-aware and relies on the projectService set above.
+  // Errors since Wave 3 of Initiative UX cleared every hit (139 warnings to 0): a utility
+  // with no token behind it produces no CSS under D-24 (DS-L6), spec ids are not copy
+  // (DS-X1), and a wire date renders through lib/dates (DS-D1). no-raw-date is type-aware
+  // and relies on the projectService set above.
   {
     files: ['packages/web/**/*.tsx'],
     rules: {
-      'openbooks/no-dead-class': 'warn',
-      'openbooks/no-raw-date': 'warn',
+      'openbooks/no-dead-class': 'error',
+      'openbooks/no-raw-date': 'error',
     },
   },
   {
     files: ['packages/web/src/screens/**/*.tsx', 'packages/web/src/components/**/*.tsx'],
     ignores: ['**/*.test.tsx'],
     rules: {
-      'openbooks/no-internal-ids-in-copy': 'warn',
+      'openbooks/no-internal-ids-in-copy': 'error',
     },
   },
 
