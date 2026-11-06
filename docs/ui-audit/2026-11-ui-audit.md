@@ -4,6 +4,15 @@
 **Status:** findings only — nothing here has been changed. This is the working document for
 deciding what to fix and in what order.
 
+> **Status, 2026-11-06 (end of day): addressed by Initiative UX, now BUILT** (`ROADMAP.md`, OB-257…OB-292, 34 commits `47adaef`…`0cfca4e`).
+>
+> - **All T0 bugs are fixed:** W-1, W-2, B-1, B-2 and B-3.
+> - **Every theme T1–T8 is implemented** against `docs/design-system.md`.
+> - **Re-measuring with this audit's own scanner** gives 0 contrast failures on every page in both themes, against 19–73 per page in light before. Field borders went from 1.24:1 to at least 3.49:1. Text at 12px or smaller went from 12–47% of each page to 0–7%.
+> - **Gate:** green at 3,408 tests, and all 18 e2e narratives pass.
+>
+> Findings not closed are listed in the roadmap as **OB-293** (server gaps the UI now routes around: estimate statuses, stopped vs paused, public-invoice status, contact search, dunning send-now, PO cancel and others) and **OB-294** (polish and defects found during the build). Everything below is the original audit, kept as written.
+
 ## How this was done
 
 | Pass                                | Who                 | Coverage                                                                                                             | Confidence                                                                                                         |

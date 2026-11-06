@@ -327,6 +327,14 @@ node_modules/eslint/bin/eslint.js packages/<w>` for each of `packages/*` plus `s
 - **Don't chain gate steps with `( set -e; a; b; … )` in zsh** — it did not stop on a failing `yarn typecheck`, ran
   every later step, and the subshell exited `0` over 298 type errors and 3 test failures. Chain with `&&` and append
   `echo EXIT=$?` to the log, then read the log.
+- **Parallel agents in the main tree will touch git and formatters despite a "no git state" rule.** In Initiative UX
+  (about 28 Sonnet streams, up to 10 at once) one stream ran `git rm`. Its staged deletions were swept into an unrelated
+  ticket's commit. Another ran Prettier over `screens/*.tsx` and reformatted other streams' files. Commit by explicit
+  path, check `git diff --cached --stat` before each `git commit`, and keep lint inside the `&&` chain that leads to the
+  commit, not after it. What worked: one shared brief (`STREAMS.md`-style) with the pinned seam signatures plus a DS
+  checklist. Each stream owns a disjoint `screens/<dir>` and self-verifies with `tsc`, per-file eslint and `vitest`; the
+  orchestrator re-runs each stream's tests and lint and commits per ticket. Streams also log every label change for e2e,
+  so the e2e update was one agent, one pass.
 - **For a scope/plan deliverable, fan out read-only `Explore` agents to pin seams _before_ writing —
   this worked; make it the default.** Two disjoint Explore agents (adapter/schema vs posting/draft/
   config) returned exact `file:line` shapes in parallel while the orchestrator studied house style,
