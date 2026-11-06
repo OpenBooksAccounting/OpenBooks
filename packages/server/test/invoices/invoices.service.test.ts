@@ -10,6 +10,7 @@ import {
   discardInvoice,
   getCreditNote,
   getInvoice,
+  invoicesSummary,
   listCreditNotes,
   listInvoices,
   updateInvoice,
@@ -821,6 +822,33 @@ describe('voiding (D-16, D-38, C7)', () => {
         debit_minor: 0n,
         credit_minor: 24000n,
       });
+    });
+  });
+
+  it('reports zero outstanding for a void on the void, detail and list reads (OB-258, D-02)', async () => {
+    const s = await scene(db);
+
+    await withContext(s.actor.ctx, async () => {
+      const approved = await approveInvoice(
+        (
+          await createInvoice({
+            contactId: s.contact,
+            issueDate: s.date,
+            taxMode: 'exclusive',
+            lines: [exclusiveLine(s)],
+          })
+        ).id,
+      );
+
+      const voided = await voidInvoice(approved.id, { date: s.date });
+      expect(voided.settlement).toEqual({ allocated: '0', outstanding: '0' });
+      expect((await getInvoice(approved.id)).settlement.outstanding).toBe('0');
+
+      const listed = (await listInvoices({})).items.find((item) => item.id === approved.id);
+      expect(listed).toMatchObject({ status: 'void', settlement: { outstanding: '0' } });
+
+      // The headline figures already exclude it, and must keep doing so.
+      expect(await invoicesSummary()).toMatchObject({ totalUnpaid: '0', openCount: 0 });
     });
   });
 

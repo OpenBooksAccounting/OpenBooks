@@ -76,8 +76,24 @@ export function documentStatus(
   return allocated >= gross ? 'paid' : 'part_paid';
 }
 
-export function toSettlement(gross: bigint, allocated: bigint): DocumentSettlement {
-  return { allocated: allocated.toString(), outstanding: (gross - allocated).toString() };
+/**
+ * A void owes nothing (D-02): corrections are reversing entries, so a void's journal
+ * has been reversed out of the receivables control account and the document no longer
+ * stands against the customer. Reporting `gross - allocated` for it showed a voided
+ * invoice as "still owed" (OB-258) and put the subledger above the control account by
+ * exactly the voided documents. `allocated` is still reported as it stands, because an
+ * allocation row is real whatever the document's state; this mirrors the AP side's
+ * `settlementOf`.
+ */
+export function toSettlement(
+  gross: bigint,
+  allocated: bigint,
+  voided: boolean,
+): DocumentSettlement {
+  return {
+    allocated: allocated.toString(),
+    outstanding: voided ? '0' : (gross - allocated).toString(),
+  };
 }
 
 export function toTotals(net: bigint, tax: bigint): DocumentTotalsResponse {
@@ -272,7 +288,7 @@ export function toInvoice(view: DocumentView): Invoice {
     lines: view.lines.map((line) => toDocumentLine(line, view.tags, view.rates)),
     totals: toTotals(view.net, view.tax),
     taxSummary: [...toTaxSummary(view.lines, view.rates)],
-    settlement: toSettlement(gross, view.allocated),
+    settlement: toSettlement(gross, view.allocated, view.row.void_journal_id !== null),
     allocations: [...view.allocations],
     journalId: view.row.journal_id === null ? null : bufferToUuid(view.row.journal_id),
     voidJournalId:
@@ -305,7 +321,7 @@ export function toInvoiceSummary(row: DocumentPageRow): InvoiceSummary {
     dueDate: row.due_date ?? row.issue_date,
     status: documentStatus(row, net + tax, allocated),
     totals: toTotals(net, tax),
-    settlement: toSettlement(net + tax, allocated),
+    settlement: toSettlement(net + tax, allocated, row.void_journal_id !== null),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
