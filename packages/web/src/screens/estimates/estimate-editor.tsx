@@ -4,19 +4,21 @@ import { useMemo, useState } from 'react';
 
 import { presentApiError } from '../../api';
 import {
+  ActionMenu,
   Button,
   Combobox,
-  Dialog,
-  DialogContent,
+  ConfirmDialog,
   ErrorBanner,
   Field,
   FieldLabel,
   ResponsiveTable,
   TextInput,
   formatMoney,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import { cx } from '../../lib/cx';
+import { todayLocal } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
 import { ContactFormDialog } from '../contacts/contact-form';
 import { CatalogItemDialog } from '../settings/catalog-item-dialog';
@@ -35,47 +37,36 @@ import {
 import type { Estimate, EstimateReferenceData } from './queries';
 
 /**
- * The draft editor, as a routed page rather than a dialog (estimates redesign, AGENT
- * E-EDITOR) — `sales/document-editor.tsx`'s shape, ported from the old
- * `estimate-form.tsx`'s `EstimateFormContent` and given the two writes that dialog never
- * had: Approve and Discard.
+ * The draft editor, as a routed page (estimates redesign) — `sales/document-editor.tsx`'s
+ * shape for a non-posting document.
  *
  * ## Always a saved draft, never a create branch
  *
- * The old form dialog served both `estimateId: null` (create) and an id (edit) from one
- * component. This page only ever edits: the route that opens it (the orchestrator's
- * `estimates.tsx`) pre-creates an empty draft with `createEstimate` and navigates here with
- * the id it got back — the same "New" flow `sales.tsx` uses for an invoice. So `estimate`
- * is always a real, saved `Estimate`, and the only mutation that saves fields is
- * `useUpdateEstimate` (`estimate-form.tsx`'s `toCreateRequest`/`useCreateEstimate` path has
- * no equivalent here).
+ * `estimates.tsx` pre-creates an empty draft and navigates here with its id, so `estimate`
+ * is always a real, saved `Estimate` and the only mutation that saves fields is
+ * `useUpdateEstimate`.
  *
- * ## Approve and Discard are inlined, not the folder's own dialogs
+ * ## One primary, and it only approves (DS-A1, DS-A2)
  *
- * `approve-dialog.tsx`/`discard-dialog.tsx` were built for `list.tsx`'s per-row actions:
- * they take an `EstimateSummary` and a plain `onOpenChange`, with no way to hand back what
- * the mutation produced. This page's Approve has to open Send on the *now-numbered*
- * estimate (`onApproved(approved, { openSend: true })`), so the mutation is inlined here —
- * `useApproveEstimate`/`useDiscardEstimate` straight from `queries.ts`, confirmed by a
- * `Dialog` built inline exactly the way `sales/document-editor.tsx` builds its own Approve
- * and Discard confirmations rather than indirecting through a separate component.
+ * The header offers Save draft (secondary) and **Approve** (primary); Discard lives in the
+ * More menu and opens a danger `ConfirmDialog` (DS-A3). Approve is a `ConfirmDialog` too
+ * (DS-F3): it saves first when there are unsaved edits — it approves what the *server* holds
+ * — then approves, and a refusal from either stays inside the dialog (DS-F4). Sending is a
+ * separate step on the detail page the approval lands on; the button no longer claims to do
+ * both.
  *
- * ## Nothing here computes tax or offers a tax-rate picker
+ * ## Totals stay server-computed
  *
- * An estimate line carries no tax rate and `taxMode` never varies (`estimate-state.ts`'s
- * file header) — so unlike the sales editor this page has no tax-mode selector, no
- * reprice-confirmation dialog, and its line table has no tax-rate, net, or gross columns.
- * `LineRow`/`LineCard` here (`line-row.tsx`) are the four-column shape those omissions
- * leave: description, quantity, unit price, account.
+ * An estimate line carries no tax rate and `taxMode` never varies (`estimate-state.ts`), and
+ * the server is the only arithmetic (D-35), so totals refresh on save rather than live; the
+ * card says so while there are unsaved edits.
  */
 export interface EstimateEditorProps {
   /** Always a saved draft — see the file header for why there is no create branch here. */
   readonly estimate: Estimate;
   readonly reference: EstimateReferenceData;
-  readonly onApproved: (estimate: Estimate, opts?: { readonly openSend?: boolean }) => void;
+  readonly onApproved: (estimate: Estimate) => void;
   readonly onDiscarded: () => void;
-  /** Back to the list — the breadcrumb in `EstimateHeader` calls it. */
-  readonly onBack: () => void;
 }
 
 export function EstimateEditor({
@@ -83,11 +74,11 @@ export function EstimateEditor({
   reference,
   onApproved,
   onDiscarded,
-  onBack,
 }: EstimateEditorProps): ReactElement {
   const queryClient = useQueryClient();
   const isCompact = useIsCompact();
-  const asOf = new Date().toISOString().slice(0, 10);
+  const toast = useToast();
+  const asOf = todayLocal();
 
   const [state, setState] = useState<EstimateFormState>(() => stateFromEstimate(estimate));
   const [saved, setSaved] = useState<Estimate>(estimate);
@@ -113,9 +104,9 @@ export function EstimateEditor({
   const busy = update.isPending || approve.isPending || discard.isPending;
 
   /**
-   * The last refusal, held rather than derived from the three mutations: only the most
-   * recent attempt is the one the user is looking at, and reading `update.error ??
-   * approve.error` would keep showing a stale failure a later successful save answered.
+   * The last Save refusal, held rather than derived from the mutation: only the most recent
+   * attempt is the one the user is looking at. Approve and Discard failures render inside
+   * their own `ConfirmDialog`, so they never reach this banner.
    */
   const [failure, setFailure] = useState<unknown>(null);
   const presented = failure === null ? null : presentApiError(failure);
@@ -158,6 +149,7 @@ export function EstimateEditor({
   );
 
   const linesComplete = state.lines.length > 0 && state.lines.every(lineIsComplete);
+  const customerName = reference.contactsById.get(saved.contactId)?.displayName ?? 'this customer';
 
   async function persist(): Promise<Estimate> {
     const patch = toUpdateRequest(state);
@@ -180,80 +172,71 @@ export function EstimateEditor({
     setFailure(null);
     try {
       await persist();
+      toast.success('Draft saved');
     } catch (error) {
       setFailure(error);
     }
   }
 
+  /** Throws on refusal so the `ConfirmDialog` keeps itself open and shows the error. */
   async function handleApprove(): Promise<void> {
-    setFailure(null);
-    setConfirming(null);
-    try {
-      // Approve saves first: it approves what the *server* holds, and an editor that let
-      // it run against a stale stored draft would number a version the user cannot see.
-      if (dirty) await persist();
-      const approved = await approve.mutateAsync({
-        estimateId: estimate.id,
-        idempotencyKey: intentKey(`approve:${estimate.id}`),
-      });
-      setState(stateFromEstimate(approved));
-      setSaved(approved);
-      // A fresh estimate opens straight into Send, because approving one that is never
-      // sent to the customer is the common slip this button exists to prevent.
-      onApproved(approved, { openSend: true });
-    } catch (error) {
-      // The draft is untouched: a refused approval rolls back, so it is still a draft,
-      // still holds no number, and Approve is still the next thing to press.
-      setFailure(error);
-    }
+    // Approve saves first: it approves what the *server* holds, and an editor that let it
+    // run against a stale stored draft would number a version the user cannot see.
+    if (dirty) await persist();
+    const approved = await approve.mutateAsync({
+      estimateId: estimate.id,
+      idempotencyKey: intentKey(`approve:${estimate.id}`),
+    });
+    toast.success('Estimate approved');
+    onApproved(approved);
   }
 
   async function handleDiscard(): Promise<void> {
-    setFailure(null);
-    setConfirming(null);
-    try {
-      await discard.mutateAsync({
-        estimateId: estimate.id,
-        idempotencyKey: intentKey(`discard:${estimate.id}`),
-      });
-      onDiscarded();
-    } catch (error) {
-      setFailure(error);
-    }
+    await discard.mutateAsync({
+      estimateId: estimate.id,
+      idempotencyKey: intentKey(`discard:${estimate.id}`),
+    });
+    toast.success('Draft discarded');
+    onDiscarded();
   }
 
-  const saveLabel = isCompact ? 'Save as draft' : 'Save draft';
-  const primaryLabel = isCompact ? 'Save and send' : 'Approve & Send';
-
   /**
-   * Built once and handed to `EstimateHeader`, so the header's actions and the compact
-   * footer's cannot drift on a handler even though the footer shows a smaller subset.
+   * Built once and handed to `EstimateHeader`; on compact the `DocumentHeader` pins these to
+   * the bottom bar, so there is no second copy to keep in step.
    */
   const actions = (
     <>
-      <Button variant="danger" disabled={busy} onClick={() => setConfirming('discard')}>
-        Discard
-      </Button>
+      <ActionMenu
+        items={[
+          {
+            label: 'Discard draft',
+            tone: 'danger',
+            disabled: busy,
+            onSelect: () => setConfirming('discard'),
+          },
+        ]}
+      />
       <Button
+        loading={update.isPending}
         disabled={busy || !dirty}
         onClick={() => {
           void handleSave();
         }}
       >
-        {update.isPending ? 'Saving…' : saveLabel}
+        {isCompact ? 'Save as draft' : 'Save draft'}
       </Button>
       <Button variant="primary" disabled={busy} onClick={() => setConfirming('approve')}>
-        {approve.isPending ? 'Approving…' : primaryLabel}
+        Approve
       </Button>
     </>
   );
 
   const memoField = (
-    <Field className="w-full" error={fieldErrors['memo']} hint="Optional.">
-      <FieldLabel>Notes / Terms</FieldLabel>
+    <Field className="w-full max-w-prose" error={fieldErrors['memo']}>
+      <FieldLabel>Notes and terms</FieldLabel>
       <textarea
-        className="min-h-24 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
-        aria-label="Notes / Terms"
+        className="min-h-24 w-full resize-y rounded-md border border-control bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
+        aria-label="Notes and terms"
         value={state.memo}
         disabled={busy}
         onChange={(event) => {
@@ -264,7 +247,7 @@ export function EstimateEditor({
   );
 
   const customerField = (
-    <Field className="min-w-64 flex-1" error={fieldErrors['contactId']}>
+    <Field required className="min-w-64 flex-1" error={fieldErrors['contactId']}>
       <FieldLabel>Customer</FieldLabel>
       <Combobox
         options={customerOptions}
@@ -286,7 +269,7 @@ export function EstimateEditor({
   );
 
   const issueDateField = (
-    <Field className="w-44" error={fieldErrors['issueDate']}>
+    <Field required className="w-44" error={fieldErrors['issueDate']}>
       <FieldLabel>Issue date</FieldLabel>
       <TextInput
         type="date"
@@ -300,11 +283,7 @@ export function EstimateEditor({
   );
 
   const expiryDateField = (
-    <Field
-      className="w-44"
-      error={fieldErrors['expiryDate']}
-      hint="Optional. Purely informational — nothing enforces it."
-    >
+    <Field className="w-44" error={fieldErrors['expiryDate']} hint="Shown on the estimate.">
       <FieldLabel>Expiry date</FieldLabel>
       <TextInput
         type="date"
@@ -318,7 +297,7 @@ export function EstimateEditor({
   );
 
   const referenceField = (
-    <Field className="w-56" error={fieldErrors['reference']} hint="Optional.">
+    <Field className="w-56" error={fieldErrors['reference']}>
       <FieldLabel>Reference</FieldLabel>
       <TextInput
         value={state.reference}
@@ -330,14 +309,27 @@ export function EstimateEditor({
     </Field>
   );
 
-  return (
-    <section className="flex flex-col gap-4 pb-24 md:pb-6" aria-label="Estimate draft">
-      <EstimateHeader document={saved} asOf={asOf} actions={actions} onNavigateList={onBack} />
+  const lineHint =
+    state.lines.length === 0 ? (
+      <span className="text-sm text-text-muted">Add at least one line to approve.</span>
+    ) : (
+      !linesComplete && (
+        <span className="text-sm text-text-muted">
+          Every line needs a quantity, a unit price and an account.
+        </span>
+      )
+    );
 
-      <p className="text-sm text-text-muted">
-        {dirty ? 'Unsaved changes' : 'All changes saved'} — nothing here posts a journal until this
-        estimate is approved and converted to an invoice.
-      </p>
+  return (
+    <section className="flex flex-col gap-4" aria-label="Estimate draft">
+      <EstimateHeader
+        document={saved}
+        asOf={asOf}
+        customerName={customerName === 'this customer' ? undefined : customerName}
+        actions={actions}
+      />
+
+      <p className="text-sm text-text-muted">{dirty ? 'Unsaved changes' : 'All changes saved'}</p>
 
       {presented !== null && <ErrorBanner error={failure} />}
 
@@ -382,41 +374,12 @@ export function EstimateEditor({
             >
               Add line
             </Button>
-            {state.lines.length === 0 ? (
-              <span className="text-xs text-text-subtle">
-                At least one line is required to approve.
-              </span>
-            ) : (
-              !linesComplete && (
-                <span className="text-xs text-text-subtle">
-                  Every line needs a quantity, a unit price and an account.
-                </span>
-              )
-            )}
+            {lineHint}
           </div>
 
           {memoField}
 
           <EstimateTotalsCard estimate={saved} dirty={dirty} />
-
-          {/**
-           * The header's actions repeat here, reduced to the pair a thumb needs at the
-           * bottom of a phone (D-120 compact tier) — the same handlers and labels as
-           * `actions`, not a second implementation of either.
-           */}
-          <div className="no-print fixed inset-x-0 bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface p-3">
-            <Button
-              disabled={busy || !dirty}
-              onClick={() => {
-                void handleSave();
-              }}
-            >
-              {update.isPending ? 'Saving…' : saveLabel}
-            </Button>
-            <Button variant="primary" disabled={busy} onClick={() => setConfirming('approve')}>
-              {approve.isPending ? 'Approving…' : primaryLabel}
-            </Button>
-          </div>
         </>
       ) : (
         <>
@@ -481,17 +444,7 @@ export function EstimateEditor({
             >
               Add another line
             </Button>
-            {state.lines.length === 0 ? (
-              <span className="text-xs text-text-subtle">
-                At least one line is required to approve.
-              </span>
-            ) : (
-              !linesComplete && (
-                <span className="text-xs text-text-subtle">
-                  Every line needs a quantity, a unit price and an account.
-                </span>
-              )
-            )}
+            {lineHint}
           </div>
 
           {memoField}
@@ -502,68 +455,28 @@ export function EstimateEditor({
         </>
       )}
 
-      <Dialog
+      <ConfirmDialog
         open={confirming === 'approve'}
         onOpenChange={(next) => {
           if (!next) setConfirming(null);
         }}
-      >
-        <DialogContent
-          title="Approve this estimate?"
-          description="Allocates its gapless number. There is no path back to draft from here — discard and re-quote is the correction, exactly as it is for any other approved document."
-          footer={
-            <>
-              <Button onClick={() => setConfirming(null)}>Keep editing</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  void handleApprove();
-                }}
-              >
-                {approve.isPending ? 'Approving…' : 'Approve'}
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            The estimate will be numbered and ready to send or convert. Nothing here posts a journal
-            — that happens only when the customer accepts and this estimate is converted to an
-            invoice.
-          </p>
-          {approve.isError && <ErrorBanner error={approve.error} />}
-        </DialogContent>
-      </Dialog>
+        title="Approve this estimate?"
+        consequence={`${customerName}’s estimate for ${formatMoney(saved.totals.gross)} gets its number and can then be sent or converted to an invoice. It can’t go back to a draft.`}
+        confirmLabel="Approve"
+        onConfirm={handleApprove}
+      />
 
-      <Dialog
+      <ConfirmDialog
         open={confirming === 'discard'}
         onOpenChange={(next) => {
           if (!next) setConfirming(null);
         }}
-      >
-        <DialogContent
-          title="Discard this estimate?"
-          description="It never carried a number and posts no journal, so there is nothing to reverse — the draft is simply removed."
-          footer={
-            <>
-              <Button onClick={() => setConfirming(null)}>Keep editing</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  void handleDiscard();
-                }}
-              >
-                {discard.isPending ? 'Discarding…' : 'Discard'}
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            Nothing in the ledger changes, because nothing about this draft ever reached it — and no
-            number is freed, because none was allocated.
-          </p>
-          {discard.isError && <ErrorBanner error={discard.error} />}
-        </DialogContent>
-      </Dialog>
+        title="Discard this draft?"
+        consequence={`The draft estimate for ${customerName} (${formatMoney(saved.totals.gross)}) will be deleted. This can’t be undone.`}
+        confirmLabel="Discard draft"
+        tone="danger"
+        onConfirm={handleDiscard}
+      />
 
       {/* Inline customer creation: seeded with the typed name and pre-marked a customer, and
           on success the contacts list is refetched (this screen's own query key) and the new
@@ -639,7 +552,7 @@ function EstimateTotalsCard({
           {formatMoney(estimate.totals.gross)}
         </span>
       </div>
-      {dirty && <p className="text-xs text-text-subtle">Recalculated when this draft is saved.</p>}
+      {dirty && <p className="text-sm text-text-muted">Recalculated when this draft is saved.</p>}
     </div>
   );
 }

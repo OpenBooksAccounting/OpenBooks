@@ -87,7 +87,7 @@ export function LineRow({
             autoComplete="off"
             value={line.quantity}
             disabled={disabled}
-            className="text-right font-mono tabular-nums"
+            className="text-right tabular-nums"
             onChange={(event) => {
               onChange({ ...line, quantity: event.target.value });
             }}
@@ -142,7 +142,7 @@ export function LineRow({
 function CardField({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-text-subtle">{label}</span>
+      <span className="text-sm font-medium text-text-muted">{label}</span>
       {children}
     </div>
   );
@@ -172,7 +172,7 @@ export function LineCard({
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-text-subtle">Line {number}</span>
+        <span className="text-sm font-medium text-text-muted">Line {number}</span>
         <Button
           size="sm"
           variant="ghost"
@@ -212,7 +212,7 @@ export function LineCard({
                 autoComplete="off"
                 value={line.quantity}
                 disabled={disabled}
-                className="text-right font-mono tabular-nums"
+                className="text-right tabular-nums"
                 onChange={(event) => {
                   onChange({ ...line, quantity: event.target.value });
                 }}

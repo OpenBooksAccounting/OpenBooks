@@ -50,7 +50,7 @@ export function isExpired(item: EstimateItem, asOf: string): boolean {
  * The status pill shown on the list and the detail header, one estimate at a time.
  *
  * `converted` and `draft` are named directly from `status`. What remains — `approved` —
- * is the mockup's "Approved" unless its expiry date has already passed, in which case it
+ * reads "Ready to send" (D-UX-10: "Approved" is a button verb, and no "Sent" state exists yet) unless its expiry date has already passed, in which case it
  * reads "Expired" instead: a lapsed estimate is still labelled by the date, not by the
  * status column, exactly as an overdue invoice is on the AR side.
  */
@@ -63,7 +63,7 @@ export function statusPresentation(
 
   if (isExpired(item, asOf)) return { label: 'Expired', tone: 'negative' };
 
-  return { label: 'Approved', tone: 'accent' };
+  return { label: 'Ready to send', tone: 'accent' };
 }
 
 /**

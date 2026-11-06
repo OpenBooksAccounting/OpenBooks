@@ -18,7 +18,9 @@ export const PLURAL = 'Estimates';
 
 export const STATUS_LABELS: Readonly<Record<EstimateStatus, string>> = {
   draft: 'Draft',
-  approved: 'Approved',
+  // D-UX-10: "Approved" is a button verb only. The server records no "sent" state yet
+  // (D-UX-14 defers it), so an approved estimate is honestly "Ready to send".
+  approved: 'Ready to send',
   converted: 'Converted',
 };
 

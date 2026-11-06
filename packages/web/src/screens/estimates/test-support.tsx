@@ -3,6 +3,8 @@ import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
+import { ToastProvider, Toaster } from '../../components';
+
 /**
  * The harness this screen's tests share — `recurring-invoices/test-support.tsx`, copied
  * rather than imported for the self-containment reason `queries.ts`'
@@ -179,12 +181,15 @@ export function renderWithQueryClient(ui: ReactElement, initialPath = '/estimate
   // `/sales/*` marker stands in for the invoice screen that converting an estimate navigates to.
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[initialPath]}>
-        <Routes>
-          <Route path="/estimates/*" element={ui} />
-          <Route path="/sales/*" element={<div>Sales invoice page</div>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route path="/estimates/*" element={ui} />
+            <Route path="/sales/*" element={<div>Sales invoice page</div>} />
+          </Routes>
+        </MemoryRouter>
+        <Toaster />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

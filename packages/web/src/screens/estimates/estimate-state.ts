@@ -1,3 +1,4 @@
+import { todayLocal } from '../../lib/dates';
 import type {
   CreateEstimateRequest,
   Estimate,
@@ -65,19 +66,10 @@ export function blankLine(): EstimateLineDraft {
   };
 }
 
-/** `new Date()`'s calendar date, in the `YYYY-MM-DD` shape the wire takes — `sales/
- *  document-state.ts`'s `todayIsoDate`, copied for this file's self-containment reason. */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 export function blankFormState(): EstimateFormState {
   return {
     contactId: null,
-    issueDate: todayIsoDate(),
+    issueDate: todayLocal(),
     expiryDate: '',
     reference: '',
     memo: '',

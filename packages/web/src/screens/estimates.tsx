@@ -1,17 +1,27 @@
 import { useQueryClient } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 
 import { newIdempotencyKey } from '../api';
-import { Button, ErrorBanner, Field, FieldLabel, Select, TextInput } from '../components';
+import {
+  Button,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+  TextInput,
+} from '../components';
 import type { SelectOption } from '../components';
-import { useIsCompact } from '../lib/use-viewport';
+import { todayLocal } from '../lib/dates';
+import { documentRoute } from '../lib/routes';
+import { useUrlFilters } from '../lib/use-url-filters';
 import { EstimateDetailView } from './estimates/detail-view';
 import { EstimateEditor } from './estimates/estimate-editor';
 import { compareEstimatesForList, matchesCardFilter } from './estimates/estimate-presentation';
 import type { EstimateCardFilter } from './estimates/estimate-presentation';
-import { todayIsoDate } from './estimates/estimate-state';
 import { EstimateList } from './estimates/list';
 import {
   useCreateEstimate,
@@ -48,7 +58,7 @@ import { PLURAL, SINGULAR } from './estimates/vocabulary';
 const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
   { value: 'all', label: 'Any status' },
   { value: 'draft', label: 'Draft' },
-  { value: 'approved', label: 'Approved' },
+  { value: 'approved', label: 'Ready to send' },
   { value: 'converted', label: 'Converted' },
 ];
 
@@ -56,18 +66,6 @@ const ESTIMATE_STATUSES: readonly EstimateStatus[] = ['draft', 'approved', 'conv
 
 function asStatus(value: string): EstimateStatus | null {
   return ESTIMATE_STATUSES.find((status) => status === value) ?? null;
-}
-
-/** The URL an open estimate lives at, in one place so a link and the route table cannot
- * spell the same estimate two ways. */
-function estimatePath(id: string): string {
-  return `/estimates/${id}`;
-}
-
-/** The intent an approval carries to the detail view it lands on: "Approve & Send" opens the
- * Send dialog straight away, carried as navigation state so a refresh is a plain view. */
-interface EstimateNavState {
-  readonly send?: boolean;
 }
 
 export function EstimatesScreen(): ReactElement {
@@ -81,31 +79,32 @@ export function EstimatesScreen(): ReactElement {
   );
 }
 
-interface EstimateFilters {
-  readonly contactId: string | null;
-  readonly status: EstimateStatus | null;
+/** Filter state lives in the URL (DS-P2) so a filtered list survives reload and can be linked.
+ * Module-level so `useUrlFilters` sees a stable defaults object. */
+const FILTER_DEFAULTS = { q: '', customer: '', status: '', card: '' };
+
+const CARD_FILTERS: readonly EstimateCardFilter[] = ['open', 'expired', 'converted'];
+
+function asCardFilter(value: string): EstimateCardFilter | null {
+  return CARD_FILTERS.find((filter) => filter === value) ?? null;
 }
 
 function EstimatesList(): ReactElement {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [filters, setFilters] = useState<EstimateFilters>({ contactId: null, status: null });
-  /** Both client-side: which summary card is tapped, and a free-text search over the number
-   * or the customer's name — neither is a filter `/v1/estimates` offers. */
-  const [search, setSearch] = useState('');
-  const [cardFilter, setCardFilter] = useState<EstimateCardFilter | null>(null);
-  const [showFilters, setShowFilters] = useState(false);
+  const [filters, setFilters, clearFilters] = useUrlFilters(FILTER_DEFAULTS);
+  const status = asStatus(filters.status);
+  const cardFilter = asCardFilter(filters.card);
 
-  const isCompact = useIsCompact();
   const reference = useEstimateReferenceData();
   const summary = useEstimatesSummary();
   /** Today, so the "Expired" pills and the summary cards draw the line on the same day. */
-  const asOf = summary.data?.asOf ?? new Date().toISOString().slice(0, 10);
+  const asOf = summary.data?.asOf ?? todayLocal();
 
   const list = useEstimateListItems({
-    ...(filters.contactId === null ? {} : { contactId: filters.contactId }),
-    ...(filters.status === null ? {} : { status: filters.status }),
+    ...(filters.customer === '' ? {} : { contactId: filters.customer }),
+    ...(status === null ? {} : { status }),
   });
 
   const create = useCreateEstimate();
@@ -114,25 +113,30 @@ function EstimatesList(): ReactElement {
   async function handleNew(): Promise<void> {
     const contactId = customers[0]?.id;
     if (contactId === undefined) return;
-    // A draft is created up front (its lines are optional — "New estimate produces an empty
-    // one") and opened at its own URL; the number is null until approval (D-M6), so the
-    // editor titles it "New estimate" until then. `GET /v1/estimates/:id` reads it back.
-    const created = await create.mutateAsync({
-      idempotencyKey: newIdempotencyKey(),
-      contactId,
-      issueDate: todayIsoDate(),
-      taxMode: 'exclusive',
-    });
-    void queryClient.invalidateQueries({ queryKey: ['estimates'] });
-    void navigate(estimatePath(created.id));
+    // A draft is created up front (its lines are optional) and opened at its own URL; the
+    // number is null until approval (D-M6), so the editor titles it "New estimate" until then.
+    try {
+      const created = await create.mutateAsync({
+        idempotencyKey: newIdempotencyKey(),
+        contactId,
+        issueDate: todayLocal(),
+        taxMode: 'exclusive',
+      });
+      void queryClient.invalidateQueries({ queryKey: ['estimates'] });
+      void navigate(documentRoute('estimate', created.id));
+    } catch {
+      // `create.error` renders in the banner below; swallowing here avoids an unhandled
+      // rejection from the click handler.
+    }
   }
 
   /** What the list actually shows: the tapped summary card narrows to its subset
    * (`matchesCardFilter`), the search box is a case-insensitive substring over the number or
    * the customer's name, and the default order is open-first then by expiry
-   * (`compareEstimatesForList`). */
+   * (`compareEstimatesForList`). Search and card are client-side; `/v1/estimates` filters only
+   * on customer and status. */
   const displayedEstimates = useMemo<readonly EstimateSummary[]>(() => {
-    const term = search.trim().toLowerCase();
+    const term = filters.q.trim().toLowerCase();
     const filtered = list.items.filter((item) => {
       if (cardFilter !== null && !matchesCardFilter(item, cardFilter, asOf)) return false;
       if (term === '') return true;
@@ -143,81 +147,34 @@ function EstimatesList(): ReactElement {
       );
     });
     return [...filtered].sort(compareEstimatesForList);
-  }, [list.items, cardFilter, search, asOf, reference.data]);
+  }, [list.items, cardFilter, filters.q, asOf, reference.data]);
 
   const activeFilterCount =
-    (filters.contactId !== null ? 1 : 0) +
-    (filters.status !== null ? 1 : 0) +
-    (search.trim() !== '' ? 1 : 0);
+    (filters.customer !== '' ? 1 : 0) +
+    (status !== null ? 1 : 0) +
+    (filters.q.trim() !== '' ? 1 : 0) +
+    (cardFilter !== null ? 1 : 0);
 
-  const filterControls = (
-    <div className="flex flex-col gap-3">
-      <Field hint="Search by the estimate number or the customer’s name.">
-        <div className="relative">
-          <SearchIcon />
-          <TextInput
-            className="pl-9"
-            aria-label="Estimate number or customer"
-            placeholder="Search by number or customer…"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-            }}
-          />
-        </div>
-      </Field>
-
-      <div className="flex flex-wrap items-end gap-4">
-        <Field className="w-64 max-w-full">
-          <FieldLabel>Customer</FieldLabel>
-          <Select
-            value={filters.contactId ?? 'all'}
-            options={[
-              { value: 'all', label: 'Any customer' },
-              ...customers.map((customer) => ({ value: customer.id, label: customer.displayName })),
-            ]}
-            onValueChange={(value) => {
-              setFilters((current) => ({ ...current, contactId: value === 'all' ? null : value }));
-            }}
-          />
-        </Field>
-
-        <Field className="w-40 max-w-full">
-          <FieldLabel>Status</FieldLabel>
-          <Select
-            value={filters.status ?? 'all'}
-            options={STATUS_FILTER_OPTIONS}
-            onValueChange={(value) => {
-              setFilters((current) => ({ ...current, status: asStatus(value) }));
-            }}
-          />
-        </Field>
-      </div>
-    </div>
+  const newButton = (
+    <Button
+      variant="primary"
+      loading={create.isPending}
+      disabled={customers.length === 0}
+      onClick={() => {
+        void handleNew();
+      }}
+    >
+      New {SINGULAR.toLowerCase()}
+    </Button>
   );
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-text">{PLURAL}</h1>
-          <p className="text-text-muted">
-            Quote your customers and convert the winners to invoices.
-          </p>
-        </div>
-
-        <div className="flex-1" />
-
-        <Button
-          variant="primary"
-          disabled={create.isPending || customers.length === 0}
-          onClick={() => {
-            void handleNew();
-          }}
-        >
-          New {SINGULAR.toLowerCase()}
-        </Button>
-      </div>
+      <PageHeader
+        title={PLURAL}
+        subtitle="Quote your customers, then convert the ones they accept to invoices."
+        actions={newButton}
+      />
 
       {create.error !== null && (
         <ErrorBanner error={create.error} onRetry={() => void handleNew()} />
@@ -227,55 +184,66 @@ function EstimatesList(): ReactElement {
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
       )}
 
-      {reference.data === null ? (
-        <p className="text-text-subtle">Loading customers and accounts…</p>
-      ) : customers.length === 0 ? (
-        <p className="text-text-muted">
-          This organization has no customers yet. An estimate is addressed to a contact marked as a
-          customer — add one on the Contacts screen first.
-        </p>
-      ) : (
-        <>
-          <EstimatesSummaryCards
-            summary={summary}
-            activeFilter={cardFilter}
-            onSelectFilter={(filter) => {
-              setCardFilter((current) => (current === filter ? null : filter));
+      <EstimatesSummaryCards
+        summary={summary}
+        activeFilter={cardFilter}
+        onSelectFilter={(filter) => {
+          setFilters({ card: cardFilter === filter ? '' : filter });
+        }}
+      />
+
+      <FilterPanel activeCount={activeFilterCount}>
+        <Field className="w-72 max-w-full">
+          <FieldLabel>Search</FieldLabel>
+          <TextInput
+            placeholder="Number or customer"
+            value={filters.q}
+            onChange={(event) => {
+              setFilters({ q: event.target.value });
             }}
           />
+        </Field>
 
-          {isCompact ? (
-            <div className="flex flex-col gap-3">
-              <Button
-                variant="secondary"
-                aria-expanded={showFilters}
-                onClick={() => setShowFilters((open) => !open)}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <FilterIcon />
-                  Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-                </span>
-              </Button>
-              {showFilters && filterControls}
-            </div>
-          ) : (
-            filterControls
-          )}
+        <Field className="w-64 max-w-full">
+          <FieldLabel>Customer</FieldLabel>
+          <Select
+            value={filters.customer === '' ? 'all' : filters.customer}
+            options={[
+              { value: 'all', label: 'Any customer' },
+              ...customers.map((customer) => ({ value: customer.id, label: customer.displayName })),
+            ]}
+            onValueChange={(value) => {
+              setFilters({ customer: value === 'all' ? '' : value });
+            }}
+          />
+        </Field>
 
-          {list.error != null ? (
-            <ErrorBanner error={list.error} onRetry={list.refetch} />
-          ) : list.isPending ? (
-            <p className="text-text-subtle">Loading {PLURAL.toLowerCase()}…</p>
-          ) : (
-            <EstimateList
-              estimates={displayedEstimates}
-              reference={reference.data}
-              asOf={asOf}
-              truncated={list.truncated}
-              onOpen={(estimateId) => void navigate(estimatePath(estimateId))}
-            />
-          )}
-        </>
+        <Field className="w-40 max-w-full">
+          <FieldLabel>Status</FieldLabel>
+          <Select
+            value={status ?? 'all'}
+            options={STATUS_FILTER_OPTIONS}
+            onValueChange={(value) => {
+              setFilters({ status: value === 'all' ? '' : value });
+            }}
+          />
+        </Field>
+      </FilterPanel>
+
+      {list.error != null ? (
+        <ErrorBanner error={list.error} onRetry={list.refetch} />
+      ) : list.isPending || reference.data === null ? (
+        <p className="text-text-subtle">Loading {PLURAL.toLowerCase()}…</p>
+      ) : (
+        <EstimateList
+          estimates={displayedEstimates}
+          reference={reference.data}
+          asOf={asOf}
+          truncated={list.truncated}
+          noCustomers={customers.length === 0}
+          newAction={newButton}
+          onClearFilters={activeFilterCount > 0 ? clearFilters : undefined}
+        />
       )}
     </div>
   );
@@ -283,21 +251,16 @@ function EstimatesList(): ReactElement {
 
 /**
  * One estimate, addressed by the URL. A draft renders the editor; an approved or converted
- * one renders the read-only detail — the status split the old screen made with a dialog,
- * now made off the fetched estimate so a cold URL lands on the right component.
+ * one renders the read-only detail — the status split made off the fetched estimate so a
+ * cold URL lands on the right component.
  */
 function EstimateRoute(): ReactElement {
   const navigate = useNavigate();
-  const location = useLocation();
   const { estimateId } = useParams();
   const id = estimateId ?? null;
 
   const reference = useEstimateReferenceData();
   const opened = useEstimate(id);
-
-  function toList(): void {
-    void navigate('/estimates');
-  }
 
   if (reference.error != null) {
     return <ErrorBanner error={reference.error} onRetry={reference.refetch} />;
@@ -318,66 +281,24 @@ function EstimateRoute(): ReactElement {
         key={opened.data.id}
         estimate={opened.data}
         reference={reference.data}
-        onBack={toList}
-        onApproved={(approved, opts) => {
-          // Approving allocated the number; the list cache is invalidated by the mutation, so
-          // navigating to the same URL re-renders it as the read-only detail. The `send` intent
-          // rides along so "Approve & Send" opens the Send dialog on arrival.
-          void navigate(estimatePath(approved.id), {
-            state: { send: opts?.openSend === true } satisfies EstimateNavState,
-          });
+        onApproved={(approved) => {
+          // Approving allocated the number; the mutation invalidated the caches, so
+          // navigating to the same URL re-renders it as the read-only detail, where Send is
+          // the primary action.
+          void navigate(documentRoute('estimate', approved.id));
         }}
-        onDiscarded={toList}
+        onDiscarded={() => void navigate('/estimates')}
       />
     );
   }
 
-  const navState = (location.state ?? null) as EstimateNavState | null;
   return (
     <EstimateDetailView
       key={opened.data.id}
       estimate={opened.data}
       reference={reference.data}
-      onBack={toList}
-      initialSend={navState?.send === true}
-      onConverted={(invoice) => void navigate(`/sales/invoices/${invoice.id}`)}
+      onConverted={(invoice) => void navigate(documentRoute('invoice', invoice.id))}
       onChanged={() => void opened.refetch()}
     />
-  );
-}
-
-/** The magnifier inside the search field — `currentColor`, so it inherits the token below. */
-function SearchIcon(): ReactElement {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      aria-hidden
-      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-subtle"
-    >
-      <circle cx="9" cy="9" r="6" />
-      <path d="m14 14 3.5 3.5" />
-    </svg>
-  );
-}
-
-/** A funnel for the compact "Filters" button — `currentColor`, inline with the label. */
-function FilterIcon(): ReactElement {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-      className="h-4 w-4"
-    >
-      <path d="M3 5h14M6 10h8M9 15h2" />
-    </svg>
   );
 }

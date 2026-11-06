@@ -155,7 +155,9 @@ describe('EstimatesScreen', () => {
 
     expect(await screen.findByText('1007')).toBeInTheDocument();
     expect(screen.getByText('Jordan Ellis')).toBeInTheDocument();
-    expect(screen.getByText('Approved')).toBeInTheDocument();
+    // D-UX-10: "Approved" is a button verb; the pill says what can be done next.
+    expect(screen.getByText('Ready to send')).toBeInTheDocument();
+    expect(screen.queryByText('Approved')).not.toBeInTheDocument();
     expect(screen.getByText('$2,500.00')).toBeInTheDocument();
   });
 
@@ -190,7 +192,7 @@ describe('EstimatesScreen', () => {
     await user.click(newButton);
 
     // A draft with no number yet, so it opens on the editor page (which owns the Notes field).
-    expect(await screen.findByLabelText('Notes / Terms')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Notes and terms')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/estimates')).toHaveLength(1);
@@ -221,9 +223,12 @@ describe('EstimatesScreen', () => {
     // Cold-load the draft's own URL — the routing exists so a link lands on the right component.
     renderWithQueryClient(<EstimatesScreen />, `/estimates/${ESTIMATE_ID}`);
 
-    await user.click(await screen.findByRole('button', { name: 'Approve & Send' }));
+    // The header button only approves (it no longer claims to send as well).
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Approve this estimate?' });
+    // Opening the confirm is not approving.
+    expect(stub.keysFor('POST', '/v1/estimates/:estimateId/approve')).toHaveLength(0);
     await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
 
     await waitFor(() => {
@@ -232,6 +237,82 @@ describe('EstimatesScreen', () => {
     const approved = stub.calls.find((call) => call.method === 'POST');
     expect(approved?.body).toBeUndefined();
     expect(approved?.path).toBe(`/v1/estimates/${ESTIMATE_ID}/approve`);
+    expect(await screen.findByText('Estimate approved')).toBeInTheDocument();
+  });
+
+  it('discards a draft only after the confirmation, from the More menu', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      summaryRoute(),
+      listRoute([]),
+      detailRoute(fullEstimate({ status: 'draft' })),
+      {
+        method: 'DELETE',
+        path: '/v1/estimates/:estimateId',
+        reply: () => ({ status: 204 }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<EstimatesScreen />, `/estimates/${ESTIMATE_ID}`);
+
+    // No red Discard button beside the primary: it lives in the menu.
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /More/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Discard draft' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this draft?' });
+    expect(stub.keysFor('DELETE', '/v1/estimates/:estimateId')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Discard draft' }));
+
+    await waitFor(() => {
+      expect(stub.keysFor('DELETE', '/v1/estimates/:estimateId')).toHaveLength(1);
+    });
+    // Back on the list.
+    expect(await screen.findByRole('heading', { name: 'Estimates' })).toBeInTheDocument();
+  });
+
+  it('opens an estimate when its row is clicked', async () => {
+    installApiStub([
+      ...referenceRoutes(),
+      summaryRoute(),
+      listRoute([estimateSummary({ documentNumber: '1007', status: 'approved' })]),
+      detailRoute(fullEstimate({ documentNumber: '1007', status: 'approved' })),
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<EstimatesScreen />);
+
+    // The row is a single link to the estimate (DS-P2), not a number-only button.
+    const link = await screen.findByRole('link', { name: '1007' });
+    expect(link).toHaveAttribute('href', `/estimates/${ESTIMATE_ID}`);
+    await user.click(link);
+
+    expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
+    expect(screen.getByText('Ready to send')).toBeInTheDocument();
+  });
+
+  it('sends an approved estimate from a dialog with one POST and a toast', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      detailRoute(fullEstimate({ documentNumber: '1010', status: 'approved' })),
+      {
+        method: 'POST',
+        path: '/v1/estimates/:estimateId/send',
+        reply: () => ({ status: 200, body: { id: ESTIMATE_ID, status: 'sent' } }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<EstimatesScreen />, `/estimates/${ESTIMATE_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Send' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send this estimate?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => {
+      expect(stub.keysFor('POST', '/v1/estimates/:estimateId/send')).toHaveLength(1);
+    });
+    expect(await screen.findByText('Estimate sent')).toBeInTheDocument();
   });
 
   it('converts an approved estimate and navigates to the invoice it produced, not a second estimate', async () => {
@@ -269,10 +350,8 @@ describe('EstimatesScreen', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Convert to invoice' }));
 
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Convert this estimate to an invoice?',
-    });
-    await user.click(within(dialog).getByRole('button', { name: 'Convert' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Convert to invoice?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Convert to invoice' }));
 
     // Converting hands back the produced Invoice; the detail reports it by navigating to it —
     // the `/sales/*` marker route stands in for the invoice screen.
