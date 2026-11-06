@@ -17,6 +17,7 @@ import {
   ResponsiveTable,
   TextInput,
   formatMoney,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import {
@@ -128,6 +129,9 @@ function ExpenseFormContent({
   const queryClient = useQueryClient();
   // Inline employee creation from the picker: the typed name, or null when the form is shut.
   const [newEmployeeName, setNewEmployeeName] = useState<string | null>(null);
+  const toast = useToast();
+  // Set by the first Save press, so a fresh form does not open covered in red (DS-F6, P-11).
+  const [attempted, setAttempted] = useState(false);
 
   const pending = create.isPending || update.isPending;
   const error: unknown = create.error ?? update.error;
@@ -178,14 +182,32 @@ function ExpenseFormContent({
     return gross;
   }, [expense]);
 
+  const problemMessages: string[] = [];
+  if (problems.employee) problemMessages.push('Choose the employee this reimburses.');
+  if (problems.issueDate) problemMessages.push('Enter the issue date.');
+  if (problems.noLines) problemMessages.push('Add at least one line.');
+  if (problems.lines.size > 0) {
+    problemMessages.push(
+      problems.lines.size === 1
+        ? 'One line is missing details.'
+        : `${String(problems.lines.size)} lines are missing details.`,
+    );
+  }
+
   function submit(): void {
+    setAttempted(true);
     if (!complete) return;
 
     if (expense === null) {
       const body = toCreateRequest(state);
       create.mutate(
         { ...body, idempotencyKey: intentKey(`create:${fingerprintOf(body)}`) },
-        { onSuccess: onDone },
+        {
+          onSuccess: () => {
+            toast.success('Draft saved');
+            onDone();
+          },
+        },
       );
       return;
     }
@@ -197,22 +219,26 @@ function ExpenseFormContent({
         patch,
         idempotencyKey: intentKey(`update:${expense.id}:${fingerprintOf(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success('Draft saved');
+          onDone();
+        },
+      },
     );
   }
 
   return (
     <DialogContent
       title={expense === null ? 'New expense' : 'Edit expense'}
-      description="Reimbursement is Pay Bills settling this same document once it is approved — there is no separate reimbursement step."
-      className="max-w-3xl"
+      description="Approved expenses are paid from Pay bills."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={pending || !complete}>
-            {pending ? 'Saving…' : expense === null ? 'Create draft' : 'Save'}
+          <Button type="submit" form={formId} variant="primary" loading={pending}>
+            {expense === null ? 'Create draft' : 'Save'}
           </Button>
         </>
       }
@@ -226,12 +252,30 @@ function ExpenseFormContent({
           submit();
         }}
       >
-        {error !== undefined && error !== null && <ErrorBanner error={error} />}
+        {error !== undefined && error !== null && <ErrorBanner error={error} fieldsHighlighted />}
+
+        {attempted && problemMessages.length > 0 && (
+          <div
+            role="alert"
+            className="flex flex-col gap-1 rounded-lg border border-danger-border bg-danger-soft p-3"
+          >
+            <p className="text-sm font-semibold text-danger-text">Fix these before you save:</p>
+            <ul className="list-disc pl-5 text-sm text-danger-text">
+              {problemMessages.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-4">
           <Field
             className="min-w-64 flex-1"
-            error={fieldErrors['contactId']}
+            required
+            error={
+              fieldErrors['contactId'] ??
+              (attempted && problems.employee ? 'Choose the employee this reimburses.' : undefined)
+            }
             hint="Only contacts flagged as employees appear here."
           >
             <FieldLabel>Employee</FieldLabel>
@@ -253,7 +297,14 @@ function ExpenseFormContent({
             />
           </Field>
 
-          <Field className="w-40" error={fieldErrors['issueDate']}>
+          <Field
+            className="w-40"
+            required
+            error={
+              fieldErrors['issueDate'] ??
+              (attempted && problems.issueDate ? 'Enter the issue date.' : undefined)
+            }
+          >
             <FieldLabel>Issue date</FieldLabel>
             <TextInput
               type="date"
@@ -265,7 +316,7 @@ function ExpenseFormContent({
             />
           </Field>
 
-          <Field className="w-40" error={fieldErrors['dueDate']} hint="Optional.">
+          <Field className="w-40" error={fieldErrors['dueDate']}>
             <FieldLabel>Due date</FieldLabel>
             <TextInput
               type="date"
@@ -277,7 +328,7 @@ function ExpenseFormContent({
             />
           </Field>
 
-          <Field className="min-w-64 flex-1" error={fieldErrors['reference']} hint="Optional.">
+          <Field className="min-w-64 flex-1" error={fieldErrors['reference']}>
             <FieldLabel>Reference</FieldLabel>
             <TextInput
               placeholder="e.g. a receipt or claim number"
@@ -289,7 +340,7 @@ function ExpenseFormContent({
             />
           </Field>
 
-          <Field className="min-w-64 flex-1" error={fieldErrors['memo']} hint="Optional.">
+          <Field className="min-w-64 flex-1" error={fieldErrors['memo']}>
             <FieldLabel>Memo</FieldLabel>
             <TextInput
               value={state.memo}
@@ -305,7 +356,7 @@ function ExpenseFormContent({
           <table className="w-full border-collapse">
             <caption className="sr-only">Expense lines</caption>
             <thead>
-              <tr className="text-left text-xs text-text-subtle">
+              <tr className="text-left text-sm text-text-muted">
                 <th scope="col" className="p-1 font-medium">
                   Description
                 </th>
@@ -352,7 +403,7 @@ function ExpenseFormContent({
                         <TextInput
                           aria-label={`Quantity, line ${position}`}
                           inputMode="decimal"
-                          className="text-right font-mono tabular-nums"
+                          className="text-right tabular-nums"
                           value={line.quantity}
                           disabled={pending}
                           onChange={(event) => {
@@ -392,12 +443,13 @@ function ExpenseFormContent({
                         size="sm"
                         variant="ghost"
                         aria-label={`Remove line ${position}`}
+                        title="Remove line"
                         disabled={pending}
                         onClick={() => {
                           edit({ lines: state.lines.filter((it) => it.key !== line.key) });
                         }}
                       >
-                        ✕
+                        <span aria-hidden>✕</span>
                       </Button>
                     </td>
                   </tr>
@@ -419,8 +471,7 @@ function ExpenseFormContent({
         </div>
 
         {fieldErrors['lines'] !== undefined && <FieldError>{fieldErrors['lines']}</FieldError>}
-        {problems.noLines && <FieldError>Add at least one line.</FieldError>}
-        {problems.employee && <FieldError>Choose the employee this reimburses.</FieldError>}
+        {attempted && problems.noLines && <FieldError>Add at least one line.</FieldError>}
       </form>
 
       {/* Inline employee creation: seeded with the typed name and pre-marked an employee (the

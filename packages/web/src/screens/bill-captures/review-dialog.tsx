@@ -2,7 +2,7 @@ import type { FormEvent, ReactElement } from 'react';
 import { useId, useMemo, useState } from 'react';
 
 import { newIdempotencyKey, presentApiError } from '../../api';
-import { cx } from '../../lib/cx';
+import { todayLocal } from '../../lib/dates';
 import {
   Button,
   Combobox,
@@ -28,7 +28,6 @@ import {
   problemsIn,
   requestFromState,
   stateFromCapture,
-  todayIsoDate,
 } from './review-state';
 import type { ReviewLine, ReviewState } from './review-state';
 
@@ -63,7 +62,7 @@ export interface ReviewDialogProps {
 function emptyState(): ReviewState {
   return {
     contactId: null,
-    issueDate: todayIsoDate(),
+    issueDate: todayLocal(),
     dueDate: '',
     taxMode: 'exclusive',
     reference: '',
@@ -82,6 +81,8 @@ export function ReviewDialog({
   const createDraft = useCreateDraftFromCapture();
   const [state, setState] = useState<ReviewState>(emptyState);
   const [seeded, setSeeded] = useState<string | null>(null);
+  // Set by the first submit, so a freshly seeded form is not covered in red (DS-F6, P-11).
+  const [attempted, setAttempted] = useState(false);
 
   /**
    * Seeded from the capture the first time this dialog opens for it, rather than in an
@@ -90,7 +91,8 @@ export function ReviewDialog({
    */
   if (capture !== null && capture.id !== seeded) {
     setSeeded(capture.id);
-    setState(stateFromCapture(capture, todayIsoDate()));
+    setAttempted(false);
+    setState(stateFromCapture(capture, todayLocal()));
     createDraft.reset();
   }
   if (capture === null && seeded !== null) setSeeded(null);
@@ -155,12 +157,25 @@ export function ReviewDialog({
     return messages;
   }, [state.lines, fieldErrors]);
 
+  const problemMessages: string[] = [];
+  if (problems.vendor) problemMessages.push('Choose the vendor this bill is from.');
+  if (problems.issueDate) problemMessages.push('Enter the issue date.');
+  if (problems.noLines) problemMessages.push('Add at least one line.');
+  if (problems.lines.size > 0) {
+    problemMessages.push(
+      problems.lines.size === 1
+        ? 'One line is missing details.'
+        : `${String(problems.lines.size)} lines are missing details.`,
+    );
+  }
+
   function edit(next: ReviewState): void {
     setState(next);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
+    setAttempted(true);
     if (capture === null || hasProblems(problems)) return;
     createDraft.mutate(
       {
@@ -185,39 +200,44 @@ export function ReviewDialog({
     >
       <DialogContent
         title="Review captured bill"
-        description={
-          'What extraction read off the document. Check the vendor, the dates and every ' +
-          'line, then submit to create a draft bill — nothing posts to the ledger until ' +
-          'that draft is approved in Purchases.'
-        }
-        className="max-w-3xl"
+        description="Check what we read, then create a draft bill. You approve it separately."
         footer={
           <>
             <DialogClose asChild>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" type="submit" form={formId} disabled={createDraft.isPending}>
-              {createDraft.isPending ? 'Creating draft…' : 'Create draft bill'}
+            <Button variant="primary" type="submit" form={formId} loading={createDraft.isPending}>
+              Create draft bill
             </Button>
           </>
         }
       >
         <form id={formId} onSubmit={handleSubmit} className="flex flex-col gap-4">
-          {capture !== null && capture.status === 'failed' && capture.extractionError !== null && (
-            <p
-              className={cx(
-                'rounded-lg border border-warning-border bg-warning-soft p-3',
-                'text-sm text-warning-text',
-              )}
+          {presented !== null && <ErrorBanner error={createDraft.error} fieldsHighlighted />}
+
+          {attempted && hasProblems(problems) && (
+            <div
+              role="alert"
+              className="flex flex-col gap-1 rounded-lg border border-danger-border bg-danger-soft p-3"
             >
-              Extraction did not finish: {capture.extractionError}
-            </p>
+              <p className="text-sm font-semibold text-danger-text">Fix these before you save:</p>
+              <ul className="list-disc pl-5 text-sm text-danger-text">
+                {problemMessages.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </div>
           )}
 
-          {presented !== null && <ErrorBanner error={createDraft.error} />}
-
           <div className="flex flex-wrap gap-4">
-            <Field className="w-64" error={fieldErrors['contactId']}>
+            <Field
+              className="w-64"
+              required
+              error={
+                fieldErrors['contactId'] ??
+                (attempted && problems.vendor ? 'Choose the vendor this bill is from.' : undefined)
+              }
+            >
               <FieldLabel>Vendor</FieldLabel>
               <Combobox
                 value={state.contactId}
@@ -230,7 +250,14 @@ export function ReviewDialog({
               />
             </Field>
 
-            <Field className="w-40" error={fieldErrors['issueDate']}>
+            <Field
+              className="w-40"
+              required
+              error={
+                fieldErrors['issueDate'] ??
+                (attempted && problems.issueDate ? 'Enter the issue date.' : undefined)
+              }
+            >
               <FieldLabel>Issue date</FieldLabel>
               <TextInput
                 type="date"
@@ -242,7 +269,7 @@ export function ReviewDialog({
               />
             </Field>
 
-            <Field className="w-40" error={fieldErrors['dueDate']} hint="Optional.">
+            <Field className="w-40" error={fieldErrors['dueDate']}>
               <FieldLabel>Due date</FieldLabel>
               <TextInput
                 type="date"
@@ -269,10 +296,7 @@ export function ReviewDialog({
               />
             </Field>
 
-            <Field
-              className="w-56"
-              hint="Decides what a unit price means, and the server prices the draft from this."
-            >
+            <Field className="w-56" hint="Whether prices include tax.">
               <FieldLabel>Unit prices</FieldLabel>
               <Select
                 value={state.taxMode}
@@ -303,7 +327,7 @@ export function ReviewDialog({
             <table className="w-full border-collapse">
               <caption className="sr-only">Bill lines</caption>
               <thead>
-                <tr className="text-left text-xs text-text-subtle">
+                <tr className="text-left text-sm text-text-muted">
                   <th scope="col" className="p-1 font-medium">
                     Description
                   </th>
@@ -364,8 +388,7 @@ export function ReviewDialog({
           </div>
 
           {fieldErrors['lines'] !== undefined && <FieldError>{fieldErrors['lines']}</FieldError>}
-          {problems.noLines && <FieldError>Add at least one line.</FieldError>}
-          {problems.vendor && <FieldError>Choose the vendor this bill is from.</FieldError>}
+          {attempted && problems.noLines && <FieldError>Add at least one line.</FieldError>}
         </form>
       </DialogContent>
     </Dialog>

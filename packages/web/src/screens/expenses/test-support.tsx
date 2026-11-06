@@ -1,6 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+
+import { Toaster, ToastProvider } from '../../components';
 
 /**
  * The harness this screen's tests share — `recurring-invoices/test-support.tsx`, copied
@@ -165,7 +168,7 @@ export function installApiStub(routes: readonly StubRoute[]): ApiStub {
  * multi-second wait, and a shared cache would let one test's list satisfy the next test's
  * query before its own stub was ever consulted.
  */
-export function renderWithQueryClient(ui: ReactElement): void {
+export function renderWithQueryClient(ui: ReactElement, route = '/expenses'): void {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -173,5 +176,14 @@ export function renderWithQueryClient(ui: ReactElement): void {
     },
   });
 
-  render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[route]}>
+        <ToastProvider>
+          {ui}
+          <Toaster />
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
 }

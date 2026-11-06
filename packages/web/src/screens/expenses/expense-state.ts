@@ -1,3 +1,4 @@
+import { todayLocal } from '../../lib/dates';
 import type {
   Bill,
   CreateExpenseRequest,
@@ -61,19 +62,7 @@ export function blankLine(): ExpenseLine {
   };
 }
 
-/**
- * Today, from the local calendar rather than from UTC — `purchases/editor-state.ts`'s
- * `todayIsoDate`, copied for the reason its own comment gives: `toISOString().slice(0,
- * 10)` is wrong for a third of every day west of Greenwich.
- */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-export function blankFormState(today: string = todayIsoDate()): ExpenseFormState {
+export function blankFormState(today: string = todayLocal()): ExpenseFormState {
   return {
     contactId: null,
     issueDate: today,

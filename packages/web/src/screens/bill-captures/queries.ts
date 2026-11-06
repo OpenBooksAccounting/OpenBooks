@@ -58,9 +58,18 @@ export interface ListResult<T> {
  * every capture — extracting, extracted, failed, drafted and dismissed alike — which is
  * what the API does when `status` is omitted (`listBillCaptures`'s own description).
  */
+/** How often to re-ask while a capture is still being read (P-8). */
+const EXTRACTION_POLL_MS = 3000;
+
 export function useBillCaptures(status: CaptureStatus | null): ListResult<DocumentCapture> {
   const query = useQuery({
     queryKey: billCapturesKeys.list(status),
+    // Poll only while something is `extracting`: an idle queue costs no requests, and the
+    // row flips to "Needs review" on its own once extraction lands (P-8).
+    refetchInterval: (current) =>
+      current.state.data?.items.some((item) => item.status === 'extracting')
+        ? EXTRACTION_POLL_MS
+        : false,
     queryFn: async () =>
       unwrap(
         await api.GET('/v1/bills/captures', {

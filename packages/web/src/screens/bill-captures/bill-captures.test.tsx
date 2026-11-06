@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StubRoute } from './test-support';
-import { installApiStub, renderWithQueryClient } from './test-support';
+import { apiError, installApiStub, renderWithQueryClient } from './test-support';
 
 /**
  * Bill captures (OB-189).
@@ -126,6 +126,10 @@ function listRoute(captures: readonly CaptureFixture[]): StubRoute {
   };
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('BillCapturesScreen', () => {
   it('shows the review queue with what extraction found, and the forward-to address', async () => {
     installApiStub([
@@ -210,8 +214,8 @@ describe('BillCapturesScreen', () => {
     // reference are already filled in, and the one line already carries its description,
     // quantity and amount — only the account is missing, because extraction cannot supply
     // one.
-    expect(within(dialog).getByRole('combobox', { name: 'Vendor' })).toHaveValue('Acme Supplies');
-    expect(within(dialog).getByLabelText('Issue date')).toHaveValue('2026-07-01');
+    expect(within(dialog).getByRole('combobox', { name: /^Vendor/ })).toHaveValue('Acme Supplies');
+    expect(within(dialog).getByLabelText(/^Issue date/)).toHaveValue('2026-07-01');
     expect(within(dialog).getByLabelText(/invoice number/)).toHaveValue('INV-4471');
     expect(within(dialog).getByLabelText('Description, line 1')).toHaveValue('Widgets');
 
@@ -248,9 +252,138 @@ describe('BillCapturesScreen', () => {
     // Confirmation, and a way to reach the bill that was created — not a second copy of
     // the purchases screen.
     expect(await screen.findByText('Draft bill created')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open in Purchases' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open draft bill' })).toHaveAttribute(
       'href',
-      '/purchases',
+      '/purchases/bills/bill-1',
     );
+  });
+
+  it('toasts after an upload and widens the filter so the new item is visible', async () => {
+    let uploaded = false;
+    installApiStub([
+      {
+        method: 'GET',
+        path: '/v1/bills/captures',
+        reply: ({ query }) => {
+          const status = query.get('status');
+          const all = uploaded ? [capture({ id: 'capture-new', status: 'extracting' })] : [];
+          const items = all.filter((item) => status === null || item.status === status);
+          return { status: 200, body: { items: items.map(asWireCapture), nextCursor: null } };
+        },
+      },
+      ...referenceRoutes(),
+      {
+        method: 'POST',
+        path: '/v1/bills/captures',
+        reply: () => {
+          uploaded = true;
+          return { status: 201, body: asWireCapture(capture({ status: 'extracting' })) };
+        },
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<BillCapturesScreen />);
+
+    await screen.findByRole('button', { name: 'Upload a bill' });
+    await user.upload(
+      screen.getByLabelText('Bill file'),
+      new File(['%PDF'], 'new.pdf', { type: 'application/pdf' }),
+    );
+
+    expect(await screen.findByText('Receipt uploaded — reading it now')).toBeInTheDocument();
+    // The default filter (`extracted`) would hide an `extracting` item; it is All now.
+    expect(await screen.findByText('Reading…')).toBeInTheDocument();
+  });
+
+  it('polls while a capture is extracting and stops once none is', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let status: CaptureFixture['status'] = 'extracting';
+    const stub = installApiStub([
+      {
+        method: 'GET',
+        path: '/v1/bills/captures',
+        reply: () => ({
+          status: 200,
+          body: { items: [asWireCapture(capture({ status }))], nextCursor: null },
+        }),
+      },
+      ...referenceRoutes(),
+    ]);
+    const listCalls = (): number =>
+      stub.calls.filter((call) => call.method === 'GET' && call.path === '/v1/bills/captures')
+        .length;
+    renderWithQueryClient(<BillCapturesScreen />, '/bill-captures?status=all');
+
+    expect(await screen.findByText('Reading…')).toBeInTheDocument();
+    const initial = listCalls();
+
+    status = 'extracted';
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(await screen.findByText('Needs review')).toBeInTheDocument();
+    expect(listCalls()).toBeGreaterThan(initial);
+
+    const settled = listCalls();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(listCalls()).toBe(settled);
+  });
+
+  it('explains a failed capture in plain words, never the raw error', async () => {
+    installApiStub([
+      listRoute([
+        capture({
+          status: 'failed',
+          extractionError: 'ProviderError: upstream 502 at /v2/extract (req_8f3a)',
+        }),
+      ]),
+      ...referenceRoutes(),
+    ]);
+    renderWithQueryClient(<BillCapturesScreen />, '/bill-captures?status=failed');
+
+    expect(
+      await screen.findByText('Couldn’t read this file. Dismiss it, or upload a clearer copy.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ProviderError/)).not.toBeInTheDocument();
+  });
+
+  it('states the accepted file types and size next to Upload', async () => {
+    installApiStub([listRoute([]), ...referenceRoutes()]);
+    renderWithQueryClient(<BillCapturesScreen />);
+
+    expect(await screen.findByText('PDF, PNG or JPEG, up to 10 MB.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Bill capture' })).toBeInTheDocument();
+  });
+
+  it('links a drafted row to the draft bill itself', async () => {
+    installApiStub([
+      listRoute([capture({ status: 'drafted', draftedBillId: 'bill-9' })]),
+      ...referenceRoutes(),
+    ]);
+    renderWithQueryClient(<BillCapturesScreen />, '/bill-captures?status=drafted');
+
+    expect(await screen.findByRole('link', { name: 'acme-invoice.pdf' })).toHaveAttribute(
+      'href',
+      '/purchases/bills/bill-9',
+    );
+  });
+
+  it('confirms before dismissing, and keeps a refusal inside the dialog', async () => {
+    const stub = installApiStub([
+      listRoute([capture()]),
+      ...referenceRoutes(),
+      {
+        method: 'POST',
+        path: '/v1/bills/captures/:captureId/dismiss',
+        reply: () => ({ status: 409, body: apiError('conflict', 'Already dismissed.') }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<BillCapturesScreen />);
+
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss this capture?' });
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Dismiss capture' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
   });
 });

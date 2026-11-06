@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import type { StubRoute } from './test-support';
-import { installApiStub, renderWithQueryClient } from './test-support';
+import { apiError, installApiStub, renderWithQueryClient } from './test-support';
 
 /**
  * Employee expenses (D-M1, D-M2): an expense is a bill whose contact carries `isEmployee`.
@@ -92,7 +92,7 @@ function expenseSummary(overrides: Record<string, unknown> = {}): Record<string,
     documentNumber: null,
     reference: null,
     issueDate: '2026-02-01',
-    dueDate: '2026-03-01',
+    dueDate: '2099-03-01',
     status: 'draft',
     totals: totals('12500'),
     settlement: settlement('12500'),
@@ -148,12 +148,17 @@ describe('ExpensesScreen', () => {
     renderWithQueryClient(<ExpensesScreen />);
 
     expect(await screen.findByText('Jamie Rivera')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'EXP-0007' })).toBeInTheDocument();
-    expect(screen.getByText('Approved')).toBeInTheDocument();
+    // The whole row opens the bill, through the number's stretched link (DS-P2).
+    expect(screen.getByRole('link', { name: 'EXP-0007' })).toHaveAttribute(
+      'href',
+      `/purchases/bills/${EXPENSE_ID}`,
+    );
+    expect(screen.getByRole('heading', { name: 'Expenses' })).toBeInTheDocument();
+    expect(screen.getByText('Unpaid')).toBeInTheDocument();
     expect(screen.getByText('$125.00')).toBeInTheDocument();
     // Once approved, the row says reimbursement lives in Pay Bills — no expense-specific
     // reimbursement action exists on this screen at all (D-M2).
-    expect(screen.getByText('Payable via Pay Bills.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pay bills' })).toHaveAttribute('href', '/pay-bills');
     // Draft-only actions do not appear on an approved row.
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
@@ -187,11 +192,11 @@ describe('ExpensesScreen', () => {
 
       // Only the employee-flagged contact is offered — the vendor never appears here
       // (D-M8: `contactId` must carry `isEmployee`).
-      await user.click(within(dialog).getByRole('combobox', { name: 'Employee' }));
+      await user.click(within(dialog).getByRole('combobox', { name: /^Employee/ }));
       expect(screen.queryByText('Acme Supplies')).not.toBeInTheDocument();
       await user.click(await screen.findByText('Jamie Rivera'));
 
-      fireEvent.change(within(dialog).getByLabelText('Issue date'), {
+      fireEvent.change(within(dialog).getByLabelText(/^Issue date/), {
         target: { value: '2026-02-01' },
       });
 
@@ -243,17 +248,101 @@ describe('ExpensesScreen', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Approve' }));
 
-    const dialog = await screen.findByRole('dialog', { name: /Approve/ });
+    const dialog = await screen.findByRole('dialog', { name: 'Approve expense?' });
+    // Asking is not approving: nothing is sent until the dialog is confirmed (DS-F3).
+    expect(stub.keysFor('POST', '/v1/expenses/:expenseId/approve')).toHaveLength(0);
+    expect(within(dialog).getByText(/\$125\.00 expense from Jamie Rivera/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Approve expense' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/expenses/:expenseId/approve')).toHaveLength(1);
     });
+    expect(await screen.findByText('Expense approved')).toBeInTheDocument();
     const approved = stub.calls.find((call) => call.method === 'POST');
     expect(approved?.path).toBe(`/v1/expenses/${EXPENSE_ID}/approve`);
     // The confirmation closes once the approval lands — nothing left to confirm.
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+  });
+
+  it('keeps an approval refusal inside the dialog, not on the page behind it', async () => {
+    installApiStub([
+      ...referenceRoutes(),
+      listRoute([expenseSummary()]),
+      {
+        method: 'POST',
+        path: '/v1/expenses/:expenseId/approve',
+        reply: () => ({
+          status: 409,
+          body: apiError('conflict', 'This expense has already been approved.'),
+        }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ExpensesScreen />);
+
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Approve expense?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Approve expense' }));
+
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Approve expense?' })).toBeInTheDocument();
+  });
+
+  it('discards a draft only after confirming', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      listRoute([expenseSummary()]),
+      { method: 'DELETE', path: '/v1/expenses/:expenseId', reply: () => ({ status: 204 }) },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ExpensesScreen />);
+
+    await user.click(await screen.findByRole('button', { name: /More actions for Draft/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Discard draft' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Discard draft expense?' });
+    expect(stub.calls.some((call) => call.method === 'DELETE')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Discard expense' }));
+
+    await waitFor(() => {
+      expect(stub.keysFor('DELETE', '/v1/expenses/:expenseId')).toHaveLength(1);
+    });
+    expect(await screen.findByText('Draft discarded')).toBeInTheDocument();
+  });
+
+  it('says why a blocked save is blocked, next to the field and at the top', async () => {
+    const stub = installApiStub([...referenceRoutes(), listRoute([])]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ExpensesScreen />);
+
+    const newButton = await screen.findByRole('button', { name: 'New expense' });
+    await waitFor(() => {
+      expect(newButton).toBeEnabled();
+    });
+    await user.click(newButton);
+    const dialog = await screen.findByRole('dialog', { name: 'New expense' });
+    await user.click(within(dialog).getByRole('button', { name: 'Create draft' }));
+
+    expect(await within(dialog).findByText('Fix these before you save:')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Choose the employee this reimburses.')).toHaveLength(2);
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
+  it('offers to clear filters only when one is narrowing an empty list', async () => {
+    installApiStub([...referenceRoutes(), listRoute([expenseSummary()])]);
+    renderWithQueryClient(<ExpensesScreen />, '/expenses?q=nobody');
+
+    expect(await screen.findByText('No matches for these filters')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
+  });
+
+  it('invites a first expense when there are none', async () => {
+    installApiStub([...referenceRoutes(), listRoute([])]);
+    renderWithQueryClient(<ExpensesScreen />);
+
+    expect(await screen.findByText('No expenses yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
   });
 });

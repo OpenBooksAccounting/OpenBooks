@@ -61,18 +61,6 @@ export function blankLine(): ReviewLine {
 }
 
 /**
- * `YYYY-MM-DD`, local time. Duplicated from `purchases/editor-state.ts` and
- * `dunning/queries.ts` rather than imported — each screen is self-contained
- * (`sales/queries.ts`'s reason), and this is three lines with nothing to drift.
- */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-/**
  * Seeds the form from what extraction found.
  *
  * `matchedContactId` pre-selects the vendor when extraction resolved exactly one active

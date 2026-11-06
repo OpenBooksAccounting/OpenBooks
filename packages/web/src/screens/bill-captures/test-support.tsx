@@ -3,6 +3,8 @@ import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 
+import { Toaster, ToastProvider } from '../../components';
+
 /**
  * The harness OB-189's tests use, copied from `settings/test-support.tsx` rather than
  * imported from it: screens in this package are self-contained (`sales/queries.ts`'s own
@@ -174,7 +176,7 @@ export function installApiStub(routes: readonly StubRoute[]): ApiStub {
  * multi-second wait, and a shared cache would let one test's list satisfy the next test's
  * query before its own stub was ever consulted.
  */
-export function renderWithQueryClient(ui: ReactElement): void {
+export function renderWithQueryClient(ui: ReactElement, route = '/bill-captures'): void {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -184,7 +186,12 @@ export function renderWithQueryClient(ui: ReactElement): void {
 
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[route]}>
+        <ToastProvider>
+          {ui}
+          <Toaster />
+        </ToastProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

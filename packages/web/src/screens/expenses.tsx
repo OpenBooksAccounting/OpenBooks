@@ -3,13 +3,20 @@ import { useMemo, useState } from 'react';
 
 import {
   Button,
-  Dialog,
-  DialogContent,
+  ConfirmDialog,
   ErrorBanner,
   Field,
   FieldLabel,
+  FilterPanel,
+  PageHeader,
   Select,
+  TextInput,
+  formatMoney,
+  useToast,
 } from '../components';
+import type { SelectOption } from '../components';
+import { todayLocal } from '../lib/dates';
+import { useUrlFilters } from '../lib/use-url-filters';
 import { ExpenseFormDialog } from './expenses/expense-form';
 import { ExpenseList } from './expenses/list';
 import {
@@ -39,21 +46,28 @@ import type { BillSummary, ExpenseStatus } from './expenses/queries';
  *
  * ## What a row action does, and does not, do
  *
- * Approve and Discard act directly from the list (`list.tsx`), each carrying one
- * idempotency key per `(operation, expenseId)` (`expenseIntentKey`) so a double click is
- * one intent rather than two journals. Approve is confirmed first — it is D-38's
- * irreversible step, posting a balanced journal and turning the draft into a payable —
- * and once it lands the row's status pill carries its own hint that reimbursement now
- * happens in Pay Bills (`vocabulary.ts`'s `payableHint`), so nobody goes looking here for
- * an action that lives elsewhere.
+ * Approve and Discard act from the list (`list.tsx`), each carrying one idempotency key
+ * per `(operation, expenseId)` (`expenseIntentKey`) so a double click is one intent rather
+ * than two journals. Both are confirmed first (`ConfirmDialog`, DS-F3): approving is D-38's
+ * irreversible step, and the error from a refused one renders inside the dialog (DS-F4).
+ * Once approved the row says reimbursement happens in Pay bills, so nobody goes looking
+ * here for an action that lives elsewhere.
+ *
+ * ## The editor stays a dialog (D-UX open question, DS-L2)
+ *
+ * The form is five short fields and a line table; with `max-w-dialog` and the dead
+ * `max-w-3xl` gone it fits a 900px-tall viewport without scrolling, so a routed page would
+ * buy nothing. Revisit if the form grows (tax, attachments).
+ *
+ * Search and the employee filter run on the loaded pages: `/v1/expenses` filters by status
+ * only. Summary cards are omitted — there is no expenses summary endpoint, and summing a
+ * paged list would be wrong past the first page (D-UX-14).
  */
-type StatusFilter = 'draft' | 'approved' | 'part_paid' | 'paid' | 'void' | 'all';
-
-const FILTER_OPTIONS: { readonly value: StatusFilter; readonly label: string }[] = [
+const STATUS_OPTIONS: readonly SelectOption[] = [
   { value: 'all', label: 'Any status' },
   { value: 'draft', label: 'Draft' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'part_paid', label: 'Part paid' },
+  { value: 'approved', label: 'Unpaid' },
+  { value: 'part_paid', label: 'Partly paid' },
   { value: 'paid', label: 'Paid' },
   { value: 'void', label: 'Void' },
 ];
@@ -66,37 +80,47 @@ const EXPENSE_STATUSES: readonly ExpenseStatus[] = [
   'void',
 ];
 
-function toStatusFilter(value: string): StatusFilter {
-  return value === 'all' || (EXPENSE_STATUSES as readonly string[]).includes(value)
-    ? (value as StatusFilter)
-    : 'all';
+function asStatus(value: string): ExpenseStatus | null {
+  return EXPENSE_STATUSES.find((status) => status === value) ?? null;
 }
 
-function toQueryStatus(filter: StatusFilter): ExpenseStatus | null {
-  return filter === 'all' ? null : filter;
-}
+const FILTER_DEFAULTS = { status: '', q: '', employee: '' };
 
 export function ExpensesScreen(): ReactElement {
-  const [filter, setFilter] = useState<StatusFilter>('all');
+  const toast = useToast();
+  const [params, setParams] = useUrlFilters(FILTER_DEFAULTS);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [approving, setApproving] = useState<BillSummary | null>(null);
   const [discarding, setDiscarding] = useState<BillSummary | null>(null);
-  const [rowError, setRowError] = useState<unknown>(null);
 
+  const status = asStatus(params.status);
   const reference = useExpenseReferenceData();
-  const list = useExpenseList(toQueryStatus(filter));
+  const list = useExpenseList(status);
   const approve = useApproveExpense();
   const discard = useDiscardExpense();
 
-  const expenses = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
+  const loaded = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
 
-  const busyId =
-    approve.isPending && approving !== null
-      ? approving.id
-      : discard.isPending && discarding !== null
-        ? discarding.id
-        : null;
+  const query = params.q.trim().toLowerCase();
+  const expenses = useMemo(() => {
+    const employees = reference.data?.employeesById;
+    return loaded.filter((expense) => {
+      if (params.employee !== '' && expense.contactId !== params.employee) return false;
+      if (query === '') return true;
+      const name = employees?.get(expense.contactId)?.displayName ?? '';
+      return [expense.documentNumber ?? '', expense.reference ?? '', name].some((text) =>
+        text.toLowerCase().includes(query),
+      );
+    });
+  }, [loaded, params.employee, query, reference.data]);
+
+  const activeFilterCount =
+    (status !== null ? 1 : 0) + (params.employee !== '' ? 1 : 0) + (query !== '' ? 1 : 0);
+
+  function nameOf(expense: BillSummary): string {
+    return reference.data?.employeesById.get(expense.contactId)?.displayName ?? 'an employee';
+  }
 
   function openCreate(): void {
     setEditingId(null);
@@ -110,62 +134,69 @@ export function ExpensesScreen(): ReactElement {
 
   async function confirmApprove(): Promise<void> {
     if (approving === null) return;
-    setRowError(null);
-    try {
-      await approve.mutateAsync({
-        expenseId: approving.id,
-        idempotencyKey: expenseIntentKey('approve', approving.id),
-      });
-      releaseExpenseIntentKey('approve', approving.id);
-      setApproving(null);
-    } catch (error) {
-      setRowError(error);
-    }
+    await approve.mutateAsync({
+      expenseId: approving.id,
+      idempotencyKey: expenseIntentKey('approve', approving.id),
+    });
+    releaseExpenseIntentKey('approve', approving.id);
+    toast.success('Expense approved');
   }
 
   async function confirmDiscard(): Promise<void> {
     if (discarding === null) return;
-    setRowError(null);
-    try {
-      await discard.mutateAsync({
-        expenseId: discarding.id,
-        idempotencyKey: expenseIntentKey('discard', discarding.id),
-      });
-      releaseExpenseIntentKey('discard', discarding.id);
-      releaseExpenseIntentKey('approve', discarding.id);
-      setDiscarding(null);
-    } catch (error) {
-      setRowError(error);
-    }
+    await discard.mutateAsync({
+      expenseId: discarding.id,
+      idempotencyKey: expenseIntentKey('discard', discarding.id),
+    });
+    releaseExpenseIntentKey('discard', discarding.id);
+    releaseExpenseIntentKey('approve', discarding.id);
+    toast.success('Draft discarded');
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Employee expenses</h1>
-          <p className="max-w-form text-text-muted">
-            A bill against an employee contact. Approving one posts its journal and makes it payable
-            — reimbursement happens in Pay Bills, settling this same document.
-          </p>
-        </div>
-        <Button variant="primary" disabled={reference.data === null} onClick={openCreate}>
-          New expense
-        </Button>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Expenses"
+        subtitle="Expenses are purchases your team paid for personally and need reimbursing."
+        actions={
+          <Button variant="primary" disabled={reference.data === null} onClick={openCreate}>
+            New expense
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <Field className="w-48">
-          <FieldLabel>Status</FieldLabel>
-          <Select
-            value={filter}
-            options={FILTER_OPTIONS}
-            onValueChange={(value) => {
-              setFilter(toStatusFilter(value));
-            }}
+      <FilterPanel activeCount={activeFilterCount}>
+        <Field className="min-w-64 flex-1">
+          <FieldLabel>Search</FieldLabel>
+          <TextInput
+            placeholder="Number, reference or employee…"
+            value={params.q}
+            onChange={(event) => setParams({ q: event.target.value })}
           />
         </Field>
-      </div>
+        <Field className="w-56 max-w-full">
+          <FieldLabel>Employee</FieldLabel>
+          <Select
+            value={params.employee === '' ? 'all' : params.employee}
+            options={[
+              { value: 'all', label: 'Any employee' },
+              ...(reference.data?.employees ?? []).map((employee) => ({
+                value: employee.id,
+                label: employee.displayName,
+              })),
+            ]}
+            onValueChange={(value) => setParams({ employee: value === 'all' ? '' : value })}
+          />
+        </Field>
+        <Field className="w-40 max-w-full">
+          <FieldLabel>Status</FieldLabel>
+          <Select
+            value={params.status === '' ? 'all' : params.status}
+            options={STATUS_OPTIONS}
+            onValueChange={(value) => setParams({ status: value === 'all' ? '' : value })}
+          />
+        </Field>
+      </FilterPanel>
 
       {reference.error != null && (
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
@@ -180,43 +211,34 @@ export function ExpensesScreen(): ReactElement {
         />
       )}
 
-      {rowError !== null && <ErrorBanner error={rowError} onRetry={() => setRowError(null)} />}
-
-      {reference.data === null ? (
-        <p className="text-text-subtle">Loading employees and accounts…</p>
+      {reference.data === null || list.isPending ? (
+        <p className="text-text-subtle">Loading expenses…</p>
       ) : (
         <>
           <ExpenseList
             expenses={expenses}
             reference={reference.data}
-            loading={list.isPending}
-            emptyMessage={
-              filter === 'all'
-                ? 'No employee expenses yet. A new one starts as a draft and reaches the ' +
-                  'ledger only when it is approved.'
-                : 'No expenses match this filter.'
+            asOf={todayLocal()}
+            filtered={
+              activeFilterCount > 0
+                ? { onClear: () => setParams({ status: '', q: '', employee: '' }) }
+                : undefined
             }
-            busyId={busyId}
+            onNew={openCreate}
             onEdit={openEdit}
-            onApprove={(expense) => {
-              setRowError(null);
-              setApproving(expense);
-            }}
-            onDiscard={(expense) => {
-              setRowError(null);
-              setDiscarding(expense);
-            }}
+            onApprove={setApproving}
+            onDiscard={setDiscarding}
           />
 
           {list.hasNextPage && (
             <div>
               <Button
-                disabled={list.isFetchingNextPage}
+                loading={list.isFetchingNextPage}
                 onClick={() => {
                   void list.fetchNextPage();
                 }}
               >
-                {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                Load more
               </Button>
             </div>
           )}
@@ -230,70 +252,41 @@ export function ExpensesScreen(): ReactElement {
               if (!open) setEditingId(null);
             }}
           />
-
-          <Dialog
-            open={approving !== null}
-            onOpenChange={(open) => {
-              if (!open) setApproving(null);
-            }}
-          >
-            <DialogContent
-              title={`Approve ${approving?.documentNumber ?? 'this expense'}?`}
-              description="Posts a balanced journal and turns this draft into a payable. This cannot be undone — the correction afterward is a bill void, not an edit."
-              footer={
-                <>
-                  <Button onClick={() => setApproving(null)}>Cancel</Button>
-                  <Button
-                    variant="primary"
-                    disabled={approve.isPending}
-                    onClick={() => {
-                      void confirmApprove();
-                    }}
-                  >
-                    {approve.isPending ? 'Approving…' : 'Approve expense'}
-                  </Button>
-                </>
-              }
-            >
-              <p className="text-sm text-text-muted">
-                Once approved, this expense becomes payable to the employee. Reimburse it from Pay
-                Bills — there is no reimbursement action on this screen.
-              </p>
-            </DialogContent>
-          </Dialog>
-
-          <Dialog
-            open={discarding !== null}
-            onOpenChange={(open) => {
-              if (!open) setDiscarding(null);
-            }}
-          >
-            <DialogContent
-              title={`Discard ${discarding?.documentNumber ?? 'this draft'}?`}
-              description="The draft and its lines are deleted. Nothing in the ledger changes, and no number is left unused — an expense is numbered at approval, never before."
-              footer={
-                <>
-                  <Button onClick={() => setDiscarding(null)}>Keep editing</Button>
-                  <Button
-                    variant="danger"
-                    disabled={discard.isPending}
-                    onClick={() => {
-                      void confirmDiscard();
-                    }}
-                  >
-                    {discard.isPending ? 'Discarding…' : 'Discard expense'}
-                  </Button>
-                </>
-              }
-            >
-              <p className="text-sm text-text-muted">
-                This cannot be undone, and it does not need to be: nothing about this draft has
-                reached the ledger.
-              </p>
-            </DialogContent>
-          </Dialog>
         </>
       )}
+
+      <ConfirmDialog
+        open={approving !== null}
+        onOpenChange={(open) => {
+          if (!open) setApproving(null);
+        }}
+        title="Approve expense?"
+        consequence={
+          approving === null
+            ? ''
+            : `Approve this ${formatMoney(approving.totals.gross)} expense from ${nameOf(approving)}? ` +
+              'Once approved it can’t be edited, only voided, and it becomes payable in Pay bills.'
+        }
+        confirmLabel="Approve expense"
+        onConfirm={confirmApprove}
+      />
+
+      <ConfirmDialog
+        open={discarding !== null}
+        onOpenChange={(open) => {
+          if (!open) setDiscarding(null);
+        }}
+        title="Discard draft expense?"
+        tone="danger"
+        consequence={
+          discarding === null
+            ? ''
+            : `This deletes the ${formatMoney(discarding.totals.gross)} draft from ${nameOf(discarding)}. ` +
+              'It can’t be undone.'
+        }
+        confirmLabel="Discard expense"
+        onConfirm={confirmDiscard}
+      />
     </div>
   );
 }

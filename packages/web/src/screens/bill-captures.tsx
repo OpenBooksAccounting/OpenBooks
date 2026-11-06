@@ -5,15 +5,19 @@ import { Link } from 'react-router-dom';
 import { newIdempotencyKey } from '../api';
 import {
   Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
+  ConfirmDialog,
   ErrorBanner,
   Field,
   FieldLabel,
+  FilterPanel,
+  PageHeader,
   Select,
+  useToast,
 } from '../components';
 import type { SelectOption } from '../components';
+import { documentRoute } from '../lib/routes';
+import { useUrlFilters } from '../lib/use-url-filters';
+import { UPLOAD_HINT } from './bill-captures/capture-errors';
 import { CaptureList } from './bill-captures/capture-list';
 import {
   useBillCaptures,
@@ -44,7 +48,18 @@ import { Notice } from './settings/section';
  * faster way to start that same draft from a document instead of a blank form, and
  * everything after the draft exists (edit further, approve, void) is `purchases`' screen,
  * not this one's. `CaptureList`'s "View in Purchases" link and the notice after a
- * successful review both point there rather than duplicating any of it here.
+ * successful review both point at the draft rather than duplicating any of it here.
+ *
+ * ## An upload gives a visible result (P-8)
+ *
+ * Extraction is asynchronous, so a new upload is `extracting` and would be invisible under
+ * the default "Needs review" filter. Uploading therefore toasts, widens the filter to All,
+ * and `useBillCaptures` polls while anything is still extracting.
+ *
+ * ## The review stays a dialog (DS-L2)
+ *
+ * Its line table scrolls inside `ResponsiveTable`; a routed `/bill-captures/:id` page would
+ * be the cleaner home if review grows, but costs a route and a reload of the capture.
  *
  * ## Write controls are not hidden by permission (D-25)
  *
@@ -66,17 +81,21 @@ function asCaptureStatus(value: string): CaptureStatus | null {
 
 const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
   { value: 'extracted', label: 'Needs review' },
-  { value: 'extracting', label: 'Extracting' },
+  { value: 'extracting', label: 'Reading' },
   { value: 'failed', label: 'Failed' },
   { value: 'drafted', label: 'Drafted' },
   { value: 'dismissed', label: 'Dismissed' },
   { value: 'all', label: 'All statuses' },
 ];
 
+// `extracted` by default — the review queue, which is the reason this screen exists
+// (the ticket's own framing: "the ones needing review").
+const FILTER_DEFAULTS = { status: 'extracted' };
+
 export function BillCapturesScreen(): ReactElement {
-  // `extracted` by default — the review queue, which is the reason this screen exists
-  // (the ticket's own framing: "the ones needing review").
-  const [status, setStatus] = useState<CaptureStatus | null>('extracted');
+  const toast = useToast();
+  const [params, setParams] = useUrlFilters(FILTER_DEFAULTS);
+  const status = params.status === 'all' ? null : asCaptureStatus(params.status);
   const [reviewing, setReviewing] = useState<DocumentCapture | null>(null);
   const [dismissing, setDismissing] = useState<DocumentCapture | null>(null);
   const [justCreated, setJustCreated] = useState<Bill | null>(null);
@@ -113,48 +132,58 @@ export function BillCapturesScreen(): ReactElement {
         content,
         idempotencyKey: newIdempotencyKey(),
       });
+      // The new item is `extracting`, which the default filter hides — show everything so
+      // it is visible, and say what happens next (P-8).
+      setParams({ status: 'all' });
+      toast.success('Receipt uploaded — reading it now');
     } catch (error) {
       setUploadError(error);
     }
   }
 
-  function handleDismiss(): void {
+  async function confirmDismiss(): Promise<void> {
     if (dismissing === null) return;
-    dismissCapture.mutate(
-      { captureId: dismissing.id, idempotencyKey: newIdempotencyKey() },
-      { onSuccess: () => setDismissing(null) },
-    );
+    await dismissCapture.mutateAsync({
+      captureId: dismissing.id,
+      idempotencyKey: newIdempotencyKey(),
+    });
+    toast.success('Capture dismissed');
+  }
+
+  function chooseFile(): void {
+    fileInputRef.current?.click();
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold text-text">Bill captures</h1>
-        <div className="flex-1" />
-        <input
-          ref={fileInputRef}
-          type="file"
-          aria-label="Bill file"
-          accept="application/pdf,image/png,image/jpeg"
-          className="hidden"
-          onChange={(event) => {
-            void handleFile(event);
-          }}
-        />
-        <Button
-          variant="primary"
-          disabled={uploadCapture.isPending}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          {uploadCapture.isPending ? 'Uploading…' : 'Upload a bill'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Bill capture"
+        subtitle="Upload or email bills and review what we read from them."
+        actions={
+          <>
+            <span className="text-sm text-text-subtle">{UPLOAD_HINT}</span>
+            <Button variant="primary" loading={uploadCapture.isPending} onClick={chooseFile}>
+              Upload a bill
+            </Button>
+          </>
+        }
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        aria-label="Bill file"
+        accept="application/pdf,image/png,image/jpeg"
+        className="hidden"
+        onChange={(event) => {
+          void handleFile(event);
+        }}
+      />
 
       {inboundAddress.data !== undefined && (
         <Notice tone="info">
           Bills can also be forwarded to{' '}
           <span className="font-mono text-text">{inboundAddress.data.address}</span> and they appear
-          here once extraction has read them.
+          here once we have read them.
         </Notice>
       )}
 
@@ -173,17 +202,17 @@ export function BillCapturesScreen(): ReactElement {
           title="Draft bill created"
           actions={
             <Link
-              to="/purchases"
+              to={documentRoute('bill', justCreated.id)}
               className="text-sm font-medium underline-offset-2 hover:underline"
             >
-              Open in Purchases
+              Open draft bill
             </Link>
           }
         >
           {justCreated.reference !== null &&
             justCreated.reference !== '' &&
             `Vendor’s number ${justCreated.reference}. `}
-          Nothing has posted to the ledger yet — approve the draft in Purchases when it is ready.
+          Review and approve it when you’re ready.
         </Notice>
       )}
 
@@ -191,18 +220,19 @@ export function BillCapturesScreen(): ReactElement {
       {reference.error !== null && (
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
       )}
-      {dismissCapture.isError && <ErrorBanner error={dismissCapture.error} />}
 
-      <Field className="w-56">
-        <FieldLabel>Status</FieldLabel>
-        <Select
-          value={status ?? 'all'}
-          options={STATUS_FILTER_OPTIONS}
-          onValueChange={(value) => {
-            setStatus(asCaptureStatus(value));
-          }}
-        />
-      </Field>
+      <FilterPanel activeCount={status === null ? 0 : 1}>
+        <Field className="w-56 max-w-full">
+          <FieldLabel>Status</FieldLabel>
+          <Select
+            value={status ?? 'all'}
+            options={STATUS_FILTER_OPTIONS}
+            onValueChange={(value) => {
+              setParams({ status: value });
+            }}
+          />
+        </Field>
+      </FilterPanel>
 
       {reference.data === null ? (
         <p className="text-text-subtle">Loading vendors, accounts and tax rates…</p>
@@ -211,19 +241,18 @@ export function BillCapturesScreen(): ReactElement {
           items={captures.items}
           isPending={captures.isPending}
           reference={reference.data}
+          filtered={status === null ? undefined : { onClear: () => setParams({ status: 'all' }) }}
+          onUpload={chooseFile}
           onReview={(capture) => {
             setJustCreated(null);
             setReviewing(capture);
           }}
-          onDismiss={(capture) => {
-            dismissCapture.reset();
-            setDismissing(capture);
-          }}
+          onDismiss={setDismissing}
         />
       )}
 
       {captures.truncated && (
-        <p className="text-xs text-text-subtle">
+        <p className="text-sm text-text-subtle">
           Showing the first page. Narrow the status filter to reach the rest.
         </p>
       )}
@@ -240,34 +269,20 @@ export function BillCapturesScreen(): ReactElement {
         />
       )}
 
-      <Dialog
+      <ConfirmDialog
         open={dismissing !== null}
         onOpenChange={(open) => {
           if (!open) setDismissing(null);
         }}
-      >
-        <DialogContent
-          title="Dismiss this capture?"
-          description={
-            'The file and what extraction read from it are kept, but it drops out of the ' +
-            'review queue and no draft bill is created from it.'
-          }
-          footer={
-            <>
-              <DialogClose asChild>
-                <Button>Keep it</Button>
-              </DialogClose>
-              <Button variant="danger" disabled={dismissCapture.isPending} onClick={handleDismiss}>
-                Dismiss capture
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            {dismissing?.filename} — this can be undone only by uploading the document again.
-          </p>
-        </DialogContent>
-      </Dialog>
+        title="Dismiss this capture?"
+        tone="danger"
+        consequence={
+          `${dismissing?.filename ?? 'This file'} drops out of the review queue and no draft ` +
+          'bill is created from it. You can only get it back by uploading the file again.'
+        }
+        confirmLabel="Dismiss capture"
+        onConfirm={confirmDismiss}
+      />
     </div>
   );
 }

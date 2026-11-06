@@ -74,7 +74,7 @@ export function LineRow({
           <TextInput
             aria-label={`Quantity, line ${position}`}
             inputMode="decimal"
-            className="text-right font-mono tabular-nums"
+            className="text-right tabular-nums"
             value={line.quantity}
             disabled={disabled}
             onChange={(event) => {
@@ -126,10 +126,11 @@ export function LineRow({
           size="sm"
           variant="ghost"
           aria-label={`Remove line ${position}`}
+          title="Remove line"
           disabled={disabled}
           onClick={onRemove}
         >
-          ✕
+          <span aria-hidden>✕</span>
         </Button>
       </td>
     </tr>
