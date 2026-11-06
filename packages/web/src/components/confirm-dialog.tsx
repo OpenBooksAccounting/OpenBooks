@@ -85,11 +85,9 @@ export function ConfirmDialog({
             >
               Cancel
             </Button>
-            {/* TODO(OB-262): switch to <Button loading={pending}> once Button has it. */}
             <Button
               variant={danger ? 'danger' : 'primary'}
-              disabled={pending}
-              aria-busy={pending}
+              loading={pending}
               autoFocus={!danger}
               onClick={() => {
                 void confirm();
