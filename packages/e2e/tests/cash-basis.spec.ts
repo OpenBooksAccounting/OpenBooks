@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { chooseInCombobox, currentMonth, newRegistration } from './support/books';
+import { chooseInCombobox, newRegistration } from './support/books';
 
 /**
  * The cash-basis narrative (OB-161, K) — the milestone's browser proof, one long run of
@@ -14,7 +14,6 @@ import { chooseInCombobox, currentMonth, newRegistration } from './support/books
  */
 test('a cash-basis filer sees only the revenue that has been paid', async ({ page }) => {
   const registration = newRegistration();
-  const month = currentMonth();
   const CUSTOMER = 'Northwind Traders';
 
   await test.step('register, which creates the login and the first organization together', async () => {

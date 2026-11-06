@@ -78,8 +78,6 @@ import { chooseInCombobox, currentMonth, newRegistration, shown } from './suppor
 
 /** Displayed forms: `formatMoney` prints a dollar sign and grouping (D-13 still holds on the wire). */
 const INFLOW = shown('1500.00');
-const RENT = shown('400.00');
-const SUPPLIES = shown('250.00');
 const CLEARED = shown('850.00');
 const BOOK = shown('750.00');
 const UNCLEARED = shown('-100.00');
