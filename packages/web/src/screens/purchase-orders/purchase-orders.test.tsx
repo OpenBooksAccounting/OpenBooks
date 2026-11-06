@@ -159,12 +159,12 @@ describe('PurchaseOrdersScreen', () => {
   });
 
   /**
-   * "New purchase order" pre-creates a draft (its lines are optional — the server produces an
-   * empty one) and opens it at its own URL, so the create body is exactly a vendor, today's
-   * issue date and the fixed `taxMode: 'exclusive'` this screen never exposes a control for —
-   * no lines, and so no `dimensionValueIds` (D-M7) — carried on one idempotency key.
+   * P-3: "New purchase order" opens an unsaved editor and writes nothing. The draft is created
+   * on the first save with the vendor the user picked — the body is exactly that vendor, the
+   * issue date and the fixed `taxMode: 'exclusive'` (no lines, so no `dimensionValueIds`,
+   * D-M7) — on one idempotency key.
    */
-  it('creates a draft on the New button with one key and the fixed exclusive tax mode, then opens its editor', async () => {
+  it('opens New unsaved, then creates the draft on first save with the chosen vendor', async () => {
     const stub = installApiStub([
       ...referenceRoutes(),
       summaryRoute(),
@@ -182,14 +182,21 @@ describe('PurchaseOrdersScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<PurchaseOrdersScreen />);
 
-    const newButton = await screen.findByRole('button', { name: 'New purchase order' });
-    await waitFor(() => {
-      expect(newButton).toBeEnabled();
-    });
-    await user.click(newButton);
+    await user.click(await screen.findByRole('link', { name: 'New purchase order' }));
 
-    // A draft with no number yet, so it opens on the editor page (which owns the Memo field).
+    // The editor is open and nothing has hit the API beyond reads.
     expect(await screen.findByLabelText('Memo')).toBeInTheDocument();
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+    expect(stub.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
+
+    // Saving without a vendor is refused on the field, still without a request.
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Choose a vendor.')).toBeInTheDocument();
+    expect(stub.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
+
+    await user.click(screen.getByRole('combobox', { name: /Vendor/ }));
+    await user.click(await screen.findByRole('option', { name: /Morgan Supplies/ }));
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/purchase-orders')).toHaveLength(1);
@@ -198,9 +205,49 @@ describe('PurchaseOrdersScreen', () => {
     expect(created?.body).toEqual({
       contactId: VENDOR_ID,
       issueDate: expect.any(String) as string,
+      expectedDate: null,
+      reference: null,
+      memo: null,
       taxMode: 'exclusive',
+      lines: [],
     });
     expect(created?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('shows the list with an "Add a vendor" empty state when the org has no vendors (P-4)', async () => {
+    installApiStub([
+      {
+        method: 'GET',
+        path: '/v1/contacts',
+        reply: () => ({ status: 200, body: { items: [], nextCursor: null } }),
+      },
+      {
+        method: 'GET',
+        path: '/v1/accounts',
+        reply: () => ({ status: 200, body: { items: [ACCOUNT], nextCursor: null } }),
+      },
+      summaryRoute(),
+      listRoute([]),
+    ]);
+    renderWithQueryClient(<PurchaseOrdersScreen />);
+
+    const add = await screen.findByRole('link', { name: 'Add a vendor' });
+    expect(add).toHaveAttribute('href', '/vendors');
+    // The header action stays available: the editor can create a vendor inline.
+    expect(screen.getByRole('link', { name: 'New purchase order' })).toBeInTheDocument();
+  });
+
+  it('opens a purchase order from anywhere on its row', async () => {
+    installApiStub([
+      ...referenceRoutes(),
+      summaryRoute(),
+      listRoute([orderSummary({ documentNumber: '1007', status: 'approved' })]),
+    ]);
+    renderWithQueryClient(<PurchaseOrdersScreen />);
+
+    const link = await screen.findByRole('link', { name: '1007' });
+    expect(link).toHaveAttribute('href', `/purchase-orders/${ORDER_ID}`);
+    expect(screen.queryByRole('columnheader', { name: '#' })).not.toBeInTheDocument();
   });
 
   it('approves a draft from its editor with a single POST and no body', async () => {
@@ -220,9 +267,11 @@ describe('PurchaseOrdersScreen', () => {
     // Cold-load the draft's own URL — the routing exists so a link lands on the right component.
     renderWithQueryClient(<PurchaseOrdersScreen />, `/purchase-orders/${ORDER_ID}`);
 
-    await user.click(await screen.findByRole('button', { name: 'Approve & Send' }));
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
 
+    // Approving numbers and locks the order, so it asks first — and nothing is sent until it does.
     const dialog = await screen.findByRole('dialog', { name: 'Approve this purchase order?' });
+    expect(stub.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
     await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
 
     await waitFor(() => {
@@ -233,6 +282,22 @@ describe('PurchaseOrdersScreen', () => {
     );
     expect(approved?.body).toBeUndefined();
     expect(approved?.path).toBe(`/v1/purchase-orders/${ORDER_ID}/approve`);
+  });
+
+  it('asks before discarding a saved draft and writes nothing until confirmed', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      detailRoute(fullOrder({ status: 'draft' })),
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<PurchaseOrdersScreen />, `/purchase-orders/${ORDER_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: /More/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Discard draft' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this draft?' });
+    expect(within(dialog).getByText(/can’t be undone/)).toBeInTheDocument();
+    expect(stub.calls.filter((call) => call.method !== 'GET')).toHaveLength(0);
   });
 
   it('converts an approved order and navigates to the bill it produced, not a second order', async () => {
@@ -270,9 +335,7 @@ describe('PurchaseOrdersScreen', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Convert to bill' }));
 
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Convert this purchase order to a bill?',
-    });
+    const dialog = await screen.findByRole('dialog', { name: 'Convert to a bill?' });
     await user.click(within(dialog).getByRole('button', { name: 'Convert' }));
 
     // Converting hands back the produced Bill; the detail reports it by navigating to it —

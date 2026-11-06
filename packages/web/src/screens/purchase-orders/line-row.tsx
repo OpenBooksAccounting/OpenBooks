@@ -60,7 +60,7 @@ export function LineRow({
   return (
     <tr className="align-top">
       <td className="p-1">
-        <Field error={fieldErrors[`${path}.description`]}>
+        <Field required error={fieldErrors[`${path}.description`]}>
           <LineItemCombobox
             aria-label={`Description, line ${number}`}
             value={line.description}
@@ -78,7 +78,7 @@ export function LineRow({
       </td>
 
       <td className="w-24 p-1">
-        <Field error={fieldErrors[`${path}.quantity`]}>
+        <Field required error={fieldErrors[`${path}.quantity`]}>
           <TextInput
             aria-label={`Quantity, line ${number}`}
             // `type="text"` with `inputMode="decimal"`: a number input silently discards what
@@ -88,7 +88,7 @@ export function LineRow({
             autoComplete="off"
             value={line.quantity}
             disabled={disabled}
-            className="text-right font-mono tabular-nums"
+            className="text-right tabular-nums"
             onChange={(event) => {
               onChange({ ...line, quantity: event.target.value });
             }}
@@ -97,7 +97,7 @@ export function LineRow({
       </td>
 
       <td className="w-32 p-1">
-        <Field error={fieldErrors[`${path}.unitAmount`]}>
+        <Field required error={fieldErrors[`${path}.unitAmount`]}>
           <MoneyInput
             aria-label={`Unit price, line ${number}`}
             value={line.unitAmountMinor}
@@ -110,7 +110,7 @@ export function LineRow({
       </td>
 
       <td className="min-w-48 p-1">
-        <Field error={fieldErrors[`${path}.accountId`]}>
+        <Field required error={fieldErrors[`${path}.accountId`]}>
           <Combobox
             aria-label={`Account, line ${number}`}
             options={accountOptions}
@@ -143,7 +143,7 @@ export function LineRow({
 function CardField({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-text-subtle">{label}</span>
+      <span className="text-sm font-medium text-text-muted">{label}</span>
       {children}
     </div>
   );
@@ -173,7 +173,7 @@ export function LineCard({
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-text-subtle">Line {number}</span>
+        <span className="text-sm font-medium text-text-muted">Line {number}</span>
         <Button
           size="sm"
           variant="ghost"
@@ -186,7 +186,7 @@ export function LineCard({
       </div>
 
       <CardField label="Description">
-        <Field error={fieldErrors[`${path}.description`]}>
+        <Field required error={fieldErrors[`${path}.description`]}>
           <LineItemCombobox
             aria-label={`Description, line ${number}`}
             value={line.description}
@@ -206,14 +206,14 @@ export function LineCard({
       <div className="flex gap-2">
         <div className="w-24">
           <CardField label="Qty">
-            <Field error={fieldErrors[`${path}.quantity`]}>
+            <Field required error={fieldErrors[`${path}.quantity`]}>
               <TextInput
                 aria-label={`Quantity, line ${number}`}
                 inputMode="decimal"
                 autoComplete="off"
                 value={line.quantity}
                 disabled={disabled}
-                className="text-right font-mono tabular-nums"
+                className="text-right tabular-nums"
                 onChange={(event) => {
                   onChange({ ...line, quantity: event.target.value });
                 }}
@@ -223,7 +223,7 @@ export function LineCard({
         </div>
         <div className="flex-1">
           <CardField label="Unit price">
-            <Field error={fieldErrors[`${path}.unitAmount`]}>
+            <Field required error={fieldErrors[`${path}.unitAmount`]}>
               <MoneyInput
                 aria-label={`Unit price, line ${number}`}
                 value={line.unitAmountMinor}
@@ -238,7 +238,7 @@ export function LineCard({
       </div>
 
       <CardField label="Account">
-        <Field error={fieldErrors[`${path}.accountId`]}>
+        <Field required error={fieldErrors[`${path}.accountId`]}>
           <Combobox
             aria-label={`Account, line ${number}`}
             options={accountOptions}

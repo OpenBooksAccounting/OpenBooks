@@ -1,37 +1,33 @@
 import type { ReactElement, ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
-import { Pill } from '../../components';
+import { DocumentHeader, Pill, formatMoney } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { statusPresentation } from './order-presentation';
 import type { PurchaseOrder } from './queries';
 import { PLURAL, SINGULAR } from './vocabulary';
 
 /**
- * The breadcrumb + title + status row shared by the read-only detail view, the editor, and the
- * compact mobile view — the AP-side mirror of `estimates/estimate-header.tsx`. There is only one
- * document kind here, so the breadcrumb is one level short: `Purchase orders › …` is the whole
- * trail.
+ * The breadcrumb + title + status + total + actions block shared by the editor and the
+ * read-only detail view — a `DocumentHeader` (DS-P3) with the one status pill the order has.
+ * On compact the header moves `actions` into its own fixed bottom bar, so neither screen
+ * renders a second copy.
  *
- * `document` is nullable for the same reason it is on the estimate side: the editor's pre-save
- * instant (and a detail view mid-fetch) has nothing yet for `statusPresentation` to read
- * `status` off of, so a null document falls back to a plain "Draft" pill rather than calling
- * that helper with nothing to give it.
+ * `document` is null for an order that has not been saved yet (the `/purchase-orders/new`
+ * route, P-3): there is nothing to read a status off, so it reads as a plain "Draft".
  *
- * Unlike the estimate header there is no "Expired" line: a purchase order does not lapse
- * (`expectedDate` is an informational delivery date, not a deadline), so the pill is just the
- * stored `status` — `order-presentation.ts`'s `statusPresentation` takes no `asOf` at all.
+ * There is no "Expired" state: a purchase order does not lapse (`expectedDate` is an
+ * informational delivery date), so the pill is the stored `status` (D-UX-10 keeps the presale
+ * vocabulary — never "Unpaid").
  */
 export interface OrderHeaderProps {
   readonly document: PurchaseOrder | null;
+  readonly vendorName?: string | undefined;
   readonly actions: ReactNode;
-  readonly onNavigateList: () => void;
 }
 
-export function OrderHeader({ document, actions, onNavigateList }: OrderHeaderProps): ReactElement {
-  const crumb =
-    document?.documentNumber != null
-      ? `#${document.documentNumber}`
-      : `New ${SINGULAR.toLowerCase()}`;
-  const heading =
+export function OrderHeader({ document, vendorName, actions }: OrderHeaderProps): ReactElement {
+  const title =
     document?.documentNumber != null
       ? `${SINGULAR} #${document.documentNumber}`
       : `New ${SINGULAR.toLowerCase()}`;
@@ -39,33 +35,21 @@ export function OrderHeader({ document, actions, onNavigateList }: OrderHeaderPr
     ? statusPresentation(document)
     : { label: 'Draft', tone: 'muted' as const };
 
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <nav aria-label="Breadcrumb">
-            <ol className="flex flex-wrap items-center gap-1.5 text-xs uppercase text-text-subtle">
-              <li>
-                <button type="button" onClick={onNavigateList} className="hover:underline">
-                  {PLURAL}
-                </button>
-              </li>
-              <li aria-hidden>›</li>
-              <li aria-current="page" className="text-text">
-                {crumb}
-              </li>
-            </ol>
-          </nav>
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold text-text">{heading}</h1>
-            {/* `Pill` takes no className (it is a fixed-shape badge, not a styling primitive) —
-                uppercasing the label text is what the mockup's all-caps pill amounts to here. */}
-            <Pill tone={presentation.tone}>{presentation.label.toUpperCase()}</Pill>
-          </div>
-        </div>
+  const metaParts = [
+    vendorName,
+    document?.expectedDate != null ? `Expected ${formatDate(document.expectedDate)}` : undefined,
+  ].filter((part): part is string => part !== undefined && part !== '');
 
-        <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>
-      </div>
-    </div>
+  return (
+    <DocumentHeader
+      breadcrumb={<Link to="/purchase-orders">{PLURAL}</Link>}
+      title={title}
+      status={<Pill tone={presentation.tone}>{presentation.label}</Pill>}
+      {...(metaParts.length > 0 ? { meta: metaParts.join(' · ') } : {})}
+      {...(document !== null
+        ? { balance: { label: 'Total', amount: formatMoney(document.totals.gross) } }
+        : {})}
+      actions={actions}
+    />
   );
 }

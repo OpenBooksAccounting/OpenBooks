@@ -1,3 +1,4 @@
+import { todayLocal } from '../../lib/dates';
 import type {
   CreatePurchaseOrderRequest,
   DocumentLine,
@@ -83,19 +84,7 @@ export function blankLine(): OrderLineDraft {
   };
 }
 
-/**
- * `new Date()`'s calendar date, in the `YYYY-MM-DD` shape the wire takes — copied from the old
- * `order-state.ts` for the reason its own header gave: `toISOString().slice(0, 10)` is wrong
- * for a third of every day west of Greenwich.
- */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-export function blankFormState(today: string = todayIsoDate()): OrderFormState {
+export function blankFormState(today: string = todayLocal()): OrderFormState {
   return {
     contactId: null,
     issueDate: today,

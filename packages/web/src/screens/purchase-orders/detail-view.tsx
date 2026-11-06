@@ -3,7 +3,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Button, ResponsiveTable, formatMoney } from '../../components';
+import { formatDate } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import { useIsCompact } from '../../lib/use-viewport';
+import { formatAddress } from './address';
 import { ConvertOrderDialog } from './convert-dialog';
 import { MobileDocumentView } from './mobile-document-view';
 import { OrderHeader } from './order-header';
@@ -11,39 +14,31 @@ import type { Bill, PurchaseOrder, PurchaseOrderReferenceData } from './queries'
 import { SendOrderDialog } from './send-dialog';
 
 /**
- * A read-only purchase order: what it says, and the two things left to do with it once it can
- * no longer be edited (D-M6). The AP mirror of `estimates/detail-view.tsx`, with the same
- * whole payment-history section absent — a purchase order posts no journal and settles nothing
- * (D-M3), so there is no settlement to show and no allocation to un-apply. Correcting one is
- * discarding the draft; there is no reversal here.
+ * A read-only purchase order: what it says, and what is left to do with it once it can no
+ * longer be edited (D-M6). The AP mirror of `estimates/detail-view.tsx`, with the payment
+ * history absent — a purchase order posts no journal and settles nothing (D-M3).
  *
- * ## No "expired" state, unlike an estimate
+ * ## Primary action by state (DS-A2)
  *
- * An estimate lapses (`expiryDate < today` → an "Expired" pill and a red warning); a purchase
- * order does not (`order-presentation.ts`'s own words). `expectedDate` is a purely
- * informational delivery date, so it is shown as a plain field and the status pill is only
- * ever the stored `status` — `draft` → `approved` → `converted`.
+ * Approved → **Send** is the primary, **Convert to bill** beside it; converted → **View bill**.
+ * Approving no longer opens Send on arrival: sending is its own step, and the header says what
+ * can be done next.
+ *
+ * ## Cancelling an approved order
+ *
+ * There is no server capability to cancel or close an approved purchase order yet (OB-293), so
+ * there is deliberately no button; the page says so rather than promising a correction the UI
+ * cannot perform (P-13).
  *
  * ## Convert is the only irreversible step
  *
- * `ConvertOrderDialog` is reused as-is rather than re-implemented: convert-once is enforced by
- * the server's row-locked read (`purchase_order_already_converted` on a second attempt), and
- * this view only stops offering the button once `status` says `converted` (D-M4).
- *
- * ## `initialSend`
- *
- * `order-editor.tsx`'s Approve action hands off here wanting the Send dialog already open
- * (`onApproved(approved, { openSend: true })`, carried through the route as navigation state) —
- * one primary action from the user's point of view ("approve and send") implemented as two
- * separate calls because the API offers Approve and Send separately. Read once into the
- * `sending` state's initializer, not watched with an effect — it names an intent for the order
- * this view mounted with.
+ * `ConvertOrderDialog` is a `ConfirmDialog`: convert-once is enforced by the server's
+ * row-locked read (`purchase_order_already_converted`), and this view stops offering the
+ * button once `status` says `converted` (D-M4).
  */
 export interface PurchaseOrderDetailViewProps {
   readonly order: PurchaseOrder;
   readonly reference: PurchaseOrderReferenceData;
-  readonly onBack: () => void;
-  readonly initialSend?: boolean;
   readonly onConverted: (bill: Bill) => void;
   readonly onChanged: () => void;
 }
@@ -51,56 +46,44 @@ export interface PurchaseOrderDetailViewProps {
 export function PurchaseOrderDetailView({
   order,
   reference,
-  onBack,
-  initialSend,
   onConverted,
   onChanged,
 }: PurchaseOrderDetailViewProps): ReactElement {
   const [converting, setConverting] = useState(false);
-  const [sending, setSending] = useState(() => initialSend === true && order.status !== 'draft');
+  const [sending, setSending] = useState(false);
 
+  const isCompact = useIsCompact();
   const vendor = reference.vendorsById.get(order.contactId);
 
   /**
-   * Built once and handed to both presentations (`OrderHeader` on desktop, the sticky
-   * footer inside `MobileDocumentView` on a phone) — a button is never wired up twice. `draft`
-   * offers nothing here because a draft is edited, not viewed (`order-editor.tsx` owns that
-   * state).
+   * Built once and handed to `OrderHeader`, which places it in the header on desktop and in the
+   * fixed bottom bar on compact. `draft` offers nothing here because a draft is edited, not
+   * viewed (`order-editor.tsx` owns that state).
    */
   const actions: ReactNode = (
     <>
       {order.status === 'approved' && (
-        <Button variant="primary" onClick={() => setConverting(true)}>
-          Convert to bill
-        </Button>
+        <>
+          <Button variant="primary" onClick={() => setSending(true)}>
+            Send
+          </Button>
+          <Button onClick={() => setConverting(true)}>Convert to bill</Button>
+        </>
       )}
 
-      {order.status !== 'draft' && (
-        <Button
-          variant={order.status === 'approved' ? 'secondary' : 'primary'}
-          onClick={() => setSending(true)}
-        >
-          Send
-        </Button>
+      {order.status === 'converted' && order.convertedBillId !== null && (
+        <Link to={documentRoute('bill', order.convertedBillId)} className={PRIMARY_LINK_CLASSES}>
+          View bill
+        </Link>
       )}
 
       <Button
-        variant="secondary"
         onClick={() => {
           window.print();
         }}
       >
         Print
       </Button>
-
-      {order.status === 'converted' && order.convertedBillId !== null && (
-        <Link
-          to={`/purchases/bills/${order.convertedBillId}`}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-surface px-3 text-base font-medium text-text transition-colors hover:bg-surface-hover"
-        >
-          View bill
-        </Link>
-      )}
     </>
   );
 
@@ -124,104 +107,72 @@ export function PurchaseOrderDetailView({
     />
   );
 
-  if (useIsCompact()) {
-    // The phone read-only layout. The dialogs stay rendered alongside it — not inside a
-    // ternary branch shared with desktop-only content, because this view has no non-compact
-    // sibling for them to hang off — so Convert/Send still have somewhere to open.
+  const header = (
+    <OrderHeader document={order} vendorName={vendor?.displayName} actions={actions} />
+  );
+
+  const approvedNote = order.status === 'approved' && (
+    <p className="max-w-prose text-sm text-text-muted">
+      This purchase order is numbered and can’t be edited. Send it to the vendor, or convert it to a
+      bill when the goods arrive. Cancelling an approved purchase order isn’t available yet.
+    </p>
+  );
+
+  if (isCompact) {
     return (
-      <>
-        <MobileDocumentView
-          order={order}
-          reference={reference}
-          actions={actions}
-          onNavigateList={onBack}
-        />
+      <section
+        className="flex flex-col gap-4"
+        aria-label={`Purchase order ${order.documentNumber ?? ''}`}
+      >
+        {header}
+        {approvedNote}
+        <MobileDocumentView order={order} reference={reference} />
 
         {convertDialog}
         {sendDialog}
-      </>
+      </section>
     );
   }
+
+  const addressLines = formatAddress(vendor);
 
   return (
     <section
       className="flex flex-col gap-4"
       aria-label={`Purchase order ${order.documentNumber ?? ''}`}
     >
-      <OrderHeader document={order} actions={actions} onNavigateList={onBack} />
+      {header}
+      {approvedNote}
 
       <div className="flex flex-wrap items-start justify-between gap-6 rounded-lg border border-border bg-surface p-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-            Expected date
-          </p>
-          {/* Purely informational (`order-presentation.ts`): a purchase order does not lapse,
-              so there is no subline and no red styling — an em-dash when the vendor's delivery
-              date is unknown. */}
-          <p className="mt-0.5 font-mono text-xl font-semibold text-text">
-            {order.expectedDate ?? '—'}
-          </p>
-        </div>
-
-        <div className="flex gap-8">
-          <div className="text-right">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Total</p>
-            <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-text">
-              {formatMoney(order.totals.gross)}
-            </p>
-          </div>
-
-          {order.status === 'converted' && order.convertedBillId !== null && (
-            <div className="text-right">
-              <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-                Converted
-              </p>
-              <p className="mt-0.5 text-sm">
-                <Link
-                  to={`/purchases/bills/${order.convertedBillId}`}
-                  className="underline underline-offset-2 hover:no-underline"
-                >
-                  View bill
-                </Link>
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-start justify-between gap-6 rounded-lg border border-border bg-surface p-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Vendor</p>
+          <p className="text-sm font-medium text-text-muted">Vendor</p>
           <p className="mt-0.5 text-base font-medium text-text">
             {vendor?.displayName ?? 'Unknown contact'}
           </p>
-          {vendor?.addressLine1 != null && (
-            <p className="text-sm text-text-subtle">{vendor.addressLine1}</p>
-          )}
-          {vendor?.addressLine2 != null && (
-            <p className="text-sm text-text-subtle">{vendor.addressLine2}</p>
-          )}
-          {vendor?.city != null && <p className="text-sm text-text-subtle">{vendor.city}</p>}
-          {vendor?.region != null && <p className="text-sm text-text-subtle">{vendor.region}</p>}
-          {vendor?.postalCode != null && (
-            <p className="text-sm text-text-subtle">{vendor.postalCode}</p>
-          )}
-          {vendor?.country != null && <p className="text-sm text-text-subtle">{vendor.country}</p>}
+          {addressLines.map((line) => (
+            <p key={line} className="text-sm text-text-subtle">
+              {line}
+            </p>
+          ))}
         </div>
 
         <div className="flex gap-8">
           <div className="text-right">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-              Reference
-            </p>
-            <p className="mt-0.5 font-mono text-sm text-text">{order.reference ?? '—'}</p>
+            <p className="text-sm font-medium text-text-muted">Reference</p>
+            <p className="mt-0.5 text-sm text-text">{order.reference ?? '—'}</p>
           </div>
 
           <div className="text-right">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-              Issue date
+            <p className="text-sm font-medium text-text-muted">Issue date</p>
+            <p className="mt-0.5 text-sm tabular-nums text-text">{formatDate(order.issueDate)}</p>
+          </div>
+
+          <div className="text-right">
+            <p className="text-sm font-medium text-text-muted">Expected date</p>
+            <p className="mt-0.5 text-sm tabular-nums text-text">
+              {formatDate(order.expectedDate)}
             </p>
-            <p className="mt-0.5 font-mono text-sm text-text">{order.issueDate}</p>
           </div>
         </div>
       </div>
@@ -230,7 +181,7 @@ export function PurchaseOrderDetailView({
         <table className="w-full border-collapse text-sm">
           <caption className="sr-only">Purchase order lines</caption>
           <thead>
-            <tr className="text-left text-xs text-text-subtle">
+            <tr className="text-left text-sm text-text-muted">
               <th scope="col" className="p-1 font-medium">
                 Description
               </th>
@@ -252,7 +203,7 @@ export function PurchaseOrderDetailView({
             {order.lines.map((line) => (
               <tr key={line.lineId} className="border-t border-border">
                 <td className="p-1 text-text">{line.description}</td>
-                <td className="p-1 text-right font-mono text-text-muted">{line.quantity}</td>
+                <td className="p-1 text-right tabular-nums text-text-muted">{line.quantity}</td>
                 <td className="p-1 text-text-muted">
                   {reference.accountsById.get(line.accountId)?.name ?? '—'}
                 </td>
@@ -270,10 +221,8 @@ export function PurchaseOrderDetailView({
 
       {order.memo !== null && (
         <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-            Notes / Terms
-          </p>
-          <p className="whitespace-pre-wrap text-sm text-text">{order.memo}</p>
+          <p className="text-sm font-medium text-text-muted">Notes</p>
+          <p className="max-w-prose whitespace-pre-wrap text-sm text-text">{order.memo}</p>
         </div>
       )}
 
@@ -282,3 +231,6 @@ export function PurchaseOrderDetailView({
     </section>
   );
 }
+
+const PRIMARY_LINK_CLASSES =
+  'inline-flex h-9 items-center justify-center gap-2 rounded-md border border-transparent bg-accent px-3 text-base font-medium text-accent-on transition-colors hover:bg-accent-hover';

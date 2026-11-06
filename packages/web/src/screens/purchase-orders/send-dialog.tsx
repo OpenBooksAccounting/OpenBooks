@@ -6,10 +6,10 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  ErrorBanner,
   Field,
   FieldLabel,
   TextInput,
+  useToast,
 } from '../../components';
 import type {
   PurchaseOrderReferenceData,
@@ -69,6 +69,7 @@ function SendOrderContent({
 
   const send = useSendPurchaseOrder();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const vendorEmail = reference.vendorsById.get(order.contactId)?.email ?? null;
 
@@ -84,14 +85,20 @@ function SendOrderContent({
         request,
         idempotencyKey: intentKey(`send:${order.id}:${JSON.stringify(request)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success(`Sent to ${trimmed === '' ? (vendorEmail ?? 'the vendor') : trimmed}`);
+          onDone();
+        },
+      },
     );
   }
 
   return (
     <DialogContent
       title="Send this purchase order?"
-      description="An email summary goes out to the vendor. There is no hosted page or PDF in this cut — see the delivery record for whether the provider took it."
+      description="Emails a summary to the vendor."
+      error={send.isError ? send.error : null}
       footer={
         <>
           <DialogClose asChild>
@@ -99,20 +106,18 @@ function SendOrderContent({
           </DialogClose>
           <Button
             variant="primary"
-            disabled={send.isPending}
+            loading={send.isPending}
             onClick={() => {
               submit();
             }}
           >
-            {send.isPending ? 'Sending…' : 'Send'}
+            Send
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3">
-        {send.isError && <ErrorBanner error={send.error} />}
-
-        <Field hint="Leave blank to send to the vendor’s own email on file.">
+        <Field hint="Leave blank to use the vendor’s email on file.">
           <FieldLabel>Send to a different address</FieldLabel>
           <TextInput
             type="email"

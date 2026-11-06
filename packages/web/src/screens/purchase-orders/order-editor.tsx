@@ -4,19 +4,21 @@ import { useMemo, useState } from 'react';
 
 import { presentApiError } from '../../api';
 import {
+  ActionMenu,
   Button,
   Combobox,
-  Dialog,
-  DialogContent,
+  ConfirmDialog,
   ErrorBanner,
   Field,
   FieldLabel,
   ResponsiveTable,
   TextInput,
   formatMoney,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import { cx } from '../../lib/cx';
+import { useUnsavedChangesGuard } from '../../lib/use-unsaved-changes-guard';
 import { useIsCompact } from '../../lib/use-viewport';
 import { ContactFormDialog } from '../contacts/contact-form';
 import { CatalogItemDialog } from '../settings/catalog-item-dialog';
@@ -27,13 +29,16 @@ import {
   blankLine,
   isUntouched,
   lineProblem,
+  blankFormState,
   stateFromOrder,
+  toCreateRequest,
   toUpdateRequest,
 } from './order-state';
 import type { OrderFormState, OrderLineDraft } from './order-state';
 import {
   VENDORS_QUERY_KEY,
   useApprovePurchaseOrder,
+  useCreatePurchaseOrder,
   useDiscardPurchaseOrder,
   useIntentKey,
   useUpdatePurchaseOrder,
@@ -41,60 +46,58 @@ import {
 import type { PurchaseOrder, PurchaseOrderReferenceData } from './queries';
 
 /**
- * The draft editor, as a routed page rather than a dialog (PO redesign, the AP-side mirror of
- * `estimates/estimate-editor.tsx`) — ported from the old `order-form.tsx`'s `OrderFormContent`
- * and given the two writes that dialog never had: Approve and Discard.
+ * The draft editor, as a routed page rather than a dialog (the AP-side mirror of
+ * `estimates/estimate-editor.tsx`).
  *
- * ## Always a saved draft, never a create branch
+ * ## A new order is not a server record until it is saved (P-3)
  *
- * The old form dialog served both `orderId: null` (create) and an id (edit) from one component.
- * This page only ever edits: the route that opens it (`purchase-orders.tsx`) pre-creates an
- * empty draft with `createPurchaseOrder` and navigates here with the id it got back — the same
- * "New" flow the estimate and invoice editors use. So `order` is always a real, saved
- * `PurchaseOrder`, and the only mutation that saves fields is `useUpdatePurchaseOrder`.
+ * `/purchase-orders/new` mounts this with `order: null`: nothing exists on the server, the
+ * vendor is unset, and nothing is written until the user saves or approves — so an abandoned
+ * click leaves no orphan draft and no wrong vendor behind. The first save `POST`s the draft
+ * with the vendor the user picked and hands it to `onCreated`, which moves to its own URL;
+ * every later save is an update. Approve on an unsaved order creates it first.
  *
- * ## Approve and Discard are inlined, not the folder's own dialogs
+ * ## Approve and Discard are `ConfirmDialog`s
  *
- * `approve-dialog.tsx`/`discard-dialog.tsx` were built for `list.tsx`'s per-row actions: they
- * take a `PurchaseOrderSummary` and a plain `onOpenChange`, with no way to hand back what the
- * mutation produced. This page's Approve has to open Send on the *now-numbered* order
- * (`onApproved(approved, { openSend: true })`), so the mutation is inlined here — the hooks
- * straight from `queries.ts`, confirmed by a `Dialog` built inline the same way the estimate
- * editor builds its own Approve and Discard confirmations rather than indirecting through a
- * separate component.
+ * Approve numbers the order and locks it (there is no path back to draft), so it confirms
+ * (DS-F3) naming the vendor and, when the figure is current, the total. Discard deletes a saved
+ * draft and is a danger confirm reached from the overflow menu (DS-A3); an unsaved order has
+ * nothing to discard.
  *
  * ## Nothing here computes tax or offers a tax-rate picker
  *
  * A purchase-order line carries no tax rate and `taxMode` never varies (`order-state.ts`'s file
- * header) — so this page has no tax-mode selector and its line table has no tax-rate, net, or
- * gross columns. `LineRow`/`LineCard` (`line-row.tsx`) are the four-column shape those omissions
- * leave: description, quantity, unit price, account. And a purchase order needs no line at all
- * to be saved (D-M7's arity checks belong at approval), so — unlike the estimate editor — this
- * one never nags that at least one line is required.
+ * header) — so this page has no tax-mode selector and no tax-rate, net, or gross columns. And a
+ * purchase order needs no line at all to be saved (D-M7's arity checks belong at approval).
  */
 export interface PurchaseOrderEditorProps {
-  /** Always a saved draft — see the file header for why there is no create branch here. */
-  readonly order: PurchaseOrder;
+  /** The saved draft, or `null` for a new order that has not been saved yet. */
+  readonly order: PurchaseOrder | null;
   readonly reference: PurchaseOrderReferenceData;
-  /** Back to the list — the breadcrumb in `OrderHeader` calls it. */
-  readonly onBack: () => void;
-  readonly onApproved: (order: PurchaseOrder, opts?: { readonly openSend?: boolean }) => void;
+  /** The first save of a new order: move to the saved draft's own URL. */
+  readonly onCreated: (order: PurchaseOrder) => void;
+  readonly onApproved: (order: PurchaseOrder) => void;
   readonly onDiscarded: () => void;
 }
 
 export function PurchaseOrderEditor({
   order,
   reference,
-  onBack,
+  onCreated,
   onApproved,
   onDiscarded,
 }: PurchaseOrderEditorProps): ReactElement {
   const queryClient = useQueryClient();
   const isCompact = useIsCompact();
+  const toast = useToast();
 
-  const [state, setState] = useState<OrderFormState>(() => stateFromOrder(order));
-  const [saved, setSaved] = useState<PurchaseOrder>(order);
+  const [state, setState] = useState<OrderFormState>(() =>
+    order === null ? blankFormState() : stateFromOrder(order),
+  );
+  const [saved, setSaved] = useState<PurchaseOrder | null>(order);
   const [dirty, setDirty] = useState(false);
+  /** Set once the user has tried to save or approve, so "required" errors appear on demand. */
+  const [attempted, setAttempted] = useState(false);
   const [confirming, setConfirming] = useState<'approve' | 'discard' | null>(null);
   const [newVendorName, setNewVendorName] = useState<string | null>(null);
   /**
@@ -108,12 +111,16 @@ export function PurchaseOrderEditor({
   // A purchase order seeds from the purchase catalog; its picker suggests only active purchase items.
   const catalogItems = useCatalogItemChoices('purchase');
 
+  const create = useCreatePurchaseOrder();
   const update = useUpdatePurchaseOrder();
   const approve = useApprovePurchaseOrder();
   const discard = useDiscardPurchaseOrder();
   const intentKey = useIntentKey();
 
-  const busy = update.isPending || approve.isPending || discard.isPending;
+  const saving = create.isPending || update.isPending;
+  const busy = saving || approve.isPending || discard.isPending;
+
+  useUnsavedChangesGuard(dirty);
 
   /**
    * The last refusal, held rather than derived from the three mutations: only the most recent
@@ -123,6 +130,8 @@ export function PurchaseOrderEditor({
   const [failure, setFailure] = useState<unknown>(null);
   const presented = failure === null ? null : presentApiError(failure);
   const fieldErrors = presented?.fieldErrors ?? {};
+  const vendorMissing = attempted && state.contactId === null;
+  const issueDateMissing = attempted && state.issueDate.trim() === '';
 
   function edit(next: OrderFormState): void {
     setState(next);
@@ -166,15 +175,32 @@ export function PurchaseOrderEditor({
     (line) => !isUntouched(line) && lineProblem(line) !== null,
   );
 
+  /** Required fields the server would refuse anyway, caught first so the message sits on the field. */
+  function requiredMissing(): boolean {
+    setAttempted(true);
+    return state.contactId === null || state.issueDate.trim() === '';
+  }
+
   async function persist(): Promise<PurchaseOrder> {
-    const patch = toUpdateRequest(state);
-    const result = await update.mutateAsync({
-      purchaseOrderId: order.id,
-      patch,
-      // Minted per save and never held against the order, so the *same* key with edited content
-      // is an `idempotency_key_conflict` rather than a silent replay.
-      idempotencyKey: intentKey(`update:${order.id}:${JSON.stringify(patch)}`),
-    });
+    let result: PurchaseOrder;
+    if (saved === null) {
+      const body = toCreateRequest(state);
+      result = await create.mutateAsync({
+        ...body,
+        // Held against the content, so a retry after a dropped response replays the original
+        // create instead of minting a second draft.
+        idempotencyKey: intentKey(`create:${JSON.stringify(body)}`),
+      });
+    } else {
+      const patch = toUpdateRequest(state);
+      result = await update.mutateAsync({
+        purchaseOrderId: saved.id,
+        patch,
+        // Minted per save and never held against the order, so the *same* key with edited
+        // content is an `idempotency_key_conflict` rather than a silent replay.
+        idempotencyKey: intentKey(`update:${saved.id}:${JSON.stringify(patch)}`),
+      });
+    }
     // Re-read from the response rather than keeping the local copy — this is where the server's
     // own recompute of every line's figures arrives.
     setState(stateFromOrder(result));
@@ -185,87 +211,93 @@ export function PurchaseOrderEditor({
 
   async function handleSave(): Promise<void> {
     setFailure(null);
+    if (requiredMissing()) return;
     try {
-      await persist();
+      const wasNew = saved === null;
+      const result = await persist();
+      toast.success('Purchase order saved');
+      if (wasNew) onCreated(result);
     } catch (error) {
       setFailure(error);
     }
   }
 
-  async function handleApprove(): Promise<void> {
+  function handleApproveClick(): void {
     setFailure(null);
-    setConfirming(null);
-    try {
-      // Approve saves first: it approves what the *server* holds, and an editor that let it run
-      // against a stale stored draft would number a version the user cannot see.
-      if (dirty) await persist();
-      const approved = await approve.mutateAsync({
-        purchaseOrderId: order.id,
-        idempotencyKey: intentKey(`approve:${order.id}`),
-      });
-      setState(stateFromOrder(approved));
-      setSaved(approved);
-      // A fresh purchase order opens straight into Send, because approving one that is never
-      // sent to the vendor is the common slip this button exists to prevent.
-      onApproved(approved, { openSend: true });
-    } catch (error) {
-      // The draft is untouched: a refused approval rolls back, so it is still a draft, still
-      // holds no number, and Approve is still the next thing to press.
-      setFailure(error);
-    }
+    if (requiredMissing()) return;
+    setConfirming('approve');
   }
 
-  async function handleDiscard(): Promise<void> {
-    setFailure(null);
-    setConfirming(null);
-    try {
-      await discard.mutateAsync({
-        purchaseOrderId: order.id,
-        idempotencyKey: intentKey(`discard:${order.id}`),
-      });
-      onDiscarded();
-    } catch (error) {
-      setFailure(error);
-    }
+  /** Throws on refusal so `ConfirmDialog` shows it inside the dialog (DS-F4). */
+  async function approveConfirmed(): Promise<void> {
+    // Approve saves first: it approves what the *server* holds, and an editor that let it run
+    // against a stale stored draft would number a version the user cannot see.
+    const current = dirty || saved === null ? await persist() : saved;
+    const approved = await approve.mutateAsync({
+      purchaseOrderId: current.id,
+      idempotencyKey: intentKey(`approve:${current.id}`),
+    });
+    toast.success('Purchase order approved');
+    onApproved(approved);
   }
 
-  const saveLabel = isCompact ? 'Save as draft' : 'Save draft';
-  const primaryLabel = isCompact ? 'Save and send' : 'Approve & Send';
+  async function discardConfirmed(): Promise<void> {
+    if (saved === null) return;
+    await discard.mutateAsync({
+      purchaseOrderId: saved.id,
+      idempotencyKey: intentKey(`discard:${saved.id}`),
+    });
+    toast.success('Draft discarded');
+    onDiscarded();
+  }
 
   /**
-   * Built once and handed to `OrderHeader`, so the header's actions and the compact footer's
-   * cannot drift on a handler even though the footer shows a smaller subset.
+   * Built once and handed to `OrderHeader`, which puts it in the header on desktop and the
+   * fixed bottom bar on compact — one set of handlers either way. Approve is the one primary
+   * (DS-A1); Discard is a danger confirm in the overflow menu (DS-A3), and an unsaved order has
+   * nothing to discard.
    */
   const actions = (
     <>
-      <Button variant="danger" disabled={busy} onClick={() => setConfirming('discard')}>
-        Discard
-      </Button>
+      {saved !== null && (
+        <ActionMenu
+          items={[
+            {
+              label: 'Discard draft',
+              tone: 'danger',
+              onSelect: () => setConfirming('discard'),
+            },
+          ]}
+        />
+      )}
       <Button
-        disabled={busy || !dirty}
+        loading={saving}
+        disabled={approve.isPending || (saved !== null && !dirty)}
         onClick={() => {
           void handleSave();
         }}
       >
-        {update.isPending ? 'Saving…' : saveLabel}
+        Save draft
       </Button>
-      <Button variant="primary" disabled={busy} onClick={() => setConfirming('approve')}>
-        {approve.isPending ? 'Approving…' : primaryLabel}
+      <Button variant="primary" disabled={busy} onClick={handleApproveClick}>
+        Approve
       </Button>
     </>
   );
 
+  const vendorName = vendorOptions.find((option) => option.value === state.contactId)?.label;
+
   const incompleteHint = hasIncompleteLine && (
-    <span className="text-xs text-text-subtle">
+    <span className="text-sm text-text-subtle">
       Every line started needs a description, an account and a unit price.
     </span>
   );
 
   const memoField = (
-    <Field className="w-full" error={fieldErrors['memo']} hint="Optional.">
+    <Field className="w-full" error={fieldErrors['memo']}>
       <FieldLabel>Memo</FieldLabel>
       <textarea
-        className="min-h-24 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
+        className="min-h-24 w-full resize-y rounded-md border border-control bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
         aria-label="Memo"
         value={state.memo}
         disabled={busy}
@@ -277,7 +309,11 @@ export function PurchaseOrderEditor({
   );
 
   const vendorField = (
-    <Field className="min-w-64 flex-1" error={fieldErrors['contactId']}>
+    <Field
+      required
+      className="min-w-64 flex-1"
+      error={vendorMissing ? 'Choose a vendor.' : fieldErrors['contactId']}
+    >
       <FieldLabel>Vendor</FieldLabel>
       <Combobox
         options={vendorOptions}
@@ -299,7 +335,11 @@ export function PurchaseOrderEditor({
   );
 
   const issueDateField = (
-    <Field className="w-44" error={fieldErrors['issueDate']}>
+    <Field
+      required
+      className="w-44"
+      error={issueDateMissing ? 'Enter an issue date.' : fieldErrors['issueDate']}
+    >
       <FieldLabel>Issue date</FieldLabel>
       <TextInput
         type="date"
@@ -316,7 +356,7 @@ export function PurchaseOrderEditor({
     <Field
       className="w-44"
       error={fieldErrors['expectedDate']}
-      hint="Optional. When the vendor is expected to deliver — purely informational."
+      hint="When the vendor is expected to deliver."
     >
       <FieldLabel>Expected date</FieldLabel>
       <TextInput
@@ -331,7 +371,7 @@ export function PurchaseOrderEditor({
   );
 
   const referenceField = (
-    <Field className="w-56" error={fieldErrors['reference']} hint="Optional.">
+    <Field className="w-56" error={fieldErrors['reference']}>
       <FieldLabel>Reference</FieldLabel>
       <TextInput
         value={state.reference}
@@ -344,13 +384,11 @@ export function PurchaseOrderEditor({
   );
 
   return (
-    <section className="flex flex-col gap-4 pb-24 md:pb-6" aria-label="Purchase order draft">
-      <OrderHeader document={saved} actions={actions} onNavigateList={onBack} />
+    <section className="flex flex-col gap-4" aria-label="Purchase order draft">
+      <OrderHeader document={saved} vendorName={vendorName} actions={actions} />
 
       <p className="text-sm text-text-muted">
-        {dirty ? 'Unsaved changes' : 'All changes saved'} — nothing here posts a journal; a purchase
-        order is a commitment, and the ledger is told only once it is converted to a bill and that
-        bill is approved.
+        {saved === null ? 'Not saved yet' : dirty ? 'Unsaved changes' : 'All changes saved'}
       </p>
 
       {presented !== null && <ErrorBanner error={failure} />}
@@ -402,25 +440,6 @@ export function PurchaseOrderEditor({
           {memoField}
 
           <OrderTotalsCard order={saved} dirty={dirty} />
-
-          {/**
-           * The header's actions repeat here, reduced to the pair a thumb needs at the bottom of
-           * a phone (D-120 compact tier) — the same handlers and labels as `actions`, not a
-           * second implementation of either.
-           */}
-          <div className="no-print fixed inset-x-0 bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface p-3">
-            <Button
-              disabled={busy || !dirty}
-              onClick={() => {
-                void handleSave();
-              }}
-            >
-              {update.isPending ? 'Saving…' : saveLabel}
-            </Button>
-            <Button variant="primary" disabled={busy} onClick={() => setConfirming('approve')}>
-              {approve.isPending ? 'Approving…' : primaryLabel}
-            </Button>
-          </div>
         </>
       ) : (
         <>
@@ -435,7 +454,7 @@ export function PurchaseOrderEditor({
             <table className="w-full border-collapse">
               <caption className="sr-only">Purchase order lines</caption>
               <thead>
-                <tr className="text-left text-xs text-text-subtle">
+                <tr className="text-left text-sm text-text-muted">
                   <th scope="col" className="p-1 font-medium">
                     Description
                   </th>
@@ -496,68 +515,32 @@ export function PurchaseOrderEditor({
         </>
       )}
 
-      <Dialog
+      <ConfirmDialog
         open={confirming === 'approve'}
         onOpenChange={(next) => {
           if (!next) setConfirming(null);
         }}
-      >
-        <DialogContent
-          title="Approve this purchase order?"
-          description="Allocates its gapless number. There is no path back to draft from here — discard and re-issue is the correction, exactly as it is for any other approved document."
-          footer={
-            <>
-              <Button onClick={() => setConfirming(null)}>Keep editing</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  void handleApprove();
-                }}
-              >
-                {approve.isPending ? 'Approving…' : 'Approve'}
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            The purchase order will be numbered and ready to send or convert to a bill. Nothing here
-            posts a journal — that happens only when this purchase order is converted to a bill and
-            that bill is approved.
-          </p>
-          {approve.isError && <ErrorBanner error={approve.error} />}
-        </DialogContent>
-      </Dialog>
+        title="Approve this purchase order?"
+        consequence={`This numbers the purchase order for ${vendorName ?? 'the vendor'}${
+          saved !== null && !dirty ? ` (${formatMoney(saved.totals.gross)})` : ''
+        } and locks it from editing. You can then send it to the vendor or convert it to a bill.`}
+        confirmLabel="Approve"
+        onConfirm={approveConfirmed}
+      />
 
-      <Dialog
+      <ConfirmDialog
         open={confirming === 'discard'}
         onOpenChange={(next) => {
           if (!next) setConfirming(null);
         }}
-      >
-        <DialogContent
-          title="Discard this purchase order?"
-          description="It never carried a number and posts no journal, so there is nothing to reverse — the draft is simply removed."
-          footer={
-            <>
-              <Button onClick={() => setConfirming(null)}>Keep editing</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  void handleDiscard();
-                }}
-              >
-                {discard.isPending ? 'Discarding…' : 'Discard'}
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            Nothing in the ledger changes, because nothing about this draft ever reached it — and no
-            number is freed, because none was allocated.
-          </p>
-          {discard.isError && <ErrorBanner error={discard.error} />}
-        </DialogContent>
-      </Dialog>
+        title="Discard this draft?"
+        tone="danger"
+        consequence={`This deletes the draft purchase order${
+          vendorName === undefined ? '' : ` for ${vendorName}`
+        }. It can’t be undone.`}
+        confirmLabel="Discard draft"
+        onConfirm={discardConfirmed}
+      />
 
       {/* Inline vendor creation: seeded with the typed name and pre-marked a vendor, and on
           success the vendors list is refetched (this screen's own query key) and the new vendor
@@ -611,28 +594,29 @@ function OrderTotalsCard({
   order,
   dirty,
 }: {
-  readonly order: PurchaseOrder;
+  readonly order: PurchaseOrder | null;
   readonly dirty: boolean;
 }): ReactElement {
+  const totals = order?.totals ?? { net: '0', tax: '0', gross: '0' };
   const stale = cx('font-mono tabular-nums', dirty && 'text-text-subtle');
 
   return (
     <div className="flex w-full flex-col gap-2 rounded-lg border border-border bg-surface p-4 sm:w-72">
       <div className="flex justify-between text-sm text-text-muted">
         <span>Subtotal</span>
-        <span className={stale}>{formatMoney(order.totals.net)}</span>
+        <span className={stale}>{formatMoney(totals.net)}</span>
       </div>
       <div className="flex justify-between text-sm text-text-muted">
         <span>Tax</span>
-        <span className={stale}>{formatMoney(order.totals.tax)}</span>
+        <span className={stale}>{formatMoney(totals.tax)}</span>
       </div>
       <div className="flex justify-between border-t border-border pt-2 text-base font-semibold text-text">
         <span>Total</span>
         <span className={cx('font-mono tabular-nums', dirty && 'text-text-subtle')}>
-          {formatMoney(order.totals.gross)}
+          {formatMoney(totals.gross)}
         </span>
       </div>
-      {dirty && <p className="text-xs text-text-subtle">Recalculated when this draft is saved.</p>}
+      {dirty && <p className="text-sm text-text-subtle">Recalculated when this draft is saved.</p>}
     </div>
   );
 }
