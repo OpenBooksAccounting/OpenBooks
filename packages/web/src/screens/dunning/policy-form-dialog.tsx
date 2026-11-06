@@ -72,7 +72,7 @@ export function PolicyFormDialog({
     onSubmit({ name: name.trim(), stages: stagesToRequest(stages) });
   }
 
-  // A ladder with nothing in it is refused by the server (`stages` has `min(1)`), and
+  // A schedule with nothing in it is refused by the server (`stages` has `min(1)`), and
   // saying so here — rather than only after the round trip — is `dimensions.tsx`'s own
   // reason for stating the eight-axis bound before the ninth is attempted.
   const canSubmit = name.trim() !== '' && stages.length > 0;
@@ -87,20 +87,25 @@ export function PolicyFormDialog({
       <DialogContent
         title={title}
         description={description}
-        className="max-w-3xl"
         footer={
           <>
             <DialogClose asChild>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" type="submit" form={formId} disabled={pending || !canSubmit}>
+            <Button
+              variant="primary"
+              type="submit"
+              form={formId}
+              loading={pending}
+              disabled={!canSubmit}
+            >
               {submitLabel}
             </Button>
           </>
         }
       >
         <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-          <Field error={fieldErrors['name']}>
+          <Field required error={fieldErrors['name']}>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={name}

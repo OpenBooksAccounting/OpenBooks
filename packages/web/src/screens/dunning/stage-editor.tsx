@@ -73,7 +73,7 @@ export function StageEditor({
         {/* Not `FieldLabel`: that component demands a `Field` ancestor to mint the id it
             labels, and this heading is not attached to a single control — it names the
             list of stage rows below it. */}
-        <h3 className="text-sm font-medium text-text">Stages</h3>
+        <h3 className="text-sm font-medium text-text">Reminders</h3>
         <Button
           size="sm"
           disabled={disabled}
@@ -82,14 +82,13 @@ export function StageEditor({
             onChange([...stages, blankStage(last === undefined ? 7 : last.offsetDays + 7)]);
           }}
         >
-          Add stage
+          Add reminder
         </Button>
       </div>
 
       {stages.length === 0 && (
         <p className="rounded-lg border border-border bg-surface-sunken p-3 text-sm text-text-muted">
-          No stages yet. A policy needs at least one — the engine sends nothing without a rung to
-          send from.
+          No reminders yet. Add at least one; nothing is sent without one.
         </p>
       )}
 
@@ -100,13 +99,13 @@ export function StageEditor({
             className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-text-subtle">Stage {index + 1}</span>
+              <span className="text-sm font-medium text-text-muted">Reminder {index + 1}</span>
               <div className="flex items-center gap-1">
                 <Button
                   size="sm"
                   variant="ghost"
                   disabled={disabled || index === 0}
-                  aria-label={`Move stage ${index + 1} up`}
+                  aria-label={`Move reminder ${index + 1} up`}
                   onClick={() => {
                     move(index, -1);
                   }}
@@ -117,7 +116,7 @@ export function StageEditor({
                   size="sm"
                   variant="ghost"
                   disabled={disabled || index === stages.length - 1}
-                  aria-label={`Move stage ${index + 1} down`}
+                  aria-label={`Move reminder ${index + 1} down`}
                   onClick={() => {
                     move(index, 1);
                   }}
@@ -132,7 +131,7 @@ export function StageEditor({
                   size="sm"
                   variant="ghost"
                   disabled={disabled}
-                  aria-label={`Remove stage ${index + 1}`}
+                  aria-label={`Remove reminder ${index + 1}`}
                   onClick={() => {
                     remove(index);
                   }}
@@ -145,10 +144,11 @@ export function StageEditor({
             <div className="flex flex-wrap gap-3">
               <Field
                 className="w-40"
-                hint="Days from the due date. Negative is before it, 0 is on it, positive is after."
+                required
+                hint="Days from the due date: negative is before it, 0 is on it."
                 error={fieldErrors[`stages.${String(index)}.offsetDays`]}
               >
-                <FieldLabel>Send offset</FieldLabel>
+                <FieldLabel>Days from due date</FieldLabel>
                 <OffsetDaysInput
                   value={stage.offsetDays}
                   disabled={disabled}
@@ -160,7 +160,7 @@ export function StageEditor({
 
               <Field
                 className="w-40"
-                hint="Optional. Not yet posted by the engine."
+                hint="Not added to the invoice automatically yet."
                 error={fieldErrors[`stages.${String(index)}.lateFeeMinor`]}
               >
                 <FieldLabel>Late fee</FieldLabel>
@@ -175,6 +175,7 @@ export function StageEditor({
 
               <Field
                 className="min-w-64 flex-1"
+                required
                 error={fieldErrors[`stages.${String(index)}.subject`]}
               >
                 <FieldLabel>Subject</FieldLabel>
@@ -188,7 +189,7 @@ export function StageEditor({
               </Field>
             </div>
 
-            <Field error={fieldErrors[`stages.${String(index)}.body`]}>
+            <Field required error={fieldErrors[`stages.${String(index)}.body`]}>
               <FieldLabel>Body</FieldLabel>
               <StageBodyTextArea
                 value={stage.body}
@@ -239,7 +240,7 @@ function OffsetDaysInput({
       autoComplete="off"
       disabled={disabled}
       value={text}
-      className={cx(CONTROL_CLASSES, 'border-border text-right font-mono tabular-nums')}
+      className={cx(CONTROL_CLASSES, 'text-right tabular-nums')}
       onChange={(event) => {
         const next = event.target.value;
         setDraft(next);
@@ -273,7 +274,7 @@ function StageBodyTextArea({
       value={value}
       disabled={disabled}
       rows={4}
-      className={cx(CONTROL_CLASSES, 'h-auto border-border py-1.5')}
+      className={cx(CONTROL_CLASSES, 'h-auto py-1.5')}
       onChange={onChange}
     />
   );

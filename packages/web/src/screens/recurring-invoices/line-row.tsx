@@ -75,7 +75,7 @@ export function LineRow({
             autoComplete="off"
             value={line.quantity}
             disabled={disabled}
-            className="text-right font-mono tabular-nums"
+            className="text-right tabular-nums"
             onChange={(event) => {
               onChange({ ...line, quantity: event.target.value });
             }}

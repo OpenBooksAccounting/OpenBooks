@@ -1,7 +1,15 @@
 import type { ReactElement } from 'react';
 
-import { ErrorBanner, formatMoney, ResponsiveTable } from '../../components';
+import {
+  ErrorBanner,
+  formatMoney,
+  ResponsiveTable,
+  ROW_LINK_ROW_CLASSES,
+  RowLink,
+} from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, todayLocal } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import {
   EmptyRow,
   SettingsSection,
@@ -9,12 +17,13 @@ import {
   TD_CLASSES,
   TH_CLASSES,
 } from '../settings/section';
-import { todayIsoDate, useOverdueInvoices } from './queries';
+import { useOverdueInvoices } from './queries';
 
 /**
- * A read-only look at what the policies above would be chasing — secondary to the policy
- * CRUD, which is why it is its own card below the list rather than a tab or a column next
- * to it.
+ * What the policies above are chasing right now — secondary to the policy CRUD, which is why
+ * it is its own card below the list rather than a tab or a column next to it. Each invoice
+ * opens its own page; there is no "send now" because the API publishes none (D-UX-14), so
+ * the copy says reminders go out on the schedule instead.
  *
  * There is no dunning-specific "what's overdue" endpoint (`queries.ts`'s
  * `useOverdueInvoices` explains why this reads the AR aging report, `GET
@@ -26,7 +35,7 @@ import { todayIsoDate, useOverdueInvoices } from './queries';
 const DISPLAY_LIMIT = 10;
 
 export function OverduePanel(): ReactElement {
-  const asOf = todayIsoDate();
+  const asOf = todayLocal();
   const overdue = useOverdueInvoices(asOf);
   const items = overdue.data ?? [];
   const shown = items.slice(0, DISPLAY_LIMIT);
@@ -34,7 +43,7 @@ export function OverduePanel(): ReactElement {
   return (
     <SettingsSection
       title="Overdue invoices"
-      description="What is past due today, across every customer — the invoices a policy above would be chasing. Read-only: nothing here is sent from this screen."
+      description="Invoices that are past due today. Reminders go out automatically on the schedules above."
     >
       {overdue.isError && (
         <ErrorBanner
@@ -51,7 +60,7 @@ export function OverduePanel(): ReactElement {
           <thead>
             <tr>
               <th scope="col" className={TH_CLASSES}>
-                Contact
+                Customer
               </th>
               <th scope="col" className={TH_CLASSES}>
                 Invoice
@@ -70,17 +79,22 @@ export function OverduePanel(): ReactElement {
           <tbody>
             {shown.length === 0 && (
               <EmptyRow columns={5}>
-                {overdue.isPending ? 'Loading…' : `Nothing is overdue as at ${asOf}.`}
+                {overdue.isPending ? 'Loading…' : `Nothing is overdue as of ${formatDate(asOf)}.`}
               </EmptyRow>
             )}
             {shown.map((entry) => (
-              <tr key={entry.documentId}>
+              <tr key={entry.documentId} className={ROW_LINK_ROW_CLASSES}>
                 <td className={TD_CLASSES}>{entry.contactName}</td>
-                <td className={cx(TD_CLASSES, 'font-mono')}>{entry.documentNumber}</td>
-                <td className={cx(TD_CLASSES, 'font-mono')}>{entry.dueDate}</td>
-                <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
-                  {entry.daysPastDue}
+                <td className={TD_CLASSES}>
+                  <RowLink
+                    to={documentRoute('invoice', entry.documentId)}
+                    aria-label={`Open invoice ${entry.documentNumber}`}
+                  >
+                    {entry.documentNumber}
+                  </RowLink>
                 </td>
+                <td className={cx(TD_CLASSES, 'tabular-nums')}>{formatDate(entry.dueDate)}</td>
+                <td className={cx(TD_CLASSES, 'text-right tabular-nums')}>{entry.daysPastDue}</td>
                 <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
                   {formatMoney(entry.outstanding)}
                 </td>
@@ -91,9 +105,9 @@ export function OverduePanel(): ReactElement {
       </ResponsiveTable>
 
       {items.length > DISPLAY_LIMIT && (
-        <p className="text-xs text-text-subtle">
-          Showing the {DISPLAY_LIMIT} most overdue of {items.length}. The full list is the
-          receivable aging report.
+        <p className="text-sm text-text-subtle">
+          Showing the {DISPLAY_LIMIT} most overdue of {items.length}. The full list is in the
+          receivables aging report.
         </p>
       )}
     </SettingsSection>

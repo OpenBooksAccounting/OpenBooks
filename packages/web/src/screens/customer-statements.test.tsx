@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { Toaster, ToastProvider } from '../components';
 import { CustomerStatementsScreen } from './customer-statements';
 import type { CustomerStatement } from './customer-statements/queries';
 
@@ -67,9 +68,10 @@ function stubReferenceData(): void {
   });
 }
 
-function stubCreate(): void {
+function stubCreate(mutateAsync = vi.fn().mockResolvedValue({})): void {
   mocks.useCreateCustomerStatement.mockReturnValue({
     mutate: vi.fn(),
+    mutateAsync,
     isPending: false,
     isError: false,
     error: null,
@@ -111,7 +113,7 @@ describe('CustomerStatementsScreen', () => {
 
     render(<CustomerStatementsScreen />);
 
-    expect(screen.getByText(/No statements generated yet/)).toBeInTheDocument();
+    expect(screen.getByText('No statements yet')).toBeInTheDocument();
   });
 
   it('renders a generated statement row with its pill tone and the balance as currency', () => {
@@ -168,5 +170,44 @@ describe('CustomerStatementsScreen', () => {
       'href',
       'https://openbooks.test/s/stmt-1',
     );
+  });
+
+  it('asks before emailing a statement, then confirms with a toast naming the recipient', async () => {
+    const user = userEvent.setup();
+    const mutateAsync = vi.fn().mockResolvedValue({});
+    stubReferenceData();
+    stubCreate(mutateAsync);
+    mocks.useCustomerStatements.mockReturnValue({
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      data: { statements: [] },
+      error: null,
+      refetch: () => {},
+    });
+
+    render(
+      <ToastProvider>
+        <CustomerStatementsScreen />
+        <Toaster />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole('combobox'));
+    await user.click(screen.getByRole('option', { name: 'Jordan Ellis' }));
+    await user.type(screen.getByLabelText(/Email to/), 'ap@example.test');
+    await user.click(screen.getByRole('button', { name: 'Generate and email' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Email this statement?' });
+    expect(dialog).toHaveTextContent('ap@example.test');
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Email statement' }));
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      await screen.findByText('Statement for Jordan Ellis emailed to ap@example.test'),
+    ).toBeVisible();
   });
 });

@@ -177,19 +177,6 @@ export function useDeactivateDunningPolicy(): UseMutationResult<
   });
 }
 
-/**
- * `YYYY-MM-DD` for today, local time. Duplicated from `sales/document-state.ts` and
- * `money-in/amounts.tsx` rather than imported: each screen is self-contained (`sales/
- * queries.ts`'s header gives the reason — a shared module would make one screen's change
- * another's problem), and this is three lines with nothing to drift.
- */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 /** One overdue invoice, flattened out of the aging report for the read-only panel. */
 export interface OverdueInvoice {
   readonly documentId: string;

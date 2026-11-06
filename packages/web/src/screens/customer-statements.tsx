@@ -5,15 +5,20 @@ import { newIdempotencyKey } from '../api';
 import {
   Button,
   Combobox,
+  ConfirmDialog,
+  EmptyState,
   ErrorBanner,
   Field,
   FieldLabel,
+  PageHeader,
   Pill,
   ResponsiveTable,
   TextInput,
+  useToast,
 } from '../components';
 import type { PillTone } from '../components';
 import { cx } from '../lib/cx';
+import { formatDate, formatTimestamp, todayLocal } from '../lib/dates';
 import { formatMoney } from '../money/format';
 import { useCreateCustomerStatement, useCustomerStatements } from './customer-statements/queries';
 import type { CustomerStatement } from './customer-statements/queries';
@@ -27,39 +32,13 @@ import { useSalesReferenceData } from './sales/queries';
  * A statement is the aging report (`money-in/aging.tsx`) scoped to one customer, rendered
  * to a branded PDF server-side and optionally emailed — `POST /v1/customer-statements`'s
  * own description. This screen therefore needs no aging logic of its own: it collects a
- * customer, an as-at date and an optional recipient, and shows what has already been
+ * customer, an as-of date and an optional recipient, and shows what has already been
  * rendered, the same division `statement-packages.tsx` draws for the P&L/Balance
  * Sheet/Cash Flow bundle. `downloadUrl` is a short-lived signed URL minted fresh on every
  * list read, so — as that screen's own comment puts it — the link on each row is only ever
  * the one just fetched, never cached across a remount the way the row's other fields
  * safely are.
  */
-
-/** `YYYY-MM-DD` in the reader's own timezone — copied per the self-containment reason
- * `formatTimestamp` below gives (`money-in/amounts.tsx`'s `todayCalendarDate`). */
-function todayCalendarDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-/** `2026-01-05`, matching the calendar-date formatting every other screen folder repeats. */
-function formatCalendarDate(date: string): string {
-  const [year, month, day] = date.split('-');
-  if (year === undefined || month === undefined || day === undefined) return date;
-  const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  return Number.isNaN(parsed.getTime())
-    ? date
-    : parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
-/** A real instant (`createdAt`) in the reader's own zone — copied for the self-containment
- * reason every screen folder here gives (`settings/support.ts`'s `formatTimestamp`). */
-function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
-}
 
 const STATUS_TONE: Readonly<Record<CustomerStatement['status'], PillTone>> = {
   generated: 'neutral',
@@ -84,8 +63,10 @@ export function CustomerStatementsScreen(): ReactElement {
   const create = useCreateCustomerStatement();
 
   const [contactId, setContactId] = useState<string | null>(null);
-  const [asOf, setAsOf] = useState(todayCalendarDate());
+  const toast = useToast();
+  const [asOf, setAsOf] = useState(todayLocal());
   const [recipientEmail, setRecipientEmail] = useState('');
+  const [confirmingSend, setConfirmingSend] = useState(false);
 
   // Same filter `screens/sales.tsx`'s "New invoice" seeding applies: a statement is a
   // customer-facing document, so the picker offers only contacts flagged as customers.
@@ -99,35 +80,45 @@ export function CustomerStatementsScreen(): ReactElement {
   const referenceReady = reference.data !== null;
   const canSubmit = contactId !== null && asOf !== '' && referenceReady && !create.isPending;
 
-  function submit(): void {
-    if (!canSubmit || contactId === null) return;
-    create.mutate(
-      {
-        contactId,
-        asOf,
-        ...(trimmedEmail === '' ? {} : { delivery: { recipientEmail: trimmedEmail } }),
-        idempotencyKey: newIdempotencyKey(),
-      },
-      {
-        onSuccess: () => {
-          setRecipientEmail('');
-        },
-      },
+  const customerName = customers.find((contact) => contact.id === contactId)?.displayName ?? '';
+
+  async function generate(): Promise<void> {
+    if (contactId === null) return;
+    await create.mutateAsync({
+      contactId,
+      asOf,
+      ...(trimmedEmail === '' ? {} : { delivery: { recipientEmail: trimmedEmail } }),
+      idempotencyKey: newIdempotencyKey(),
+    });
+    toast.success(
+      trimmedEmail === ''
+        ? `Statement for ${customerName} generated`
+        : `Statement for ${customerName} emailed to ${trimmedEmail}`,
     );
+    setRecipientEmail('');
+  }
+
+  function submit(): void {
+    if (!canSubmit) return;
+    // Emailing a customer cannot be taken back, so it asks first (DS-F3); a download-only
+    // statement sends nothing and does not.
+    if (trimmedEmail !== '') {
+      setConfirmingSend(true);
+      return;
+    }
+    // The failure renders in the banner below; nothing more to do with the rejection.
+    generate().catch(() => undefined);
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Customer statements</h1>
-        <p className="max-w-form text-text-muted">
-          The aging report for one customer, rendered to a branded PDF that can be downloaded here
-          or emailed straight to them.
-        </p>
-      </div>
+      <PageHeader
+        title="Customer statements"
+        subtitle="A PDF of what one customer owes. Download it or email it."
+      />
 
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <Field className="w-64">
+        <Field className="w-64" required>
           <FieldLabel>Customer</FieldLabel>
           <Combobox
             value={contactId}
@@ -139,8 +130,8 @@ export function CustomerStatementsScreen(): ReactElement {
           />
         </Field>
 
-        <Field className="w-40">
-          <FieldLabel>As at</FieldLabel>
+        <Field className="w-40" required>
+          <FieldLabel>As of</FieldLabel>
           <TextInput
             type="date"
             value={asOf}
@@ -151,7 +142,7 @@ export function CustomerStatementsScreen(): ReactElement {
           />
         </Field>
 
-        <Field className="w-64" hint="Leave blank to generate for download only.">
+        <Field className="w-64" hint="Leave blank to download only.">
           <FieldLabel>Email to</FieldLabel>
           <TextInput
             type="email"
@@ -164,12 +155,27 @@ export function CustomerStatementsScreen(): ReactElement {
           />
         </Field>
 
-        <Button variant="primary" className="ml-auto" disabled={!canSubmit} onClick={submit}>
-          {create.isPending ? 'Generating…' : trimmedEmail === '' ? 'Generate' : 'Generate & send'}
+        <Button
+          variant="primary"
+          className="ml-auto"
+          loading={create.isPending}
+          disabled={!canSubmit}
+          onClick={submit}
+        >
+          {trimmedEmail === '' ? 'Generate' : 'Generate and email'}
         </Button>
       </div>
 
-      {create.isError && <ErrorBanner error={create.error} />}
+      <ConfirmDialog
+        open={confirmingSend}
+        onOpenChange={setConfirmingSend}
+        title="Email this statement?"
+        consequence={`${customerName} will receive their statement as of ${formatDate(asOf)} at ${trimmedEmail}.`}
+        confirmLabel="Email statement"
+        onConfirm={generate}
+      />
+
+      {create.isError && !confirmingSend && <ErrorBanner error={create.error} />}
 
       {reference.error !== null && (
         <ErrorBanner
@@ -192,9 +198,10 @@ export function CustomerStatementsScreen(): ReactElement {
       {statements.isPending && <p className="text-text-muted">Loading…</p>}
 
       {statements.isSuccess && statements.data.statements.length === 0 && (
-        <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-          No statements generated yet.
-        </p>
+        <EmptyState
+          title="No statements yet"
+          body="Choose a customer and a date above, then generate a statement of what they owe."
+        />
       )}
 
       {statements.isSuccess && statements.data.statements.length > 0 && (
@@ -207,12 +214,12 @@ export function CustomerStatementsScreen(): ReactElement {
                   Customer
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  As at
+                  As of
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
                   Status
                 </th>
-                <th scope="col" className="py-2 pr-3 font-medium">
+                <th scope="col" className="py-2 pr-3 text-right font-medium">
                   Balance due
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
@@ -239,16 +246,18 @@ function StatementRow({ statement }: { readonly statement: CustomerStatement }):
   return (
     <tr className="border-b border-border align-top last:border-0">
       <td className="py-2 pr-3 text-sm text-text">{statement.contactName}</td>
-      <td className="py-2 pr-3 font-mono text-sm whitespace-nowrap">
-        {formatCalendarDate(statement.asOf)}
+      <td className="py-2 pr-3 text-sm whitespace-nowrap tabular-nums">
+        {formatDate(statement.asOf)}
       </td>
       <td className="py-2 pr-3">
         <Pill tone={STATUS_TONE[statement.status]}>{STATUS_LABEL[statement.status]}</Pill>
       </td>
-      <td className="py-2 pr-3 text-sm text-text">{formatMoney(statement.closingBalanceMinor)}</td>
+      <td className="py-2 pr-3 text-right font-mono text-sm tabular-nums text-text">
+        {formatMoney(statement.closingBalanceMinor)}
+      </td>
       <td className="py-2 pr-3 text-sm text-text-muted">
         <span>{formatTimestamp(statement.createdAt)}</span>
-        <span className="block text-xs text-text-subtle">
+        <span className="block text-sm text-text-subtle">
           {statement.generatedByName ?? 'A user no longer in this organization'}
         </span>
       </td>

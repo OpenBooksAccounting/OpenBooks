@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
 import type { StubRoute } from './test-support';
@@ -20,6 +21,18 @@ import { installApiStub, renderWithQueryClient } from './test-support';
  *    list must not reach for the one-way retirement route by mistake.
  */
 const { RecurringInvoicesScreen } = await import('../recurring-invoices');
+// Loaded after `./test-support` for the same reason as the screen: `components` reaches the
+// API client, which captures `fetch` once, at evaluation.
+const { Toaster, ToastProvider } = await import('../../components');
+
+function ScreenWithToasts(): ReactElement {
+  return (
+    <ToastProvider>
+      <RecurringInvoicesScreen />
+      <Toaster />
+    </ToastProvider>
+  );
+}
 
 const TIMESTAMPS = { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
 
@@ -128,7 +141,7 @@ describe('RecurringInvoicesScreen', () => {
       ...referenceRoutes(),
       listRoute([template({ frequency: 'monthly', intervalCount: 2, isActive: true })]),
     ]);
-    renderWithQueryClient(<RecurringInvoicesScreen />);
+    renderWithQueryClient(<ScreenWithToasts />);
 
     expect(await screen.findByText('Monthly retainer')).toBeInTheDocument();
     expect(screen.getByText('Jordan Ellis')).toBeInTheDocument();
@@ -136,7 +149,7 @@ describe('RecurringInvoicesScreen', () => {
     // it — "Every 2 months", never a bare "Monthly" that drops the multiplier.
     expect(screen.getByText('Every 2 months')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('2026-08-01')).toBeInTheDocument();
+    expect(screen.getByText('Aug 1, 2026')).toBeInTheDocument();
 
     // The income-account and sales-tax filters are not cosmetic (`queries.ts`' reason): a
     // line's account credits the invoice each cycle raises, and every cycle materialises
@@ -149,11 +162,11 @@ describe('RecurringInvoicesScreen', () => {
 
   it('shows a paused template with no next run date rather than one the engine will not honour', async () => {
     installApiStub([...referenceRoutes(), listRoute([template({ isActive: false })])]);
-    renderWithQueryClient(<RecurringInvoicesScreen />);
+    renderWithQueryClient(<ScreenWithToasts />);
 
     expect(await screen.findByText('Monthly retainer')).toBeInTheDocument();
     expect(screen.getByText('Paused')).toBeInTheDocument();
-    expect(screen.queryByText('2026-08-01')).not.toBeInTheDocument();
+    expect(screen.queryByText('Aug 1, 2026')).not.toBeInTheDocument();
   });
 
   it('creates a template with one idempotency key and the exact body the contract describes', async () => {
@@ -177,7 +190,7 @@ describe('RecurringInvoicesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<RecurringInvoicesScreen />);
+    renderWithQueryClient(<ScreenWithToasts />);
 
     const newButton = await screen.findByRole('button', { name: 'New recurring invoice' });
     await waitFor(() => {
@@ -191,15 +204,15 @@ describe('RecurringInvoicesScreen', () => {
     // dialog's rather than nested inside it — `within(dialog)` would never find it, the
     // same reason `journal-entry.test.tsx` picks a combobox option off the unscoped
     // `screen`.
-    await user.click(within(dialog).getByRole('combobox', { name: 'Customer' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /^Customer/ }));
     await user.click(await screen.findByText('Jordan Ellis'));
 
-    await user.type(within(dialog).getByLabelText('Name'), 'Monthly retainer');
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Monthly retainer');
 
     // `fireEvent.change`, not `user.type`: a native date input has no segmented keyboard
     // model in jsdom to drive one key at a time, `combobox.test.tsx`'s own reason for
     // reaching for the same escape hatch on the one control `user-event` cannot drive.
-    fireEvent.change(within(dialog).getByLabelText('Start date'), {
+    fireEvent.change(within(dialog).getByLabelText(/^Start date/), {
       target: { value: '2026-08-01' },
     });
 
@@ -252,7 +265,7 @@ describe('RecurringInvoicesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<RecurringInvoicesScreen />);
+    renderWithQueryClient(<ScreenWithToasts />);
 
     await user.click(await screen.findByRole('button', { name: 'Pause Monthly retainer' }));
 
@@ -263,5 +276,63 @@ describe('RecurringInvoicesScreen', () => {
     expect(patch?.body).toEqual({ isActive: false });
     expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
     expect(patch?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('confirms before stopping a template for good, and offers no Resume afterwards', async () => {
+    const stub = installApiStub([
+      ...referenceRoutes(),
+      listRoute([template({ isActive: true })]),
+      {
+        method: 'POST',
+        path: '/v1/recurring-invoices/:templateId/deactivate',
+        reply: () => ({ status: 200, body: template({ isActive: false }) }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ScreenWithToasts />);
+
+    expect(screen.queryByRole('button', { name: /Retire/ })).toBeNull();
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions for Monthly retainer' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Stop repeating…' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Stop repeating this invoice?' });
+    expect(dialog).toHaveTextContent('No new invoices will be created');
+    expect(dialog).not.toHaveTextContent(/materiali|retire|engine/i);
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Stop repeating' }));
+    await waitFor(() => {
+      expect(stub.calls.some((call) => call.path.endsWith('/deactivate'))).toBe(true);
+    });
+    expect(await screen.findByText('Recurring invoice stopped')).toBeVisible();
+    expect(await screen.findByText('Stopped')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Resume Monthly retainer' })).toBeNull();
+  });
+
+  it('toasts after a pause', async () => {
+    installApiStub([
+      ...referenceRoutes(),
+      listRoute([template({ isActive: true })]),
+      {
+        method: 'PATCH',
+        path: '/v1/recurring-invoices/:templateId',
+        reply: () => ({ status: 200, body: template({ isActive: false }) }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<ScreenWithToasts />);
+
+    await user.click(await screen.findByRole('button', { name: 'Pause Monthly retainer' }));
+    expect(await screen.findByText('Recurring invoice paused')).toBeVisible();
+  });
+
+  it('offers a first step when there are no recurring invoices', async () => {
+    installApiStub([...referenceRoutes(), listRoute([])]);
+    renderWithQueryClient(<ScreenWithToasts />);
+
+    expect(await screen.findByText('No active recurring invoices')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'New recurring invoice' })).toHaveLength(2);
   });
 });

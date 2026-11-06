@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { newIdempotencyKey } from '../api';
-import { Button, ErrorBanner } from '../components';
+import { Button, ErrorBanner, PageHeader, useToast } from '../components';
 import { OverduePanel } from './dunning/overdue-panel';
 import { PolicyFormDialog } from './dunning/policy-form-dialog';
 import { PolicyList } from './dunning/policy-list';
@@ -14,38 +14,35 @@ import {
 import type { DunningPolicy } from './dunning/queries';
 
 /**
- * Dunning — overdue-reminder policies and their stage ladders (OB-132; the OB-129/130
- * dunning engine this is the front end for).
+ * Payment reminders (OB-132; the OB-129/130 engine this is the front end for). The wire and
+ * file names still say "dunning"; the word a user sees is "reminders".
  *
  * ## What this screen is for, and what it deliberately does not do
  *
- * The engine sweep (`packages/server`'s daily tick) walks each policy's stages and sends
- * the highest-numbered one that has come due and has not already sent — this screen is
- * where that ladder is built and maintained, not where a reminder is sent by hand. There is
- * no "send now" button and there cannot be one from this contract: the API publishes no
- * route for it, because a reminder is a consequence of the schedule, not a click.
+ * The daily sweep walks each policy's reminders and sends the latest one that has come due
+ * and has not already gone — this screen is where that schedule is built and maintained, not
+ * where a reminder is sent by hand. There is no "send now" button and there cannot be one
+ * from this contract: the API publishes no route for it (ROADMAP D-UX-14), so the copy says
+ * reminders go out on the schedule instead of offering a control that does nothing.
  *
  * ## Write controls are not hidden by permission (D-25)
  *
- * Unlike a route guard, `permissions` on `GET /v1/auth/me` is advisory — nothing in this
- * package hides a button because a role lacks a permission, the same way `dimensions.tsx`
- * and `sales.tsx` do not. `requirePermission` is enforced service-side and is what a role
- * matrix test (OB-054) proves; a caller who lacks `invoices.send` still sees every control
- * here and meets the refusal as a `permission_denied` `ErrorBanner`, phrased by
- * `presentApiError` as "Not available to you" rather than a control that quietly vanished.
+ * `permissions` on `GET /v1/auth/me` is advisory — nothing in this package hides a button
+ * because a role lacks a permission. `requirePermission` is enforced service-side, and a
+ * caller who lacks `invoices.send` meets the refusal as an `ErrorBanner`.
  *
  * ## Structure
  *
  * A list of policies, a dialog shared between create and edit (`policy-form-dialog.tsx`),
- * and — secondary, read-only, below the fold — what is overdue right now
- * (`overdue-panel.tsx`), so the person building a ladder can see what it would be chasing
- * without leaving the screen to run the aging report.
+ * and what is overdue right now (`overdue-panel.tsx`), so the person building a schedule can
+ * see what it would be chasing without running the aging report.
  */
 type Dialog =
   { readonly kind: 'create' } | { readonly kind: 'edit'; readonly policy: DunningPolicy };
 
 export function DunningScreen(): ReactElement {
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const toast = useToast();
 
   const policies = useDunningPolicies();
   const create = useCreateDunningPolicy();
@@ -53,21 +50,22 @@ export function DunningScreen(): ReactElement {
 
   const items = policies.data?.items ?? [];
 
+  function openCreate(): void {
+    create.reset();
+    setDialog({ kind: 'create' });
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold text-text">Dunning</h1>
-        <div className="flex-1" />
-        <Button
-          variant="primary"
-          onClick={() => {
-            create.reset();
-            setDialog({ kind: 'create' });
-          }}
-        >
-          New policy
-        </Button>
-      </div>
+      <PageHeader
+        title="Payment reminders"
+        subtitle="Automatic emails to customers whose invoices are overdue."
+        actions={
+          <Button variant="primary" onClick={openCreate}>
+            New reminder policy
+          </Button>
+        }
+      />
 
       {policies.isError && (
         <ErrorBanner
@@ -85,13 +83,14 @@ export function DunningScreen(): ReactElement {
           update.reset();
           setDialog({ kind: 'edit', policy });
         }}
+        onCreate={openCreate}
       />
 
       <OverduePanel />
 
       <PolicyFormDialog
-        title="New policy"
-        description="A name and a ladder of at least one stage. Stages send in the order shown below."
+        title="New reminder policy"
+        description="Name it, then add the reminders to send. They go out in the order shown."
         open={dialog?.kind === 'create'}
         submitLabel="Create policy"
         pending={create.isPending}
@@ -102,14 +101,19 @@ export function DunningScreen(): ReactElement {
         onSubmit={(values) => {
           create.mutate(
             { ...values, idempotencyKey: newIdempotencyKey() },
-            { onSuccess: () => setDialog(null) },
+            {
+              onSuccess: () => {
+                toast.success('Reminder policy created');
+                setDialog(null);
+              },
+            },
           );
         }}
       />
 
       <PolicyFormDialog
-        title="Edit policy"
-        description="Saving replaces the whole ladder — every stage the policy should have, including the ones left unchanged."
+        title="Edit reminder policy"
+        description="Saving replaces all the reminders, so keep every one this policy should send."
         open={dialog?.kind === 'edit'}
         submitLabel="Save"
         pending={update.isPending}
@@ -122,7 +126,12 @@ export function DunningScreen(): ReactElement {
           if (dialog?.kind !== 'edit') return;
           update.mutate(
             { policyId: dialog.policy.id, ...values, idempotencyKey: newIdempotencyKey() },
-            { onSuccess: () => setDialog(null) },
+            {
+              onSuccess: () => {
+                toast.success('Reminder policy saved');
+                setDialog(null);
+              },
+            },
           );
         }}
       />

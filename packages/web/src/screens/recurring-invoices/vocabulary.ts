@@ -39,8 +39,8 @@ export const FREQUENCY_OPTIONS: ReadonlyArray<{ value: TemplateFrequency; label:
 ];
 
 export const MATERIALIZATION_MODE_LABELS: Readonly<Record<TemplateMaterializationMode, string>> = {
-  draft: 'Draft — land for review each cycle',
-  approved: 'Approved — post automatically each cycle',
+  draft: 'Create as a draft for me to review',
+  approved: 'Create and approve automatically',
 };
 
 export const MATERIALIZATION_MODE_OPTIONS: ReadonlyArray<{
@@ -61,11 +61,9 @@ export const MATERIALIZATION_MODE_EXPLANATIONS: Readonly<
   Record<TemplateMaterializationMode, string>
 > = {
   draft:
-    'Each cycle lands an editable draft invoice, exactly as if it had been started by hand. ' +
-    'Nothing posts until someone approves it.',
+    'Each time it runs, you get a draft invoice to review. Nothing is posted until you approve it.',
   approved:
-    'Each cycle posts its journal and allocates its number automatically, through the same ' +
-    'path a human approval uses — unattended, with nobody reviewing it first.',
+    'Each time it runs, the invoice is approved and numbered automatically, with no review.',
 };
 
 export const TAX_MODE_LABELS: Readonly<Record<TemplateTaxMode, string>> = {
@@ -79,6 +77,6 @@ export const TAX_MODE_OPTIONS: ReadonlyArray<{ value: TemplateTaxMode; label: st
 ];
 
 export const TAX_MODE_EXPLANATIONS: Readonly<Record<TemplateTaxMode, string>> = {
-  exclusive: 'Each unit price is a net amount, and its tax is added on top.',
-  inclusive: 'Each unit price already contains its tax, and the net is extracted from within.',
+  exclusive: 'Each unit price is before tax. Tax is added on top.',
+  inclusive: 'Each unit price already includes tax.',
 };

@@ -1,7 +1,18 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner, Field, FieldLabel, Select } from '../components';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+  useToast,
+} from '../components';
+import { useUrlFilters } from '../lib/use-url-filters';
 import { DeactivateTemplateDialog } from './recurring-invoices/deactivate-dialog';
 import { TemplateList } from './recurring-invoices/list';
 import {
@@ -31,15 +42,18 @@ import { TemplateFormDialog } from './recurring-invoices/template-form';
  *
  * - **Pause** — `PATCH { isActive: false }` — reversible, a toggle on the list.
  * - **Resume** — `PATCH { isActive: true }` — the same toggle, the other way.
- * - **Retire** — `POST …/deactivate` — a one-way door, confirmed in its own dialog.
+ * - **Stop repeating** (the wire route is `deactivate`) — `POST …/deactivate` — a one-way
+ *   door, confirmed in its own dialog. The API keeps one `isActive` flag for pause and stop
+ *   alike (OB-293), so a template stopped in this session is remembered locally and shown
+ *   as Stopped without a Resume; after a reload it reads as Paused.
  *
  * There is no dedicated pause/resume route; both are the general update carrying one
- * field. Folding retire into the same toggle would make an irreversible action one
+ * field. Folding stop into the same toggle would make an irreversible action one
  * accidental second click away from a reversible one, which is why it stays a separate,
  * confirmed control (`deactivate-dialog.tsx`).
  */
 
-type ActiveFilter = 'active' | 'all';
+const DEFAULT_FILTERS = { status: 'active' };
 
 const FILTER_OPTIONS = [
   { value: 'active', label: 'Active only' },
@@ -47,10 +61,13 @@ const FILTER_OPTIONS = [
 ];
 
 export function RecurringInvoicesScreen(): ReactElement {
-  const [filter, setFilter] = useState<ActiveFilter>('active');
+  const [{ status }, setFilters] = useUrlFilters(DEFAULT_FILTERS);
+  const filter = status === 'all' ? 'all' : 'active';
+  const toast = useToast();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringInvoiceTemplate | null>(null);
   const [deactivating, setDeactivating] = useState<RecurringInvoiceTemplate | null>(null);
+  const [stoppedIds, setStoppedIds] = useState<ReadonlySet<string>>(new Set());
 
   const reference = useTemplateReferenceData();
   const list = useTemplateList(filter === 'active' ? true : null);
@@ -64,40 +81,35 @@ export function RecurringInvoicesScreen(): ReactElement {
 
   const [togglePendingId, setTogglePendingId] = useState<string | null>(null);
 
+  function openNew(): void {
+    setEditing(null);
+    setFormOpen(true);
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Recurring invoices</h1>
-          <p className="max-w-form text-text-muted">
-            Templates the scheduler turns into ordinary invoices each cycle — a customer, a
-            schedule, and the lines each one raises with.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={reference.data === null}
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          New recurring invoice
-        </Button>
-      </div>
+      <PageHeader
+        title="Recurring invoices"
+        subtitle="Invoices that are created for you on a schedule, like a monthly retainer."
+        actions={
+          <Button variant="primary" disabled={reference.data === null} onClick={openNew}>
+            New recurring invoice
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
+      <FilterPanel activeCount={filter === 'all' ? 1 : 0}>
         <Field className="w-48">
           <FieldLabel>Status</FieldLabel>
           <Select
             value={filter}
             options={FILTER_OPTIONS}
             onValueChange={(value) => {
-              setFilter(value === 'all' ? 'all' : 'active');
+              setFilters({ status: value === 'all' ? 'all' : 'active' });
             }}
           />
         </Field>
-      </div>
+      </FilterPanel>
 
       {reference.error != null && (
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
@@ -115,17 +127,27 @@ export function RecurringInvoicesScreen(): ReactElement {
       {setActive.isError && <ErrorBanner error={setActive.error} />}
 
       {reference.data === null ? (
-        <p className="text-text-subtle">Loading contacts, income accounts and tax rates…</p>
+        <p className="text-text-subtle">Loading customers, income accounts and tax rates…</p>
       ) : (
         <TemplateList
           templates={templates}
           reference={reference.data}
           loading={list.isPending}
-          emptyMessage={
-            filter === 'active'
-              ? 'No active recurring invoices. A new one starts active — pausing or retiring it is ' +
-                'always available afterwards.'
-              : 'No recurring invoices yet.'
+          stoppedIds={stoppedIds}
+          empty={
+            filter === 'active' ? (
+              <EmptyState
+                title="No active recurring invoices"
+                body="Set up an invoice that is created for you on a schedule. You can pause it any time."
+                action={
+                  <Button variant="primary" onClick={openNew}>
+                    New recurring invoice
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState title="No recurring invoices yet" />
+            )
           }
           togglePendingId={togglePendingId}
           onEdit={(template) => {
@@ -142,7 +164,14 @@ export function RecurringInvoicesScreen(): ReactElement {
                   `${template.isActive ? 'pause' : 'resume'}:${template.id}`,
                 ),
               },
-              { onSettled: () => setTogglePendingId(null) },
+              {
+                onSuccess: () => {
+                  toast.success(
+                    template.isActive ? 'Recurring invoice paused' : 'Recurring invoice resumed',
+                  );
+                },
+                onSettled: () => setTogglePendingId(null),
+              },
             );
           }}
           onDeactivate={(template) => {
@@ -154,12 +183,12 @@ export function RecurringInvoicesScreen(): ReactElement {
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}
@@ -180,6 +209,9 @@ export function RecurringInvoicesScreen(): ReactElement {
         template={deactivating}
         onOpenChange={(open) => {
           if (!open) setDeactivating(null);
+        }}
+        onStopped={(templateId) => {
+          setStoppedIds((current) => new Set(current).add(templateId));
         }}
       />
     </div>

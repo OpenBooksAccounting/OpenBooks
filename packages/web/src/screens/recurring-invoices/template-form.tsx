@@ -15,6 +15,7 @@ import {
   ResponsiveTable,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import { ContactFormDialog } from '../contacts/contact-form';
@@ -125,6 +126,7 @@ function TemplateFormContent({
   const create = useCreateTemplate();
   const update = useUpdateTemplate();
   const intentKey = useIntentKey();
+  const toast = useToast();
 
   const pending = create.isPending || update.isPending;
   const error: unknown = create.error ?? update.error;
@@ -185,7 +187,12 @@ function TemplateFormContent({
       const body = toCreateRequest(state);
       create.mutate(
         { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
-        { onSuccess: onDone },
+        {
+          onSuccess: () => {
+            toast.success('Recurring invoice created');
+            onDone();
+          },
+        },
       );
       return;
     }
@@ -197,7 +204,12 @@ function TemplateFormContent({
         patch,
         idempotencyKey: intentKey(`update:${template.id}:${JSON.stringify(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success('Recurring invoice saved');
+          onDone();
+        },
+      },
     );
   }
 
@@ -212,15 +224,20 @@ function TemplateFormContent({
   return (
     <DialogContent
       title={template === null ? 'New recurring invoice' : 'Edit recurring invoice'}
-      description="A customer, a schedule, and how to raise the invoice each cycle."
-      className="max-w-3xl"
+      description="Pick a customer, a schedule and the lines to bill each time."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={pending || !complete}>
-            {pending ? 'Saving…' : template === null ? 'Create' : 'Save'}
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            loading={pending}
+            disabled={!complete}
+          >
+            {template === null ? 'Create' : 'Save'}
           </Button>
         </>
       }
@@ -237,7 +254,7 @@ function TemplateFormContent({
         {error !== undefined && error !== null && <ErrorBanner error={error} />}
 
         <div className="flex flex-wrap gap-4">
-          <Field className="min-w-64 flex-1" error={fieldErrors['contactId']}>
+          <Field className="min-w-64 flex-1" required error={fieldErrors['contactId']}>
             <FieldLabel>Customer</FieldLabel>
             <Combobox
               options={contactOptions}
@@ -258,8 +275,9 @@ function TemplateFormContent({
 
           <Field
             className="min-w-64 flex-1"
+            required
             error={fieldErrors['name']}
-            hint="What an operator picks this template out by, not a line."
+            hint="Just for you. Your customer never sees it."
           >
             <FieldLabel>Name</FieldLabel>
             <TextInput
@@ -274,7 +292,7 @@ function TemplateFormContent({
         </div>
 
         <Field hint={MATERIALIZATION_MODE_EXPLANATIONS[state.materializationMode]}>
-          <FieldLabel>Each cycle</FieldLabel>
+          <FieldLabel>Each time it runs</FieldLabel>
           <Select
             options={MATERIALIZATION_MODE_OPTIONS}
             value={state.materializationMode}
@@ -300,8 +318,9 @@ function TemplateFormContent({
 
           <Field
             className="w-32"
+            required
             error={fieldErrors['intervalCount']}
-            hint="How many frequency units between cycles."
+            hint="Weeks, months or years between invoices."
           >
             <FieldLabel>Every</FieldLabel>
             <TextInput
@@ -321,7 +340,12 @@ function TemplateFormContent({
 
         <div className="flex flex-wrap gap-4">
           {template === null && (
-            <Field className="w-44" error={fieldErrors['startDate']} hint="The first run date.">
+            <Field
+              className="w-44"
+              required
+              error={fieldErrors['startDate']}
+              hint="The day the first invoice is created."
+            >
               <FieldLabel>Start date</FieldLabel>
               <TextInput
                 type="date"
@@ -337,7 +361,7 @@ function TemplateFormContent({
           <Field
             className="w-44"
             error={fieldErrors['endDate']}
-            hint="Optional. Leave blank for open-ended."
+            hint="Leave blank to repeat until you stop it."
           >
             <FieldLabel>End date</FieldLabel>
             <TextInput
@@ -353,7 +377,7 @@ function TemplateFormContent({
           <Field
             className="w-32"
             error={fieldErrors['dueDays']}
-            hint="dueDate = issueDate + this, each cycle."
+            hint="Payment is due this many days after each invoice date."
           >
             <FieldLabel>Due days</FieldLabel>
             <TextInput
@@ -381,7 +405,7 @@ function TemplateFormContent({
           />
         </Field>
 
-        <Field error={fieldErrors['memo']} hint="Optional.">
+        <Field error={fieldErrors['memo']}>
           <FieldLabel>Memo</FieldLabel>
           <TextInput
             value={state.memo}
@@ -396,7 +420,7 @@ function TemplateFormContent({
           <table className="w-full border-collapse">
             <caption className="sr-only">Template lines</caption>
             <thead>
-              <tr className="text-left text-xs text-text-subtle">
+              <tr className="text-left text-sm text-text-muted">
                 <th scope="col" className="p-1 font-medium">
                   Description
                 </th>
@@ -449,10 +473,10 @@ function TemplateFormContent({
             Add line
           </Button>
           {state.lines.length === 0 ? (
-            <span className="text-xs text-text-subtle">At least one line is required.</span>
+            <span className="text-sm text-text-subtle">Add at least one line.</span>
           ) : (
             !linesComplete && (
-              <span className="text-xs text-text-subtle">
+              <span className="text-sm text-text-subtle">
                 Every line needs a quantity, a unit price and an income account.
               </span>
             )
