@@ -4,25 +4,30 @@ import { useMemo, useState } from 'react';
 
 import { newIdempotencyKey, presentApiError } from '../../api';
 import {
+  ActionMenu,
   Button,
   Combobox,
-  Dialog,
-  DialogContent,
+  ConfirmDialog,
+  ErrorBanner,
   Field,
   FieldLabel,
   ResponsiveTable,
   Select,
   TextInput,
+  formatMoney,
+  useToast,
 } from '../../components';
 import type { ComboboxOption, SelectOption } from '../../components';
 import { useDimensionAxes } from '../../dimensions';
+import { todayLocal } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
 import { ContactFormDialog } from '../contacts/contact-form';
 import { CatalogItemDialog } from '../settings/catalog-item-dialog';
 import { useCatalogItemChoices } from '../settings/catalog-queries';
-import { DocumentHeader } from './document-header';
+import { SalesDocumentHeader } from './document-header';
 import {
   blankLine,
+  estimateTotals,
   patchFromState,
   stateAfterSave,
   stateFromDocument,
@@ -41,12 +46,7 @@ import type {
 } from './queries';
 import { Refusal, preconditionToken } from './refusal';
 import { TotalsPanel } from './totals';
-import {
-  TAX_MODE_EXPLANATIONS,
-  TAX_MODE_LABELS,
-  lifecycleSummary,
-  vocabularyFor,
-} from './vocabulary';
+import { TAX_MODE_EXPLANATIONS, TAX_MODE_LABELS, vocabularyFor } from './vocabulary';
 
 /**
  * The draft editor, and the button that ends the draft (OB-068; ROADMAP D-35, D-38).
@@ -72,20 +72,22 @@ import {
  * flushed and then the approval is sent. Two writes, two keys, minted differently and for
  * stated reasons: the save's fingerprint is the patch, the approval's is the document id.
  *
- * ## Nothing here computes tax
+ * ## Tax is the server's; the live total is an estimate
  *
  * `taxMode` decides what `unitAmount` *means* (D-35), so changing it reprices the whole
  * document rather than converting the prices already typed — confirmed rather than done
- * silently, because the totals move and nothing the user typed changed. The repricing is
- * the server's, on save; this file sends inputs and reads figures back.
+ * silently, because the totals move and nothing the user typed changed. The authoritative
+ * repricing is the server's, on save. Between saves the totals shown are an estimate from
+ * `estimateTotals`, which calls the server's own `computeDocument` so the two cannot differ
+ * at the cent (W-6); a save replaces the estimate with the response's figures.
  *
  * ## Presentation
  *
- * One `actions` node (Discard / Save / Approve) is built once and handed to the shared
- * `DocumentHeader`, so a control is never rendered — and never wired — twice. Below the
- * `md` breakpoint (D-120/D-123) the form and the lines render as stacked fields and
- * `LineCard`s instead of a card-plus-table, and a second, reduced action pair repeats in a
- * sticky footer for reach; neither swap touches a mutation, a dialog or a key.
+ * One `actions` node (Save draft / Approve / a More menu holding Discard) is built once and
+ * handed to the shared header, so a control is never rendered — and never wired — twice; on
+ * a phone the header frame moves it into its bottom bar. Below the `md` breakpoint
+ * (D-120/D-123) the form and the lines render as stacked fields and `LineCard`s instead of a
+ * card-plus-table; neither swap touches a mutation, a dialog or a key.
  */
 export interface DocumentEditorProps {
   readonly document: SalesDocument;
@@ -118,13 +120,16 @@ export function DocumentEditor({
   const documentApi = apiFor(kind);
   const words = vocabularyFor(kind);
   const isCompact = useIsCompact();
-  const asOf = new Date().toISOString().slice(0, 10);
+  const asOf = todayLocal();
+  const toast = useToast();
 
   const [state, setState] = useState<EditorState>(() => stateFromDocument(document));
   const [saved, setSaved] = useState<SalesDocument>(document);
   const [dirty, setDirty] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [confirming, setConfirming] = useState<'approve' | 'discard' | null>(null);
+  /** Set when Approve is pressed with unfinished lines; shown only while any remain. */
+  const [unfinishedNotice, setUnfinishedNotice] = useState(false);
   const [repricing, setRepricing] = useState<TaxMode | null>(null);
   const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
   /**
@@ -160,16 +165,19 @@ export function DocumentEditor({
     [reference.contacts, state.contactId],
   );
 
-  const accountOptions = useMemo<ComboboxOption[]>(
-    () =>
-      reference.accounts.map((account) => ({
-        value: account.id,
-        label: account.name,
-        detail: account.code,
-        disabled: !account.isActive,
-      })),
-    [reference.accounts],
-  );
+  // Income accounts first (W-7): a sale posts to revenue, so the chart's liabilities and
+  // expenses should not be what a customer line offers at the top. The order inside each
+  // group is the chart's own; nothing is hidden, since a line may legitimately post elsewhere.
+  const accountOptions = useMemo<ComboboxOption[]>(() => {
+    const income = reference.accounts.filter((account) => account.type === 'revenue');
+    const other = reference.accounts.filter((account) => account.type !== 'revenue');
+    return [...income, ...other].map((account) => ({
+      value: account.id,
+      label: account.name,
+      detail: account.type === 'revenue' ? `${account.code} · Income` : account.code,
+      disabled: !account.isActive,
+    }));
+  }, [reference.accounts]);
 
   const taxRateOptions = useMemo<ComboboxOption[]>(
     () => [
@@ -205,10 +213,30 @@ export function DocumentEditor({
 
   const unsavedLines = unsavedLineCount(state);
   const busy = save.isPending || approve.isPending || discard.isPending;
+  const estimate = useMemo(
+    () => (dirty ? estimateTotals(state, reference.taxRatesById) : null),
+    [dirty, state, reference.taxRatesById],
+  );
+  const customerName =
+    state.contactId === null
+      ? null
+      : (reference.contactsById.get(state.contactId)?.displayName ?? null);
+  /** The amount the approve prompt names: the live estimate while edits are unsaved. */
+  const approvalTotal = formatMoney(estimate?.totals.gross ?? saved.totals.gross);
 
   const presented = failure === null ? null : presentApiError(failure);
   const fieldErrors = presented?.fieldErrors ?? {};
   const token = preconditionToken(failure);
+  /** Only keys this form renders count: a banner may say "highlighted" only if one is (W-8). */
+  const hasFieldErrors = Object.keys(fieldErrors).some(
+    (key) =>
+      key === 'contactId' ||
+      key === 'issueDate' ||
+      key === 'dueDate' ||
+      key === 'reference' ||
+      key === 'memo' ||
+      key.startsWith('lines.'),
+  );
 
   function edit(next: EditorState): void {
     setState(next);
@@ -270,19 +298,29 @@ export function DocumentEditor({
     setFailure(null);
     try {
       await persist();
+      toast.success('Draft saved');
     } catch (error) {
       setFailure(error);
     }
   }
 
+  /** Pressing Approve: unfinished lines are named on the page instead of opening a prompt
+   * the user could only cancel; otherwise the confirmation opens. */
+  function requestApprove(): void {
+    if (unsavedLines > 0) {
+      setUnfinishedNotice(true);
+      return;
+    }
+    setConfirming('approve');
+  }
+
   async function handleApprove(): Promise<void> {
     // An incomplete row is never sent (`completeLines`), so approving now would post the
     // server's copy without it — and an approved document can no longer be edited (D-38).
-    // That is the W-1 data loss again by another door; the dialog already disables the
-    // button, and this guards any other caller.
+    // That is the W-1 data loss again by another door; `requestApprove` keeps the prompt
+    // from opening, and this guards any other caller.
     if (unsavedLines > 0) return;
     setFailure(null);
-    setConfirming(null);
     try {
       if (dirty) await persist();
       const approved = await approve.mutateAsync({
@@ -293,60 +331,72 @@ export function DocumentEditor({
       releaseIdempotencyKey(APPROVE_DOCUMENT, document.id);
       queryClient.setQueryData(salesKeys.document(kind, document.id), approved);
       void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
+      toast.success(`${words.singular} approved`);
       // A fresh invoice opens straight into Send, because raising one that is never sent
-      // is the common slip this button exists to prevent; a credit note has no send step.
+      // is the common slip; a credit note has no send step.
       onApproved(approved, { openSend: kind === 'invoice' });
     } catch (error) {
       // The document is untouched: a refused approval rolls back the whole transaction,
       // so it is still a draft, still holds no number, and Approve is still the next
-      // thing to press — with the key it already had.
-      setFailure(error);
+      // thing to press — with the key it already had. The control-account refusal has a
+      // fix on this page (Settings), so it closes the prompt and shows that; anything
+      // else stays inside the prompt (DS-F4).
+      const refused = preconditionToken(error);
+      if (
+        refused === 'receivable_control_account_not_set' ||
+        refused === 'receivable_control_account_unusable'
+      ) {
+        setFailure(error);
+        return;
+      }
+      throw error;
     }
   }
 
   async function handleDiscard(): Promise<void> {
     setFailure(null);
-    setConfirming(null);
-    try {
-      await discard.mutateAsync({ idempotencyKey: newIdempotencyKey() });
-      releaseIdempotencyKey(APPROVE_DOCUMENT, document.id);
-      queryClient.removeQueries({ queryKey: salesKeys.document(kind, document.id) });
-      void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
-      onDiscarded();
-    } catch (error) {
-      setFailure(error);
-    }
+    await discard.mutateAsync({ idempotencyKey: newIdempotencyKey() });
+    releaseIdempotencyKey(APPROVE_DOCUMENT, document.id);
+    queryClient.removeQueries({ queryKey: salesKeys.document(kind, document.id) });
+    void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
+    toast.success('Draft discarded');
+    onDiscarded();
   }
 
   const saveLabel = isCompact ? 'Save as draft' : 'Save draft';
-  /** Credit notes have no send step (D-39: nothing about one is delivered like an invoice). */
-  const primaryLabel =
-    kind === 'credit_note' ? 'Approve' : isCompact ? 'Save and send' : 'Approve & Send';
 
   /**
-   * Built once and handed to `DocumentHeader`, so the header's actions and the compact
-   * footer's cannot drift on a handler even though the footer shows a smaller subset.
+   * Built once and handed to the header, so the toolbar and the phone's bottom bar cannot
+   * drift on a handler. Approve is the one primary (DS-A2); Discard is in the More menu
+   * (DS-A3) and still asks first.
+   *
+   * It says "Approve", not "Approve & Send": it only approves. For an invoice the Send
+   * dialog opens next (`onApproved`), but sending is its own step the user can cancel.
+   * Carrying one key per document (`intent-keys.ts`) means neither a double click nor a
+   * retry after a refusal can allocate two numbers or post two journals.
    */
   const actions = (
     <>
-      <Button variant="danger" disabled={busy} onClick={() => setConfirming('discard')}>
-        Discard
-      </Button>
+      <ActionMenu
+        items={[
+          {
+            label: 'Discard draft',
+            tone: 'danger',
+            onSelect: () => setConfirming('discard'),
+          },
+        ]}
+      />
       <Button
-        disabled={busy || !dirty}
+        loading={save.isPending}
+        disabled={!dirty}
         onClick={() => {
           void handleSave();
         }}
       >
-        {save.isPending ? 'Saving…' : saveLabel}
+        {saveLabel}
       </Button>
-      {/**
-       * Disabled while any write is in flight, and carrying one key per document
-       * besides (`intent-keys.ts`), so neither a double click nor a retry after a
-       * refusal can allocate two numbers or post two journals.
-       */}
-      <Button variant="primary" disabled={busy} onClick={() => setConfirming('approve')}>
-        {approve.isPending ? 'Approving…' : primaryLabel}
+      <Button variant="primary" onClick={requestApprove}>
+        Approve
       </Button>
     </>
   );
@@ -355,7 +405,7 @@ export function DocumentEditor({
     <Field className="w-full" error={fieldErrors['memo']}>
       <FieldLabel>Notes / Terms</FieldLabel>
       <textarea
-        className="min-h-24 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
+        className="min-h-24 w-full resize-y rounded-md border border-control bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
         aria-label="Notes / Terms"
         value={state.memo}
         disabled={busy}
@@ -367,10 +417,11 @@ export function DocumentEditor({
   );
 
   return (
-    <section className="flex flex-col gap-4 pb-24 md:pb-6" aria-label={`${words.singular} draft`}>
-      <DocumentHeader
+    <section className="flex flex-col gap-4 md:pb-6" aria-label={`${words.singular} draft`}>
+      <SalesDocumentHeader
         kind={kind}
         document={saved}
+        customerName={customerName}
         asOf={asOf}
         actions={actions}
         onNavigateList={onBack}
@@ -378,27 +429,37 @@ export function DocumentEditor({
 
       <p className="text-sm text-text-muted">
         {dirty
-          ? 'Unsaved changes'
+          ? 'Unsaved changes.'
           : unsavedLines > 0
             ? `Saved. ${String(unsavedLines)} ${unsavedLines === 1 ? "line isn't" : "lines aren't"} saved yet: add a description, price and account.`
-            : 'All changes saved'}{' '}
-        — {lifecycleSummary('draft', kind, words.outstandingLabel)}
+            : 'All changes saved.'}{' '}
+        Nothing is posted or numbered until you approve it.
       </p>
 
-      {presented !== null && (
+      {unfinishedNotice && unsavedLines > 0 && (
+        <p role="alert" className="text-sm text-danger-text">
+          {unsavedLines === 1 ? '1 line is' : `${String(unsavedLines)} lines are`} not finished.
+          Give {unsavedLines === 1 ? 'it' : 'each'} a description, price and account, or remove{' '}
+          {unsavedLines === 1 ? 'it' : 'them'}, before approving.
+        </p>
+      )}
+
+      {presented !== null && presented.code === 'validation_failed' && hasFieldErrors && (
+        <ErrorBanner error={failure} fieldsHighlighted />
+      )}
+
+      {presented !== null && !(presented.code === 'validation_failed' && hasFieldErrors) && (
         <Refusal error={failure}>
           {token === 'receivable_control_account_not_set' ||
           token === 'receivable_control_account_unusable' ? (
             <p className="text-sm text-text-muted">
-              Approving posts a journal against the organization’s receivables control account, and
-              this organization has not nominated a usable one. Set it in Settings, then approve
-              again — nothing about this draft was changed.
+              This organization has no usable receivables account set, so invoices can’t be approved
+              yet. Choose one in Settings, then approve again. Nothing about this draft was changed.
             </p>
           ) : token === 'document_approved' ? (
             <p className="text-sm text-text-muted">
-              This {words.singular.toLowerCase()} has been approved since this form was opened, so
-              it can no longer be edited. Reload it to see what it now is; the correction after
-              approval is a credit note or a void.
+              This {words.singular.toLowerCase()} was approved after you opened this page, so it
+              can’t be edited. Reload to see it. To change it now, issue a credit note or void it.
             </p>
           ) : undefined}
         </Refusal>
@@ -407,7 +468,7 @@ export function DocumentEditor({
       {isCompact ? (
         <>
           <div className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4">
-            <Field error={fieldErrors['contactId']}>
+            <Field required error={fieldErrors['contactId']}>
               <FieldLabel>Customer</FieldLabel>
               <Combobox
                 options={contactOptions}
@@ -418,7 +479,7 @@ export function DocumentEditor({
                   edit({ ...state, contactId: value });
                 }}
                 onCreate={{
-                  label: (q) => (q.trim() === '' ? 'New customer' : `Create "${q.trim()}"`),
+                  label: (q) => (q.trim() === '' ? 'New customer' : `New customer “${q.trim()}”`),
                   onSelect: (q) => {
                     setNewCustomerName(q.trim());
                   },
@@ -427,7 +488,7 @@ export function DocumentEditor({
             </Field>
 
             <div className="flex gap-3">
-              <Field className="flex-1" error={fieldErrors['issueDate']}>
+              <Field required className="flex-1" error={fieldErrors['issueDate']}>
                 <FieldLabel>Issue date</FieldLabel>
                 <TextInput
                   type="date"
@@ -443,7 +504,7 @@ export function DocumentEditor({
                 <Field
                   className="flex-1"
                   error={fieldErrors['dueDate']}
-                  hint="Aging measures from here, not from the issue date."
+                  hint="Late payments are counted from this date."
                 >
                   <FieldLabel>Due date</FieldLabel>
                   <TextInput
@@ -500,6 +561,7 @@ export function DocumentEditor({
                 catalogItems={catalogItems.data ?? []}
                 fieldErrors={fieldErrors}
                 stale={dirty}
+                estimate={estimate?.lines.get(line.key) ?? null}
                 disabled={busy}
                 axes={axes}
                 axesLoading={axesLoading}
@@ -536,31 +598,13 @@ export function DocumentEditor({
             reference={reference}
             outstandingLabel={words.outstandingLabel}
             stale={dirty}
+            estimate={estimate}
           />
-
-          {/**
-           * The header's actions repeat here, reduced to the pair a thumb needs at the
-           * bottom of a phone (D-120 compact tier) — the same handlers and labels as
-           * `actions`, not a second implementation of either.
-           */}
-          <div className="no-print fixed inset-x-0 bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface p-3">
-            <Button
-              disabled={busy || !dirty}
-              onClick={() => {
-                void handleSave();
-              }}
-            >
-              {save.isPending ? 'Saving…' : saveLabel}
-            </Button>
-            <Button variant="primary" disabled={busy} onClick={() => setConfirming('approve')}>
-              {approve.isPending ? 'Approving…' : primaryLabel}
-            </Button>
-          </div>
         </>
       ) : (
         <>
           <div className="flex flex-wrap gap-4 rounded-lg border border-border bg-surface p-4">
-            <Field className="min-w-64 flex-1" error={fieldErrors['contactId']}>
+            <Field required className="min-w-64 flex-1" error={fieldErrors['contactId']}>
               <FieldLabel>Customer</FieldLabel>
               <Combobox
                 options={contactOptions}
@@ -571,7 +615,7 @@ export function DocumentEditor({
                   edit({ ...state, contactId: value });
                 }}
                 onCreate={{
-                  label: (q) => (q.trim() === '' ? 'New customer' : `Create "${q.trim()}"`),
+                  label: (q) => (q.trim() === '' ? 'New customer' : `New customer “${q.trim()}”`),
                   onSelect: (q) => {
                     setNewCustomerName(q.trim());
                   },
@@ -579,7 +623,7 @@ export function DocumentEditor({
               />
             </Field>
 
-            <Field className="w-44" error={fieldErrors['issueDate']}>
+            <Field required className="w-44" error={fieldErrors['issueDate']}>
               <FieldLabel>Issue date</FieldLabel>
               <TextInput
                 type="date"
@@ -598,7 +642,7 @@ export function DocumentEditor({
               <Field
                 className="w-44"
                 error={fieldErrors['dueDate']}
-                hint="Aging measures from here, not from the issue date."
+                hint="Late payments are counted from this date."
               >
                 <FieldLabel>Due date</FieldLabel>
                 <TextInput
@@ -624,7 +668,7 @@ export function DocumentEditor({
             </Field>
           </div>
 
-          <Field className="max-w-md" hint={TAX_MODE_EXPLANATIONS[state.taxMode]}>
+          <Field className="max-w-form" hint={TAX_MODE_EXPLANATIONS[state.taxMode]}>
             <FieldLabel>Tax on prices</FieldLabel>
             <Select
               options={TAX_MODE_OPTIONS}
@@ -640,7 +684,7 @@ export function DocumentEditor({
             <table className="w-full border-collapse">
               <caption className="sr-only">{words.singular} lines</caption>
               <thead>
-                <tr className="text-left text-xs text-text-subtle">
+                <tr className="text-left text-sm text-text-muted">
                   <th scope="col" className="p-1 font-medium">
                     Description
                   </th>
@@ -683,6 +727,7 @@ export function DocumentEditor({
                     catalogItems={catalogItems.data ?? []}
                     fieldErrors={fieldErrors}
                     stale={dirty}
+                    estimate={estimate?.lines.get(line.key) ?? null}
                     disabled={busy}
                     axes={axes}
                     axesLoading={axesLoading}
@@ -722,121 +767,57 @@ export function DocumentEditor({
               reference={reference}
               outstandingLabel={words.outstandingLabel}
               stale={dirty}
+              estimate={estimate}
             />
           </div>
         </>
       )}
 
-      <Dialog
+      {/* Approving is the one step that cannot be undone (D-38), so it is confirmed in a
+          sentence that names the amount; a refusal stays inside the prompt (DS-F4). */}
+      <ConfirmDialog
         open={confirming === 'approve'}
         onOpenChange={(next) => {
           if (!next) setConfirming(null);
         }}
-      >
-        <DialogContent
-          title={`Approve this ${words.singular.toLowerCase()}?`}
-          description={
-            'Approving posts its journal to the ledger and allocates its number. This is the one ' +
-            'step that cannot be undone.'
-          }
-          footer={
-            <>
-              <Button onClick={() => setConfirming(null)}>Keep editing</Button>
-              <Button
-                variant="primary"
-                disabled={unsavedLines > 0}
-                onClick={() => {
-                  void handleApprove();
-                }}
-              >
-                Approve
-              </Button>
-            </>
-          }
-        >
-          {unsavedLines > 0 && (
-            <p role="alert" className="text-sm text-danger-text">
-              {unsavedLines === 1 ? '1 line is' : `${String(unsavedLines)} lines are`} not finished.
-              Give {unsavedLines === 1 ? 'it' : 'each'} a description, price and account, or remove{' '}
-              {unsavedLines === 1 ? 'it' : 'them'}, before approving.
-            </p>
-          )}
-          <p className="text-sm text-text-muted">
-            After this it can no longer be edited or discarded. The corrections available are a{' '}
-            {kind === 'invoice' ? 'credit note or a void' : 'void'} — both of which leave this
-            document, its number and its journal visible, because nothing here is ever deleted.
-          </p>
-        </DialogContent>
-      </Dialog>
+        title={`Approve ${words.singular.toLowerCase()} for ${approvalTotal}?`}
+        confirmLabel="Approve"
+        onConfirm={handleApprove}
+        consequence={
+          kind === 'invoice'
+            ? 'It gets the next invoice number and can’t be edited afterwards. To change it later, issue a credit note or void it.'
+            : 'It gets the next credit note number and can’t be edited afterwards. To change it later, void it.'
+        }
+      />
 
-      <Dialog
+      <ConfirmDialog
         open={confirming === 'discard'}
         onOpenChange={(next) => {
           if (!next) setConfirming(null);
         }}
-      >
-        <DialogContent
-          title={`Discard this ${words.singular.toLowerCase()}?`}
-          description="The draft and its lines are deleted."
-          footer={
-            <>
-              <Button onClick={() => setConfirming(null)}>Keep editing</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  void handleDiscard();
-                }}
-              >
-                Discard
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            Nothing in the ledger changes, because nothing about this draft ever reached it — and no
-            number is freed, because none was allocated. That is why a draft can be deleted outright
-            while an approved document can only be voided.
-          </p>
-        </DialogContent>
-      </Dialog>
+        tone="danger"
+        title={`Discard this ${words.singular.toLowerCase()} draft?`}
+        confirmLabel="Discard draft"
+        onConfirm={handleDiscard}
+        consequence={`The draft for ${approvalTotal}${customerName === null ? '' : ` to ${customerName}`} and its lines are deleted. Nothing was posted, so your books don’t change.`}
+      />
 
-      <Dialog
+      <ConfirmDialog
         open={repricing !== null}
         onOpenChange={(next) => {
           if (!next) setRepricing(null);
         }}
-      >
-        <DialogContent
-          title="Reprice this document?"
-          description={
-            repricing === null
-              ? ''
-              : `Switching to “${TAX_MODE_LABELS[repricing]}” changes what every unit price on ` +
-                'this document means.'
-          }
-          footer={
-            <>
-              <Button onClick={() => setRepricing(null)}>Cancel</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (repricing !== null) edit({ ...state, taxMode: repricing });
-                  setRepricing(null);
-                }}
-              >
-                Reprice
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            {repricing === null ? '' : TAX_MODE_EXPLANATIONS[repricing]} The prices you typed are
-            not converted — they are read the other way, so the totals will move even though nothing
-            you entered has changed. The new figures are computed by the server when the draft is
-            saved.
-          </p>
-        </DialogContent>
-      </Dialog>
+        title="Reprice this document?"
+        confirmLabel="Reprice"
+        onConfirm={() => {
+          if (repricing !== null) edit({ ...state, taxMode: repricing });
+        }}
+        consequence={
+          repricing === null
+            ? ''
+            : `Switching to “${TAX_MODE_LABELS[repricing]}” changes what every unit price means. ${TAX_MODE_EXPLANATIONS[repricing]} The prices you typed stay as they are, so the totals will change.`
+        }
+      />
 
       {/* Inline customer creation: seeded with the typed name and pre-marked a customer, and
           on success the contacts list is refetched (this screen's own query key) and the new

@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 
 import { Button, ResponsiveTable, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
 import type { Allocation, DocumentSettlement, SalesDocumentKind } from './queries';
 import { vocabularyFor } from './vocabulary';
@@ -82,7 +83,7 @@ export function PaymentHistory({
           <table className="w-full border-collapse">
             <caption className="sr-only">Amounts applied</caption>
             <thead>
-              <tr className="text-left text-xs text-text-subtle">
+              <tr className="text-left text-sm text-text-muted">
                 <th scope="col" className="p-2 font-medium">
                   Applied
                 </th>
@@ -97,7 +98,7 @@ export function PaymentHistory({
                 </th>
                 {showUnapply && (
                   <th scope="col" className="p-2 font-medium">
-                    <span className="sr-only">Un-apply</span>
+                    <span className="sr-only">Remove from invoice</span>
                   </th>
                 )}
               </tr>
@@ -106,10 +107,12 @@ export function PaymentHistory({
               {allocations.map((allocation) => (
                 <tr key={allocation.id} className="border-t border-border">
                   <td className="p-2 text-sm text-text">{labelFor(allocation.sourceType)}</td>
-                  <td className="p-2 font-mono text-sm text-text-muted">
+                  <td className="p-2 text-sm tabular-nums text-text-muted">
                     {referenceFor(allocation)}
                   </td>
-                  <td className="p-2 font-mono text-sm text-text-muted">{allocation.date}</td>
+                  <td className="p-2 text-sm tabular-nums text-text-muted">
+                    {formatDate(allocation.date)}
+                  </td>
                   <td className="p-2 text-right font-mono text-sm tabular-nums text-success-text">
                     +{formatMoney(allocation.amount)}
                   </td>
@@ -123,7 +126,7 @@ export function PaymentHistory({
                           onUnapply(allocation);
                         }}
                       >
-                        Un-apply
+                        Remove from invoice
                       </Button>
                     </td>
                   )}
@@ -153,7 +156,7 @@ function SummaryFigure({
 }): ReactElement {
   return (
     <div>
-      <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">{label}</p>
+      <p className="text-sm font-medium text-text-muted">{label}</p>
       <p className={cx('mt-0.5 font-mono text-base font-semibold tabular-nums', TONE[tone])}>
         {formatMoney(value)}
       </p>
@@ -174,8 +177,8 @@ function AllocationCard({
     <li className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
       <div className="min-w-0">
         <p className="truncate text-sm text-text">{labelFor(allocation.sourceType)}</p>
-        <p className="truncate font-mono text-xs text-text-subtle">
-          {referenceFor(allocation)} · {allocation.date}
+        <p className="truncate text-sm tabular-nums text-text-muted">
+          {referenceFor(allocation)} · {formatDate(allocation.date)}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -191,7 +194,7 @@ function AllocationCard({
               onUnapply(allocation);
             }}
           >
-            Un-apply
+            Remove from invoice
           </Button>
         )}
       </div>

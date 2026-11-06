@@ -3,7 +3,8 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { newIdempotencyKey } from '../../api';
-import { Button, Dialog, DialogContent, MoneyInput, formatMoney } from '../../components';
+import { Button, Dialog, DialogContent, MoneyInput, formatMoney, useToast } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { Refusal } from './refusal';
 import { allocateCreditNote, useOpenInvoices } from './queries';
 import type { CreditNote, InvoiceSummary } from './queries';
@@ -50,6 +51,7 @@ export function AllocateDialog({
   onOpenChange,
   onApplied,
 }: AllocateDialogProps): ReactElement {
+  const toast = useToast();
   const invoices = useOpenInvoices(open ? creditNote.contactId : null);
   const [amounts, setAmounts] = useState<Readonly<Record<string, string | null>>>({});
   const [failure, setFailure] = useState<unknown>(null);
@@ -86,6 +88,7 @@ export function AllocateDialog({
         idempotencyKey: newIdempotencyKey(),
       });
       setAmounts({});
+      toast.success('Credit applied');
       onApplied();
       onOpenChange(false);
     } catch (error) {
@@ -108,9 +111,7 @@ export function AllocateDialog({
         title="Apply this credit to invoices"
         description={
           `${formatMoney(creditNote.settlement.outstanding)} of this credit note is still ` +
-          'available. Applying it reduces what those invoices leave outstanding; it posts no ' +
-          'journal, because the credit note already put the money into the ledger when it was ' +
-          'approved.'
+          'available. Applying it lowers what the invoices you pick still owe.'
         }
         footer={
           <>
@@ -123,12 +124,13 @@ export function AllocateDialog({
             </Button>
             <Button
               variant="primary"
-              disabled={chosen.length === 0 || apply.isPending}
+              loading={apply.isPending}
+              disabled={chosen.length === 0}
               onClick={() => {
                 void handleApply();
               }}
             >
-              {apply.isPending ? 'Applying…' : 'Apply credit'}
+              Apply credit
             </Button>
           </>
         }
@@ -139,12 +141,11 @@ export function AllocateDialog({
           {invoices.error != null && <Refusal error={invoices.error} />}
 
           {invoices.isPending ? (
-            <p className="text-sm text-text-subtle">Loading this customer’s open invoices…</p>
+            <p className="text-sm text-text-muted">Loading this customer’s open invoices…</p>
           ) : invoices.invoices.length === 0 ? (
             <p className="text-sm text-text-muted">
-              This customer has no approved invoices with anything outstanding. A credit note can
-              only be applied to an invoice of the same contact that is in the ledger — a draft is
-              not.
+              This customer has no approved invoices with a balance. A credit note can only be
+              applied to an approved invoice for the same customer.
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -183,9 +184,9 @@ function InvoiceRow({
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-2">
       <div className="min-w-0 flex-1">
-        <p className="font-mono text-sm text-text">{label}</p>
-        <p className="text-xs text-text-subtle">
-          Due {invoice.dueDate} · {formatMoney(invoice.settlement.outstanding)} outstanding
+        <p className="text-sm text-text">{label}</p>
+        <p className="text-sm text-text-muted">
+          Due {formatDate(invoice.dueDate)} · {formatMoney(invoice.settlement.outstanding)} owed
         </p>
       </div>
       <div className="w-32">

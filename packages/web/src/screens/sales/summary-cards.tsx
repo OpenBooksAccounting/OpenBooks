@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement } from 'react';
 
 import { ErrorBanner, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
@@ -38,7 +38,7 @@ export function InvoicesSummaryCards({
   const openInvoices =
     data === null
       ? ''
-      : `Across ${data.openCount} open ${data.openCount === 1 ? 'invoice' : 'invoices'}`;
+      : `Across ${String(data.openCount)} open ${data.openCount === 1 ? 'invoice' : 'invoices'}`;
 
   return (
     <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0">
@@ -91,7 +91,7 @@ function Card({
   readonly tone?: keyof typeof AMOUNT_TONE;
   readonly active: boolean;
   readonly onSelect: () => void;
-  readonly children: ReactNode;
+  readonly children: string | null;
 }): ReactElement {
   // `children` is null while the figure is loading — a pulsing bar stands in for the
   // amount so the row keeps its height rather than jumping when the numbers arrive.
@@ -99,13 +99,18 @@ function Card({
     <button
       type="button"
       aria-pressed={active}
+      // Named for what it does, not for its three stacked text lines: a screen reader hears
+      // "Total overdue: $1,125.00, filter the list" rather than the figures run together.
+      aria-label={
+        children === null ? `${label}, filter the list` : `${label}: ${children}, filter the list`
+      }
       onClick={onSelect}
       className={cx(
         'min-w-[14rem] shrink-0 rounded-lg border bg-surface p-4 text-left transition-colors hover:bg-surface-hover sm:min-w-0',
         active ? 'border-accent ring-1 ring-accent' : 'border-border',
       )}
     >
-      <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">{label}</p>
+      <p className="text-sm font-medium text-text-muted">{label}</p>
       {children === null ? (
         <div className="mt-2 h-7 w-28 animate-pulse rounded bg-surface-sunken" aria-hidden />
       ) : (
@@ -116,7 +121,7 @@ function Card({
       {subtext === '' ? (
         <div className="mt-2 h-4 w-20 animate-pulse rounded bg-surface-sunken" aria-hidden />
       ) : (
-        <p className="mt-1 text-sm text-text-subtle">{subtext}</p>
+        <p className="mt-1 text-sm text-text-muted">{subtext}</p>
       )}
     </button>
   );

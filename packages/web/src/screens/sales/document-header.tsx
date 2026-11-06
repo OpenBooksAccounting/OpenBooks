@@ -1,83 +1,115 @@
 import type { ReactElement, ReactNode } from 'react';
 
-import { Pill } from '../../components';
-import { isOverdue, statusPresentation } from './invoice-list';
+import { DocumentHeader as DocumentHeaderFrame, Pill, formatMoney } from '../../components';
+import { daysBetween, formatDate } from '../../lib/dates';
+import { dueDateOf } from './queries';
+import { isOverdue, listStatusOf, statusPresentation } from './invoice-list';
 import type { SalesDocument, SalesDocumentKind } from './queries';
 import { vocabularyFor } from './vocabulary';
 
 /**
- * The breadcrumb + title + status row shared by the read-only detail, the editor, and the
- * compact receipt view (`mobile-document-view.tsx`) — the AR mirror of
- * `purchases/document-editor.tsx`'s inline header block (~L564-617), pulled out because
- * three sales screens now render it rather than one.
+ * The invoice / credit-note header shared by the read-only detail and the editor (DS-P3):
+ * "Invoice 7 · Customer", ONE status pill, an issued/due line, the balance block, and the
+ * actions the caller chose for this state (DS-A2). The frame — layout, the compact bottom
+ * action bar — is `components/DocumentHeader`; this file only decides the words.
  *
- * `document` is nullable so the editor can pass it before the first save: a fresh draft has
- * no number yet, and `statusPresentation` needs a real document to read `status` and
- * `settlement` off of, so a null document falls back to a plain "Draft" pill rather than
- * calling that helper with nothing to give it.
+ * `document` is nullable for the same reason as before: a fresh draft has no number yet and
+ * `statusPresentation` needs a real document, so a null one falls back to a plain "Draft".
  */
-export interface DocumentHeaderProps {
+export interface SalesDocumentHeaderProps {
   readonly kind: SalesDocumentKind;
   readonly document: SalesDocument | null;
+  readonly customerName: string | null;
   readonly asOf: string;
   readonly actions: ReactNode;
   readonly onNavigateList: () => void;
 }
 
-export function DocumentHeader({
+/** `7` reads as "#7"; an org-chosen format such as `INV-0007` already says what it is. */
+export function numberLabel(documentNumber: string): string {
+  return /^\d+$/.test(documentNumber) ? `#${documentNumber}` : documentNumber;
+}
+
+export function SalesDocumentHeader({
   kind,
   document,
+  customerName,
   asOf,
   actions,
   onNavigateList,
-}: DocumentHeaderProps): ReactElement {
+}: SalesDocumentHeaderProps): ReactElement {
   const vocabulary = vocabularyFor(kind);
-  const title =
+  const base =
     document?.documentNumber != null
-      ? `#${document.documentNumber}`
+      ? `${vocabulary.singular} ${numberLabel(document.documentNumber)}`
       : `New ${vocabulary.singular.toLowerCase()}`;
-  const presentation = document
-    ? statusPresentation(document, asOf)
-    : { label: 'Draft', tone: 'muted' as const };
-  const pastDue = document !== null && isOverdue(document, asOf);
+  const title = customerName === null ? base : `${base} · ${customerName}`;
+
+  const presentation = document ? statusPresentation(document, asOf) : null;
+  const overdue = document !== null && isOverdue(document, asOf);
+  const dueDate = document === null ? null : dueDateOf(document);
+  // "Overdue 32 days" says how bad it is in the pill itself, so colour is never the only
+  // signal (DS-C4, DS-D3).
+  const pillLabel =
+    presentation === null
+      ? 'Draft'
+      : overdue && dueDate !== null
+        ? `Overdue ${pluralDays(daysBetween(dueDate, asOf))}`
+        : presentation.label;
+
+  const metaParts: string[] = [];
+  if (document !== null) {
+    metaParts.push(`Issued ${formatDate(document.issueDate)}`);
+    if (dueDate !== null) metaParts.push(`Due ${formatDate(dueDate)}`);
+    if (document.reference !== null && document.reference !== '') {
+      metaParts.push(`Reference ${document.reference}`);
+    }
+  }
+
+  const status = document === null ? null : listStatusOf(document, asOf);
+  const balance =
+    document === null || status === 'void'
+      ? undefined
+      : document.status === 'draft'
+        ? { label: 'Total', amount: formatMoney(document.totals.gross) }
+        : {
+            label: kind === 'invoice' ? 'Balance due' : vocabulary.outstandingLabel,
+            amount: formatMoney(document.settlement.outstanding),
+            detail: `${formatMoney(document.totals.gross)} total · ${formatMoney(document.settlement.allocated)} ${kind === 'invoice' ? 'paid' : 'applied'}`,
+          };
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <nav aria-label="Breadcrumb">
-            <ol className="flex flex-wrap items-center gap-1.5 text-xs uppercase text-text-subtle">
-              <li>
-                <button type="button" onClick={onNavigateList} className="hover:underline">
-                  Sales
-                </button>
-              </li>
-              <li aria-hidden>›</li>
-              <li>
-                <button type="button" onClick={onNavigateList} className="hover:underline">
-                  {vocabulary.plural}
-                </button>
-              </li>
-              <li aria-hidden>›</li>
-              <li aria-current="page" className="text-text">
-                {title}
-              </li>
-            </ol>
-          </nav>
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold text-text">
-              {document?.documentNumber ?? `New ${vocabulary.singular.toLowerCase()}`}
-            </h1>
-            {/* `Pill` takes no className (it is a fixed-shape badge, not a styling
-                primitive) — uppercasing the label text is what the mockup's all-caps
-                pill amounts to here. */}
-            <Pill tone={presentation.tone}>{presentation.label.toUpperCase()}</Pill>
-            {pastDue && <span className="text-sm font-semibold text-danger-text">Past due</span>}
-          </div>
-        </div>
-
-        <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>
-      </div>
-    </div>
+    <DocumentHeaderFrame
+      breadcrumb={
+        <nav aria-label="Breadcrumb">
+          <ol className="flex flex-wrap items-center gap-1.5">
+            <li>
+              <button type="button" onClick={onNavigateList} className="hover:underline">
+                Sales
+              </button>
+            </li>
+            <li aria-hidden>›</li>
+            <li>
+              <button type="button" onClick={onNavigateList} className="hover:underline">
+                {vocabulary.plural}
+              </button>
+            </li>
+            <li aria-hidden>›</li>
+            <li aria-current="page" className="text-text">
+              {base}
+            </li>
+          </ol>
+        </nav>
+      }
+      title={title}
+      status={<Pill tone={presentation?.tone ?? 'muted'}>{pillLabel}</Pill>}
+      {...(metaParts.length > 0 ? { meta: metaParts.join(' · ') } : {})}
+      {...(balance === undefined ? {} : { balance })}
+      actions={actions}
+    />
   );
+}
+
+function pluralDays(days: number): string {
+  return `${String(days)} ${days === 1 ? 'day' : 'days'}`;
 }

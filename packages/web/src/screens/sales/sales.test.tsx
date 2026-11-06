@@ -286,8 +286,15 @@ beforeEach(() => {
 /** Opens the one invoice on the list and waits for its editor or view to mount. */
 async function openTheInvoice(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   renderScreen();
-  const link = await screen.findByRole('button', { name: /INV-0001|Draft/ });
+  // Rows are real links (DS-P2): the number, or "Draft" for an unnumbered one.
+  const link = await screen.findByRole('link', { name: /INV-0001|Draft/ });
   await user.click(link);
+}
+
+/** Void lives in the More menu (DS-A3) and opens a prompt rather than acting. */
+async function openVoidPrompt(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(await screen.findByRole('button', { name: 'More' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Void invoice' }));
 }
 
 async function confirmDialog(
@@ -331,13 +338,13 @@ describe('SalesScreen', () => {
 
     await openTheInvoice(user);
 
-    await user.click(await screen.findByRole('button', { name: 'Approve & Send' }));
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
     await confirmDialog(user, 'Approve');
+    // The refusal stays inside the prompt (DS-F4), so the user retries from the same place.
     await screen.findByRole('alert');
 
-    await user.click(await screen.findByRole('button', { name: 'Approve & Send' }));
     await confirmDialog(user, 'Approve');
-    await screen.findByText('INV-0001');
+    await screen.findByRole('heading', { name: /Invoice INV-0001/ });
 
     const approvals = requestsTo('POST', `/v1/invoices/${INVOICE_ID}/approve`);
     expect(approvals).toHaveLength(2);
@@ -379,9 +386,9 @@ describe('SalesScreen', () => {
       expect(requestsTo('PATCH', `/v1/invoices/${INVOICE_ID}`)).toHaveLength(1);
     });
 
-    await user.click(screen.getByRole('button', { name: 'Approve & Send' }));
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
     await confirmDialog(user, 'Approve');
-    await screen.findByText('INV-0001');
+    await screen.findByRole('heading', { name: /Invoice INV-0001/ });
 
     const patches = requestsTo('PATCH', `/v1/invoices/${INVOICE_ID}`);
     expect(patches.length).toBeGreaterThan(0);
@@ -456,13 +463,11 @@ describe('SalesScreen', () => {
     await screen.findByLabelText('Notes / Terms');
     await user.click(screen.getByRole('button', { name: 'Add another line' }));
     await user.type(screen.getByLabelText('Description, line 2'), 'Travel');
-    await user.click(screen.getAllByRole('button', { name: /^Approve/ })[0] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
 
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('1 line is not finished');
-    const approve = within(dialog).getByRole('button', { name: 'Approve' });
-    expect(approve).toBeDisabled();
-    await user.click(approve);
+    // No prompt to confirm something that would drop the line: the page names the problem.
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 line is not finished');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(requestsTo('POST', `/v1/invoices/${INVOICE_ID}/approve`)).toHaveLength(0);
   });
 
@@ -499,18 +504,18 @@ describe('SalesScreen', () => {
 
     await openTheInvoice(user);
 
-    await user.click(await screen.findByRole('button', { name: 'Void' }));
-    await confirmDialog(user, 'Void');
+    await openVoidPrompt(user);
+    await confirmDialog(user, 'Void invoice');
 
     const alert = await screen.findByRole('alert');
     // The server's own prose, preferred over the generic presentation for exactly the
     // codes where specificity is the value (`presentApiError`).
     expect(alert).toHaveTextContent(/Remove them first/);
     // The recovery, named on the screen rather than left to be inferred.
-    expect(alert).toHaveTextContent(/Un-apply the allocations listed below/);
+    expect(alert).toHaveTextContent(/Remove the payments applied to this invoice, then void it/);
 
     // And the recovery is reachable, not merely described.
-    expect(screen.getByRole('button', { name: 'Un-apply' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Remove from invoice' })).toBeEnabled();
   });
 
   /**
@@ -537,7 +542,15 @@ describe('SalesScreen', () => {
 
     renderScreen();
 
-    await user.click(await screen.findByRole('button', { name: 'New invoice' }));
+    // The header button and the empty list's both start the same flow.
+    await user.click(
+      (await screen.findAllByRole('button', { name: 'New invoice' }))[0] as HTMLElement,
+    );
+    // The customer is a visible choice, not a silent default (S-4): the lone customer is
+    // pre-picked and the user confirms it.
+    const dialog = await screen.findByRole('dialog', { name: 'New invoice' });
+    expect(within(dialog).getByRole('combobox')).toHaveValue('Jordan Ellis');
+    await user.click(within(dialog).getByRole('button', { name: 'Create invoice' }));
 
     // A draft with no number yet, so it opens in the editor rather than the read-only view.
     expect(await screen.findByLabelText('Notes / Terms')).toBeInTheDocument();
@@ -578,7 +591,7 @@ describe('SalesScreen', () => {
 
     await user.click(await screen.findByRole('tab', { name: 'Credit notes' }));
 
-    expect(await screen.findByText('CN-0001')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'CN-0001' })).toBeInTheDocument();
     // Read straight off `settlement.outstanding`, and labelled as what it means on a
     // credit note — the same arithmetic as an invoice's "still owed" (D-34, D-39).
     expect(screen.getByRole('columnheader', { name: 'Credit available' })).toBeInTheDocument();
@@ -588,6 +601,193 @@ describe('SalesScreen', () => {
     expect(screen.getAllByText('$240.00')).toHaveLength(2);
     // A credit note has no due date, so the column does not exist on this tab.
     expect(screen.queryByRole('columnheader', { name: 'Due' })).not.toBeInTheDocument();
+  });
+
+  /**
+   * DS-A2 / S-1: an unpaid invoice's primary action is Record payment, and it opens the
+   * payment dialog already aimed at this invoice — the customer chosen, the invoice ticked and
+   * the amount filled in with what it still owes — instead of sending the user off to the
+   * Money screen to find it again.
+   */
+  it('opens Record payment pre-filled for this invoice from an unpaid invoice', async () => {
+    const user = userEvent.setup();
+    const approved = invoice({
+      status: 'approved',
+      documentNumber: 'INV-0001',
+      journalId: '77777777-7777-4777-8777-777777777777',
+    });
+
+    stubReferenceData();
+    stub('GET', '/v1/invoices', (_request, url) =>
+      // The open-documents picker asks once per settleable status; answer for one only.
+      json(200, {
+        items: url.searchParams.get('status') === 'part_paid' ? [] : [summaryOf(approved)],
+        nextCursor: null,
+      }),
+    );
+    stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, approved));
+    stub('GET', '/v1/payment-terms/discount-suggestion', () => new Response(null, { status: 204 }));
+
+    await openTheInvoice(user);
+
+    const record = await screen.findByRole('button', { name: 'Record payment' });
+    expect(record).toHaveClass('bg-accent');
+    await user.click(record);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Record a payment' });
+    // The customer is fixed by the invoice, so the picker is already on them.
+    await waitFor(() => {
+      expect(within(dialog).getByRole('combobox', { name: /customer/i })).toHaveValue(
+        'Jordan Ellis',
+      );
+    });
+    // And the invoice is applied for what it still owes.
+    // The payment amount and the amount applied to this invoice both start at what it owes.
+    const amounts = await within(dialog).findAllByLabelText(/^Amount\b/);
+    for (const amount of amounts) expect(amount).toHaveValue('1200.00');
+    expect(await within(dialog).findByText(/INV-0001/)).toBeInTheDocument();
+  });
+
+  /**
+   * DS-F3: Void is a menu entry that asks first, naming the document and the amount, and
+   * nothing is sent until the user confirms.
+   */
+  it('asks before voiding, naming the invoice and amount, and voids only on confirm', async () => {
+    const user = userEvent.setup();
+    const approved = invoice({
+      status: 'approved',
+      documentNumber: 'INV-0001',
+      journalId: '77777777-7777-4777-8777-777777777777',
+    });
+
+    stubReferenceData();
+    stub('GET', '/v1/invoices', () =>
+      json(200, { items: [summaryOf(approved)], nextCursor: null }),
+    );
+    stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, approved));
+    stub('POST', `/v1/invoices/${INVOICE_ID}/void`, () =>
+      json(200, {
+        ...approved,
+        status: 'void',
+        voidJournalId: '88888888-8888-4888-8888-888888888888',
+      }),
+    );
+
+    await openTheInvoice(user);
+
+    // No red button in the toolbar: Void is behind More.
+    expect(screen.queryByRole('button', { name: /^Void/ })).not.toBeInTheDocument();
+    await openVoidPrompt(user);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Void invoice INV-0001 for $1,200.00?');
+    expect(requestsTo('POST', `/v1/invoices/${INVOICE_ID}/void`)).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(requestsTo('POST', `/v1/invoices/${INVOICE_ID}/void`)).toHaveLength(0);
+
+    await openVoidPrompt(user);
+    await confirmDialog(user, 'Void invoice');
+    await waitFor(() => {
+      expect(requestsTo('POST', `/v1/invoices/${INVOICE_ID}/void`)).toHaveLength(1);
+    });
+  });
+
+  /**
+   * W-6: the totals move as the user types instead of staying frozen at the last save, and
+   * are labelled as an estimate. The figures come from the shared `computeDocument`, the
+   * implementation the server prices with, so this asserts the numbers it produces:
+   * $1,200.00 -> add a $50.00 line -> $1,250.00 -> double line 1's quantity -> $2,450.00.
+   */
+  it('updates the totals as lines are typed, labelled as an estimate until saved', async () => {
+    const user = userEvent.setup();
+    const draft = invoice();
+
+    stubReferenceData();
+    stub('GET', '/v1/invoices', () => json(200, { items: [summaryOf(draft)], nextCursor: null }));
+    stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
+
+    await openTheInvoice(user);
+
+    await screen.findByLabelText('Notes / Terms');
+    // Saved figures first: nothing is dirty, so no estimate wording.
+    expect(screen.queryByText(/Total \(estimate\)/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Add another line' }));
+    await user.type(screen.getByLabelText('Unit price, line 2'), '50');
+
+    const totals = (await screen.findByText('Total (estimate)')).closest('div') as HTMLElement;
+    expect(totals).toHaveTextContent('$1,250.00');
+    expect(screen.getByText(/Estimate from what you have typed/)).toBeInTheDocument();
+
+    const quantity = screen.getByLabelText('Quantity, line 1');
+    await user.clear(quantity);
+    await user.type(quantity, '2');
+    // 2 x $1,000.00 + 20% tax = $2,400.00, plus the untaxed $50.00 line.
+    await waitFor(() => {
+      expect(
+        (screen.getByText('Total (estimate)').closest('div') as HTMLElement).textContent,
+      ).toContain('$2,450.00');
+    });
+  });
+
+  /**
+   * S-21: list state lives in the URL, so a shared or reloaded link keeps its tab.
+   */
+  it('opens on the tab the URL names', async () => {
+    stubReferenceData();
+    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={['/sales?kind=credit_note']}>
+          <Routes>
+            <RouterRoute path="/sales/*" element={<SalesScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('tab', { name: 'Credit notes' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('pre-filters the list by customer from /sales?customer=<id> (Contacts "View invoices")', async () => {
+    stubReferenceData();
+    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={[`/sales?customer=${CUSTOMER_ID}`]}>
+          <Routes>
+            <RouterRoute path="/sales/*" element={<SalesScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText('No matches for these filters');
+    await waitFor(() => {
+      expect(
+        requestsTo('GET', '/v1/invoices').some(
+          (r) => new URL(r.url).searchParams.get('contactId') === CUSTOMER_ID,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('sends a user with no customers to add one instead of picking the first', async () => {
+    stubReferenceData();
+    stub('GET', '/v1/contacts', () => json(200, { items: [], nextCursor: null }));
+    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
+
+    renderScreen();
+
+    expect(await screen.findByText('No customers yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New customer' })).toBeInTheDocument();
+    expect(requestsTo('POST', '/v1/invoices')).toHaveLength(0);
   });
 
   /**

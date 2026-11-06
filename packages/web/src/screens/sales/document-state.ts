@@ -1,3 +1,14 @@
+import {
+  ZERO_TAX_RATE,
+  computeDocument,
+  fromMinorString,
+  quantityFromString,
+  taxRateFromPercentString,
+  toMinorString,
+} from '@openbooks/shared-types';
+import type { TaxableLine } from '@openbooks/shared-types';
+
+import { todayLocal } from '../../lib/dates';
 import type {
   DocumentLineRequest,
   SalesDocument,
@@ -13,8 +24,9 @@ import { dueDateOf } from './queries';
  *
  * ## What this file deliberately does not hold
  *
- * **No money.** There is no `netAmount`, no `taxAmount` and no `grossAmount` here, and
- * nothing in this package computes one. Tax is rounded per line, twice — once on the
+ * **No money of its own.** The editor model holds no net, tax or gross, and the only figures
+ * computed in this file are `estimateTotals`' live estimate, which delegates to the server's
+ * own `computeDocument`. Tax is rounded per line, twice — once on the
  * extension and once on the tax — and the document's totals are the sums of those rounded
  * lines rather than the rate applied to a sum (D-35). A second implementation in the
  * browser would be a fourth rounding rule and the first one to disagree would disagree on
@@ -247,16 +259,88 @@ export function patchFromState(state: EditorState, kind: SalesDocumentKind): Upd
 }
 
 /**
- * Today, from the local calendar rather than from UTC.
- *
- * `toISOString().slice(0, 10)` is the obvious version and it is wrong for a third of every
- * day west of Greenwich: an invoice raised at 7pm in New York would be dated tomorrow and
- * would then be approved into next month's period, or refused because that period is not
- * open yet.
+ * Today, from the local calendar rather than from UTC — kept as the name callers and tests
+ * already import; the one implementation is `lib/dates` (DS-D1).
  */
 export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return todayLocal(now);
+}
+
+/** One line's figures as the browser estimates them while the user types. */
+export interface LineEstimate {
+  readonly netAmount: string;
+  readonly taxAmount: string;
+  readonly grossAmount: string;
+}
+
+export interface TotalsEstimate {
+  readonly totals: { readonly net: string; readonly tax: string; readonly gross: string };
+  /** Keyed by `EditorLine.key`; absent for a row that cannot be priced yet. */
+  readonly lines: ReadonlyMap<string, LineEstimate>;
+}
+
+/**
+ * A live estimate of the document's totals from what is typed (W-6), so the numbers move as
+ * the user types instead of staying frozen at the last save.
+ *
+ * This is not a second rounding rule: it calls `computeDocument` from `@openbooks/shared-types`,
+ * the very function the server prices with (D-35 — extension rounded once, tax rounded once
+ * per line, totals are sums of rounded lines), so an estimate and the saved figure cannot
+ * disagree at the cent. It stays an *estimate* because the server is authoritative: after a
+ * save the response's figures replace it (`stateAfterSave`), and rows the server would drop
+ * as incomplete are priced here only when they have a quantity and a price.
+ *
+ * Returns `null` when nothing can be priced, so the caller keeps showing the saved figures.
+ */
+export function estimateTotals(
+  state: EditorState,
+  taxRates: ReadonlyMap<string, { readonly percentage: string }>,
+): TotalsEstimate | null {
+  const priced: { readonly key: string; readonly line: TaxableLine }[] = [];
+
+  for (const line of state.lines) {
+    if (line.unitAmount === null || line.quantity.trim() === '') continue;
+    try {
+      const rate =
+        line.taxRateId === null
+          ? ZERO_TAX_RATE
+          : taxRateFromPercentString(taxRates.get(line.taxRateId)?.percentage ?? '0');
+      priced.push({
+        key: line.key,
+        line: {
+          quantity: quantityFromString(line.quantity.trim()),
+          unitAmount: fromMinorString(line.unitAmount),
+          rate,
+        },
+      });
+    } catch {
+      // A half-typed quantity ("1.") is not a number yet; the row simply is not priced.
+    }
+  }
+
+  if (priced.length === 0) return null;
+
+  const result = computeDocument(
+    priced.map((entry) => entry.line),
+    state.taxMode,
+  );
+  const lines = new Map<string, LineEstimate>();
+  priced.forEach((entry, index) => {
+    const split = result.lines[index];
+    if (split === undefined) return;
+    lines.set(entry.key, {
+      netAmount: toMinorString(split.net),
+      taxAmount: toMinorString(split.tax),
+      grossAmount: toMinorString(split.gross),
+    });
+  });
+
+  return {
+    totals: {
+      net: toMinorString(result.totals.net),
+      tax: toMinorString(result.totals.tax),
+      gross: toMinorString(result.totals.gross),
+    },
+    lines,
+  };
 }

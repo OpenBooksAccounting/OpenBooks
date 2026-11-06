@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 
 import { formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import type { TotalsEstimate } from './document-state';
 import type { SalesDocument, SalesReferenceData } from './queries';
 
 /**
@@ -22,6 +23,12 @@ export interface TotalsPanelProps {
   readonly outstandingLabel: string;
   /** True while the editor holds unsaved edits, in which case these are the last saved figures. */
   readonly stale: boolean;
+  /**
+   * The live estimate from what is typed (W-6). While `stale`, it replaces the last-saved
+   * figures and is labelled an estimate; after a save the server's figures are authoritative
+   * again and this is ignored.
+   */
+  readonly estimate?: TotalsEstimate | null;
 }
 
 function Row({
@@ -60,25 +67,42 @@ export function TotalsPanel({
   reference,
   outstandingLabel,
   stale,
+  estimate = null,
 }: TotalsPanelProps): ReactElement {
+  const estimating = stale && estimate !== null;
+  const figures = estimating ? estimate.totals : document.totals;
   return (
-    <div className="flex w-full max-w-sm flex-col gap-3 rounded-lg border border-border bg-surface-sunken p-3">
+    <div className="flex w-full max-w-form flex-col gap-3 rounded-lg border border-border bg-surface-sunken p-3">
       {stale && (
-        <p role="status" className="text-xs text-text-subtle">
-          These are the figures from the last save. Tax is computed and rounded per line by the
-          server, so the document is repriced when it is saved — never in this browser.
+        <p role="status" className="text-sm text-text-muted">
+          {estimating
+            ? 'Estimate from what you have typed. Totals are final once you save.'
+            : 'These are the totals from your last save. They update when you save.'}
         </p>
       )}
 
       <dl className="flex flex-col gap-1">
-        <Row label="Net" value={document.totals.net} muted={stale} />
-        <Row label="Tax" value={document.totals.tax} muted={stale} />
-        <Row label="Total" value={document.totals.gross} emphasis muted={stale} />
+        <Row
+          label={estimating ? 'Net (estimate)' : 'Net'}
+          value={figures.net}
+          muted={stale && !estimating}
+        />
+        <Row
+          label={estimating ? 'Tax (estimate)' : 'Tax'}
+          value={figures.tax}
+          muted={stale && !estimating}
+        />
+        <Row
+          label={estimating ? 'Total (estimate)' : 'Total'}
+          value={figures.gross}
+          emphasis
+          muted={stale && !estimating}
+        />
       </dl>
 
-      {document.taxSummary.length > 0 && (
+      {!estimating && document.taxSummary.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-border pt-2">
-          <p className="text-xs font-medium text-text-muted">Tax summary</p>
+          <p className="text-sm font-medium text-text-muted">Tax summary</p>
           <dl className="flex flex-col gap-1">
             {document.taxSummary.map((row) => (
               <Row

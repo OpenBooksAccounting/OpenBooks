@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 
 import { Button, ResponsiveTable, formatMoney } from '../../components';
+import { formatDate } from '../../lib/dates';
 import type { Allocation, SalesDocumentKind } from './queries';
 
 /**
@@ -46,8 +47,7 @@ export function AllocationsPanel({
       <p className="text-sm text-text-muted">
         {kind === 'invoice'
           ? 'Nothing has been applied to this invoice yet.'
-          : 'This credit has not been applied to any invoice yet. Approving it made the credit ' +
-            'available; applying it is a separate act.'}
+          : 'This credit has not been applied to any invoice yet.'}
       </p>
     );
   }
@@ -57,7 +57,7 @@ export function AllocationsPanel({
       <table className="w-full border-collapse text-sm">
         <caption className="sr-only">Allocations against this document</caption>
         <thead>
-          <tr className="text-left text-xs text-text-subtle">
+          <tr className="text-left text-sm text-text-muted">
             <th scope="col" className="p-1 font-medium">
               {kind === 'invoice' ? 'Applied from' : 'Applied to'}
             </th>
@@ -68,7 +68,7 @@ export function AllocationsPanel({
               Amount
             </th>
             <th scope="col" className="p-1 font-medium">
-              <span className="sr-only">Un-apply</span>
+              <span className="sr-only">Remove from invoice</span>
             </th>
           </tr>
         </thead>
@@ -89,9 +89,9 @@ export function AllocationsPanel({
               <tr key={allocation.id} className="border-t border-border">
                 <td className="p-1 text-text">
                   <span className="text-text-muted">{farKind}</span>{' '}
-                  <span className="font-mono">{farNumber}</span>
+                  <span className="tabular-nums">{farNumber}</span>
                 </td>
-                <td className="p-1 font-mono text-text-muted">{allocation.date}</td>
+                <td className="p-1 tabular-nums text-text-muted">{formatDate(allocation.date)}</td>
                 <td className="p-1 text-right font-mono tabular-nums text-text">
                   {formatMoney(allocation.amount)}
                 </td>
@@ -103,7 +103,7 @@ export function AllocationsPanel({
                       onRemove(allocation);
                     }}
                   >
-                    Un-apply
+                    Remove from invoice
                   </Button>
                 </td>
               </tr>

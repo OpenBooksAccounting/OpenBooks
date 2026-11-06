@@ -28,22 +28,18 @@ const VOCABULARY: Readonly<Record<SalesDocumentKind, KindVocabulary>> = {
   invoice: {
     singular: 'Invoice',
     plural: 'Invoices',
-    outstandingLabel: 'Still owed',
+    outstandingLabel: 'Balance due',
     numberLabel: 'Invoice number',
-    referenceHint: 'The customer’s own reference — their purchase-order number, in practice.',
-    emptyList:
-      'No invoices yet. A new invoice is a draft: nothing is posted and no number is ' +
-      'allocated until it is approved.',
+    referenceHint: 'Customer’s PO or claim number.',
+    emptyList: 'Create your first invoice to bill a customer.',
   },
   credit_note: {
     singular: 'Credit note',
     plural: 'Credit notes',
     outstandingLabel: 'Credit available',
     numberLabel: 'Credit note number',
-    referenceHint: 'Free text — commonly the customer’s claim or return reference.',
-    emptyList:
-      'No credit notes yet. A credit note is a document in its own right, not an invoice ' +
-      'with a minus sign — it has its own number and reduces an invoice by being applied to it.',
+    referenceHint: 'Customer’s claim or return number.',
+    emptyList: 'A credit note reduces what a customer owes. Apply it to an invoice once approved.',
   },
 };
 
@@ -61,9 +57,9 @@ export function vocabularyFor(kind: SalesDocumentKind): KindVocabulary {
  */
 export const STATUS_LABELS: Readonly<Record<DocumentStatus, string>> = {
   draft: 'Draft',
-  approved: 'Approved',
-  part_paid: 'Part paid',
-  paid: 'Settled',
+  approved: 'Unpaid',
+  part_paid: 'Partly paid',
+  paid: 'Paid',
   void: 'Void',
 };
 
@@ -104,28 +100,17 @@ export function lifecycleSummary(
 ): string {
   switch (status) {
     case 'draft':
-      return (
-        'A draft. Nothing has reached the ledger and no number has been allocated, so it can ' +
-        'be edited or discarded freely. Approving posts its journal and cannot be undone.'
-      );
+      return 'Draft. Nothing is posted or numbered until you approve it.';
     case 'approved':
       return kind === 'invoice'
-        ? 'Approved and posted to the ledger. It can no longer be edited — correct it with a ' +
-            'credit note, or void it to reverse the journal.'
-        : 'Approved and posted to the ledger. The credit is available but is not applied to ' +
-            'anything yet — applying it to an invoice is a separate act.';
+        ? 'Posted. It can’t be edited. Fix it with a credit note, or void it.'
+        : 'Posted. The credit is available to apply to an invoice.';
     case 'part_paid':
-      return `Partly settled. ${outstandingLabel} is computed from the allocations against it, not stored.`;
+      return `Partly paid. ${outstandingLabel} is what is left.`;
     case 'paid':
-      return kind === 'invoice'
-        ? 'Fully settled by the allocations against it. Nothing is outstanding.'
-        : 'Fully applied. None of this credit is left to apply.';
+      return kind === 'invoice' ? 'Paid in full.' : 'Fully applied. No credit is left.';
     case 'void':
-      return (
-        'Void. Its journal has been reversed by a second journal, and both remain visible — ' +
-        'nothing here is ever deleted, because a document that vanished would make the ' +
-        'gapless number series a lie.'
-      );
+      return 'Void. It stays in your records and its number isn’t reused.';
   }
 }
 
@@ -143,6 +128,6 @@ export const TAX_MODE_LABELS: Readonly<Record<TaxMode, string>> = {
 };
 
 export const TAX_MODE_EXPLANATIONS: Readonly<Record<TaxMode, string>> = {
-  exclusive: 'Each unit price is a net amount, and its tax is added on top.',
-  inclusive: 'Each unit price already contains its tax, and the net is extracted from within.',
+  exclusive: 'Tax is added on top of each price.',
+  inclusive: 'Each price already includes its tax.',
 };

@@ -1,11 +1,14 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement } from 'react';
 
-import { Button, Pill, formatMoney } from '../../components';
+import { formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
-import { isOverdue, statusPresentation } from './invoice-list';
+import { formatDate } from '../../lib/dates';
+import { isOverdue } from './invoice-list';
 import { PaymentHistory } from './payment-history';
+import type { Allocation } from './queries';
 import { dueDateOf } from './queries';
 import type { SalesDocument, SalesDocumentKind, SalesReferenceData } from './queries';
+import { PostalAddress } from './postal-address';
 import { vocabularyFor } from './vocabulary';
 
 /**
@@ -19,6 +22,9 @@ import { vocabularyFor } from './vocabulary';
  * `document-view.tsx` decides *when* to show this (the compact tier, D-120); this component
  * only renders what it is handed.
  *
+ * The title, the one status pill, the balance and the actions are the shared header's
+ * (`document-header.tsx`, with the compact bottom bar), so this renders the body only.
+ *
  * Every figure here is copied off `document`, never recomputed (D-34, D-38): totals, tax
  * and settlement are the server's arithmetic, and a second implementation of any of them
  * risks disagreeing with it at the rounding.
@@ -28,8 +34,9 @@ export interface MobileDocumentViewProps {
   readonly document: SalesDocument;
   readonly reference: SalesReferenceData;
   readonly asOf: string;
-  readonly actions: ReactNode;
-  readonly onNavigateList: () => void;
+  /** Opens the confirm-then-remove flow for one applied payment or credit. */
+  readonly onRemoveAllocation?: ((allocation: Allocation) => void) | undefined;
+  readonly busy?: boolean;
 }
 
 export function MobileDocumentView({
@@ -37,69 +44,31 @@ export function MobileDocumentView({
   document,
   reference,
   asOf,
-  actions,
-  onNavigateList,
+  onRemoveAllocation,
+  busy = false,
 }: MobileDocumentViewProps): ReactElement {
   const words = vocabularyFor(kind);
   const contact = reference.contactsById.get(document.contactId);
-  const presented = statusPresentation(document, asOf);
   const overdue = isOverdue(document, asOf);
   const settled = document.settlement.outstanding === '0';
   const dueDate = dueDateOf(document);
 
-  // Skip whichever of the six address fields the contact has none of — the same rule the
-  // customer card on desktop follows, so the two presentations cannot disagree about which
-  // lines exist.
-  const addressLines = [
-    contact?.addressLine1 ?? null,
-    contact?.addressLine2 ?? null,
-    contact?.city ?? null,
-    contact?.region ?? null,
-    contact?.postalCode ?? null,
-    contact?.country ?? null,
-  ].filter((line): line is string => line !== null && line !== '');
-
   return (
     <section
-      className="flex flex-col gap-4 pb-24"
+      className="flex flex-col gap-4"
       aria-label={kind === 'invoice' ? 'Invoice' : 'Credit note'}
     >
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-              {words.singular}
-            </p>
-            <p className="font-mono text-2xl font-semibold text-text">
-              #{document.documentNumber ?? '—'}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Pill tone={presented.tone}>{presented.label}</Pill>
-            <Button variant="ghost" onClick={onNavigateList} aria-label="Close">
-              ✕
-            </Button>
-          </div>
-        </div>
-      </div>
-
       <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-4">
-        <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Customer</p>
+        <p className="text-sm font-medium text-text-muted">Customer</p>
         <p className="text-base font-medium text-text">
           {contact?.displayName ?? 'Unknown contact'}
         </p>
-        {addressLines.map((line) => (
-          <p key={line} className="text-sm text-text-subtle">
-            {line}
-          </p>
-        ))}
+        <PostalAddress contact={contact} />
       </div>
 
       <div className="flex items-end justify-between gap-3 rounded-lg border border-border bg-surface p-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-            {words.outstandingLabel}
-          </p>
+          <p className="text-sm font-medium text-text-muted">{words.outstandingLabel}</p>
           <p
             className={cx(
               'mt-0.5 font-mono text-xl font-semibold tabular-nums',
@@ -116,20 +85,22 @@ export function MobileDocumentView({
         <div className="text-right">
           {dueDate !== null ? (
             <>
-              <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-                Due date
-              </p>
-              <p className="mt-0.5 font-mono text-sm text-text">{dueDate}</p>
+              <p className="text-sm font-medium text-text-muted">Due date</p>
+              <p className="mt-0.5 text-sm tabular-nums text-text">{formatDate(dueDate)}</p>
               {overdue ? (
-                <p className="mt-0.5 text-sm font-semibold text-danger-text">Overdue</p>
+                <p className="mt-0.5 text-sm text-danger-text">Past due</p>
               ) : (
-                <p className="mt-0.5 text-sm text-text-muted">Issued: {document.issueDate}</p>
+                <p className="mt-0.5 text-sm text-text-muted">
+                  Issued {formatDate(document.issueDate)}
+                </p>
               )}
             </>
           ) : (
             <>
-              <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Issued</p>
-              <p className="mt-0.5 font-mono text-sm text-text">{document.issueDate}</p>
+              <p className="text-sm font-medium text-text-muted">Issued</p>
+              <p className="mt-0.5 text-sm tabular-nums text-text">
+                {formatDate(document.issueDate)}
+              </p>
             </>
           )}
         </div>
@@ -195,9 +166,7 @@ export function MobileDocumentView({
 
       {document.memo !== null && document.memo !== '' && (
         <div className="flex flex-col gap-1">
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-            Notes / Terms
-          </p>
+          <p className="text-sm font-medium text-text-muted">Notes and terms</p>
           <p className="whitespace-pre-wrap rounded-md bg-accent-soft p-3 text-sm italic text-text">
             {document.memo}
           </p>
@@ -209,11 +178,10 @@ export function MobileDocumentView({
         allocations={document.allocations}
         settlement={document.settlement}
         totalGross={document.totals.gross}
+        {...(onRemoveAllocation === undefined
+          ? {}
+          : { onUnapply: onRemoveAllocation, disabled: busy })}
       />
-
-      <div className="no-print fixed inset-x-0 bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface p-3">
-        {actions}
-      </div>
     </section>
   );
 }

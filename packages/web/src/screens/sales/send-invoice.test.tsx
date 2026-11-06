@@ -66,7 +66,9 @@ function invoice(status: Invoice['status']): Invoice {
     documentNumber: 'INV-0001',
     reference: null,
     issueDate: '2026-01-15',
-    dueDate: '2026-02-14',
+    // Far in the future so the invoice is not overdue whenever the suite runs: an overdue
+    // one offers "Send reminder" instead (DS-A2), which has its own test below.
+    dueDate: '2099-12-31',
     taxMode: 'exclusive',
     memo: null,
     status,
@@ -98,7 +100,7 @@ function invoice(status: Invoice['status']): Invoice {
   };
 }
 
-function reference(): SalesReferenceData {
+function referenceData(): SalesReferenceData {
   return {
     contacts: [CONTACT],
     accounts: [ACCOUNT],
@@ -109,14 +111,14 @@ function reference(): SalesReferenceData {
   };
 }
 
-function renderView(document: Invoice): void {
+function renderView(document: Invoice, reference: SalesReferenceData = referenceData()): void {
   const client = createQueryClient();
   render(
     <QueryClientProvider client={client}>
       <DocumentView
         document={document}
         kind="invoice"
-        reference={reference()}
+        reference={reference}
         onBack={() => {}}
         onChanged={() => {}}
       />
@@ -161,6 +163,36 @@ describe('sending an invoice from the document view', () => {
   it('offers Send on an approved invoice and not on a void one', () => {
     renderView(invoice('approved'));
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+  });
+
+  it('calls Send "Send reminder" once the invoice is overdue', async () => {
+    const user = userEvent.setup();
+    renderView({ ...invoice('approved'), dueDate: '2020-01-01' });
+
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send reminder' }));
+    expect(await screen.findByRole('dialog', { name: 'Send a reminder?' })).toBeInTheDocument();
+  });
+
+  it('shows who it goes to, and needs an address when the customer has none on file', async () => {
+    const user = userEvent.setup();
+    renderView(invoice('approved'));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send this invoice?' });
+    expect(within(dialog).getByText('To: ap@acme.test')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    const noEmail = { ...CONTACT, email: null };
+    renderView(invoice('approved'), {
+      ...referenceData(),
+      contactsById: new Map([[noEmail.id, noEmail]]),
+    });
+    // Two views are mounted now; the second one is the one without an email.
+    await user.click(screen.getAllByRole('button', { name: 'Send' })[1] as HTMLElement);
+    const second = await screen.findByRole('dialog', { name: 'Send this invoice?' });
+    expect(within(second).getByRole('button', { name: 'Send' })).toBeDisabled();
+    await user.type(within(second).getByLabelText(/^Send to/), 'billing@example.test');
+    expect(within(second).getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
   it('offers no Send on a void invoice', () => {

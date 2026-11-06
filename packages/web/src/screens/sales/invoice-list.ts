@@ -1,4 +1,6 @@
 import type { PillTone } from '../../components';
+import { DOCUMENT_STATUS, documentListStatus } from '../../lib/vocab';
+import type { DocumentListStatus } from '../../lib/vocab';
 import { dueDateOf } from './queries';
 import type { SalesDocument, SalesDocumentSummary } from './queries';
 
@@ -39,29 +41,29 @@ export type InvoiceCardFilter = 'unpaid' | 'overdue' | 'paid';
  * than two that could drift apart.
  */
 export function isOverdue(item: StatusItem, asOf: string): boolean {
-  const dueDate = dueDateOf(item);
-  return item.settlement.outstanding !== '0' && dueDate !== null && dueDate < asOf;
+  // A void or draft document owes nothing, whatever its summary balance says, so it is
+  // never "overdue": one definition, shared with the pill (`documentListStatus`).
+  return listStatusOf(item, asOf) === 'overdue';
 }
 
 /**
- * The status pill shown on the list, one document at a time.
- *
- * `paid`, `void` and `draft` are named directly from `status`. What remains — `approved`
- * and `part_paid`, both owing — is the mockup's "UNPAID" unless the due date has already
- * passed, in which case it reads "Overdue" instead: a part-paid invoice that has slipped
- * past its due date is still labelled by the date, not by how much of it is left.
+ * The one status an invoice or credit note shows, on the list and in the detail header
+ * (DS-X5): the shared AR/AP vocabulary in `lib/vocab`, so "Unpaid" cannot be "Approved" on
+ * one screen and "Settled" on another. Overdue is derived from the due date and `asOf`, and
+ * a part-paid document past its due date is still labelled by the date.
  */
+export function listStatusOf(item: StatusItem, asOf: string): DocumentListStatus {
+  return documentListStatus(
+    { status: item.status, outstanding: item.settlement.outstanding, dueDate: dueDateOf(item) },
+    asOf,
+  );
+}
+
 export function statusPresentation(
   item: StatusItem,
   asOf: string,
 ): { label: string; tone: PillTone } {
-  if (item.status === 'paid') return { label: 'Paid', tone: 'positive' };
-  if (item.status === 'void') return { label: 'Void', tone: 'muted' };
-  if (item.status === 'draft') return { label: 'Draft', tone: 'muted' };
-
-  if (isOverdue(item, asOf)) return { label: 'Overdue', tone: 'negative' };
-
-  return { label: 'Unpaid', tone: 'accent' };
+  return DOCUMENT_STATUS[listStatusOf(item, asOf)];
 }
 
 /**

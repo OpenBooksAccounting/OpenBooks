@@ -14,7 +14,7 @@ import type { ComboboxOption } from '../../components';
 import { LineDimensionFields } from '../../dimensions';
 import type { DimensionAxis } from '../../dimensions';
 import { cx } from '../../lib/cx';
-import type { EditorLine } from './document-state';
+import type { EditorLine, LineEstimate } from './document-state';
 
 type CatalogItem = components['schemas']['CatalogItem'];
 
@@ -24,12 +24,11 @@ type CatalogItem = components['schemas']['CatalogItem'];
  *
  * ## The three amount columns are outputs, never inputs
  *
- * Net, tax and gross come off the response and are never computed here. Tax is rounded
- * per line, twice, and the document's totals are the sums of those rounded lines rather
- * than the rate applied to a sum (D-35); a browser-side copy of that would be a second
- * implementation whose first disagreement would be a cent on a printed invoice. So the
- * columns are stale between an edit and a save, and the editor says so rather than
- * recomputing them — `stale` dims them and the note above the table explains why.
+ * Net, tax and gross are never typed. The saved figures come off the response; between an
+ * edit and a save the editor passes `estimate`, priced by the server's own `computeDocument`
+ * (D-35, `document-state.ts`), so the columns move as the user types (W-6) and the server's
+ * figures replace them on save. With no estimate (the row cannot be priced yet) `stale`
+ * dims the last saved figures.
  *
  * ## `unitAmount` has no fixed meaning
  *
@@ -47,6 +46,8 @@ export interface LineRowProps {
   readonly catalogItems: readonly CatalogItem[];
   readonly fieldErrors: Readonly<Record<string, string>>;
   readonly stale: boolean;
+  /** The live estimate for this row while the draft has unsaved edits, or `null`. */
+  readonly estimate?: LineEstimate | null | undefined;
   readonly disabled: boolean;
   /** The org's reporting axes (`useDimensionAxes`), called once by the editor. */
   readonly axes: readonly DimensionAxis[];
@@ -110,7 +111,10 @@ function Computed({
 }): ReactElement {
   if (value === null) {
     return (
-      <span className="font-mono text-sm text-text-subtle" title="Priced when the draft is saved.">
+      <span
+        className="font-mono text-sm text-text-subtle"
+        title="Priced once the line has a quantity and price."
+      >
         —
       </span>
     );
@@ -132,6 +136,7 @@ export function LineRow({
   catalogItems,
   fieldErrors,
   stale,
+  estimate,
   disabled,
   axes,
   axesLoading,
@@ -178,7 +183,7 @@ export function LineRow({
               autoComplete="off"
               value={line.quantity}
               disabled={disabled}
-              className="text-right font-mono tabular-nums"
+              className="text-right tabular-nums"
               onChange={(event) => {
                 onChange({ ...line, quantity: event.target.value });
               }}
@@ -230,15 +235,24 @@ export function LineRow({
         </td>
 
         <td className="p-1 pt-3 text-right">
-          <Computed value={line.priced?.netAmount ?? null} stale={stale} />
+          <Computed
+            value={estimate?.netAmount ?? line.priced?.netAmount ?? null}
+            stale={stale && !estimate}
+          />
         </td>
 
         <td className="p-1 pt-3 text-right">
-          <Computed value={line.priced?.taxAmount ?? null} stale={stale} />
+          <Computed
+            value={estimate?.taxAmount ?? line.priced?.taxAmount ?? null}
+            stale={stale && !estimate}
+          />
         </td>
 
         <td className="p-1 pt-3 text-right">
-          <Computed value={line.priced?.grossAmount ?? null} stale={stale} />
+          <Computed
+            value={estimate?.grossAmount ?? line.priced?.grossAmount ?? null}
+            stale={stale && !estimate}
+          />
         </td>
 
         <td className="p-1">
@@ -291,7 +305,7 @@ export function LineRow({
 function CardField({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-text-subtle">{label}</span>
+      <span className="text-sm font-medium text-text-muted">{label}</span>
       {children}
     </div>
   );
@@ -313,6 +327,7 @@ export function LineCard({
   catalogItems,
   fieldErrors,
   stale,
+  estimate,
   disabled,
   axes,
   axesLoading,
@@ -328,7 +343,7 @@ export function LineCard({
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-text-subtle">Line {number}</span>
+        <span className="text-sm font-medium text-text-muted">Line {number}</span>
         <Button
           size="sm"
           variant="ghost"
@@ -368,7 +383,7 @@ export function LineCard({
                 autoComplete="off"
                 value={line.quantity}
                 disabled={disabled}
-                className="text-right font-mono tabular-nums"
+                className="text-right tabular-nums"
                 onChange={(event) => {
                   onChange({ ...line, quantity: event.target.value });
                 }}
@@ -448,8 +463,11 @@ export function LineCard({
       )}
 
       <div className="flex items-center justify-between border-t border-border pt-2">
-        <span className="text-xs font-medium text-text-subtle">Line total</span>
-        <Computed value={line.priced?.grossAmount ?? null} stale={stale} />
+        <span className="text-sm font-medium text-text-muted">Line total</span>
+        <Computed
+          value={estimate?.grossAmount ?? line.priced?.grossAmount ?? null}
+          stale={stale && !estimate}
+        />
       </div>
     </li>
   );

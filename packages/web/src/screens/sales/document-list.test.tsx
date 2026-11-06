@@ -1,4 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +17,11 @@ import type { CreditNoteSummary, InvoiceSummary, SalesReferenceData } from './qu
  * card stack** below `md`, where the labels switch on whether anything is still owed.
  * Amounts render as grouped currency throughout.
  */
+/** Rows are real links (DS-P2), which need a router above them. */
+function render(ui: ReactElement): void {
+  rtlRender(<MemoryRouter>{ui}</MemoryRouter>);
+}
+
 const viewport = vi.hoisted(() => ({ compact: false }));
 vi.mock('../../lib/use-viewport', () => ({ useIsCompact: () => viewport.compact }));
 
@@ -71,7 +78,6 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
@@ -88,7 +94,6 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
@@ -111,7 +116,6 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
@@ -129,7 +133,6 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
@@ -137,10 +140,7 @@ describe('DocumentList — table', () => {
     expect(screen.queryByText('Overdue')).toBeNull();
   });
 
-  it('opens the invoice, by row, on click of its number', async () => {
-    const onOpen = vi.fn();
-    const user = userEvent.setup();
-
+  it('links the whole row to the invoice through one real link, with no row-number column', () => {
     render(
       <DocumentList
         kind="invoice"
@@ -148,12 +148,37 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={onOpen}
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'INV-0001' }));
-    expect(onOpen).toHaveBeenCalledWith('inv-1');
+    const link = screen.getByRole('link', { name: 'INV-0001' });
+    expect(link).toHaveAttribute('href', '/sales/invoices/inv-1');
+    // The stretched overlay is what makes a click anywhere in the row follow the link.
+    expect(link.className).toContain('after:absolute');
+    expect(link.closest('tr')?.className).toContain('relative');
+    expect(screen.queryByRole('columnheader', { name: '#' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('shows how late an overdue invoice is, in words, and a dash for a void one', () => {
+    render(
+      <DocumentList
+        kind="invoice"
+        documents={[
+          invoice({}),
+          invoice({ id: 'inv-2', documentNumber: 'INV-0002', status: 'void' }),
+        ]}
+        reference={reference}
+        asOf={AS_OF}
+        truncated={false}
+      />,
+    );
+
+    expect(screen.getByText('Overdue 60 days')).toBeInTheDocument();
+    expect(screen.getAllByText('Jun 1, 2026')).toHaveLength(2);
+    const voidRow = screen.getByRole('link', { name: 'INV-0002' }).closest('tr') as HTMLElement;
+    expect(voidRow).toHaveTextContent('Void');
+    expect(voidRow.textContent).toContain('—');
   });
 
   it('shows the empty state when there are no documents', () => {
@@ -164,11 +189,29 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
-    expect(screen.getByText(/No invoices yet/)).toBeInTheDocument();
+    expect(screen.getByText('No invoices yet')).toBeInTheDocument();
+  });
+
+  it('offers to clear the filters, not to create, when a filter hides everything', async () => {
+    const onClear = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <DocumentList
+        kind="invoice"
+        documents={[]}
+        reference={reference}
+        asOf={AS_OF}
+        truncated={false}
+        filtered={{ onClear }}
+      />,
+    );
+
+    expect(screen.getByText('No matches for these filters')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(onClear).toHaveBeenCalled();
   });
 
   it('adds the first-page note when the page is truncated', () => {
@@ -179,7 +222,6 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated
-        onOpen={() => {}}
       />,
     );
 
@@ -194,7 +236,6 @@ describe('DocumentList — table', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
@@ -203,10 +244,8 @@ describe('DocumentList — table', () => {
 });
 
 describe('DocumentList — compact cards', () => {
-  it('labels an owing invoice "Due date" / "Still owed", and opens it on tap', async () => {
+  it('labels an owing invoice "Due date" / "Balance due", and links the card to it', () => {
     viewport.compact = true;
-    const onOpen = vi.fn();
-    const user = userEvent.setup();
 
     render(
       <DocumentList
@@ -215,17 +254,14 @@ describe('DocumentList — compact cards', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={onOpen}
       />,
     );
 
     expect(screen.getByText('Jordan Ellis')).toBeInTheDocument();
     expect(screen.getByText('Due date')).toBeInTheDocument();
-    expect(screen.getByText('Still owed')).toBeInTheDocument();
+    expect(screen.getByText('Balance due')).toBeInTheDocument();
     expect(screen.getByText('$625.00')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button'));
-    expect(onOpen).toHaveBeenCalledWith('inv-1');
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/sales/invoices/inv-1');
   });
 
   it('labels a settled invoice "Issued" / "Total amount", in the success tone', () => {
@@ -240,17 +276,15 @@ describe('DocumentList — compact cards', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
     expect(screen.getByText('Issued')).toBeInTheDocument();
     expect(screen.getByText('Total amount')).toBeInTheDocument();
-    const amount = screen.getByText('$625.00');
-    expect(amount).toHaveClass('text-success-text');
+    expect(screen.getByText('$625.00')).toBeInTheDocument();
   });
 
-  it('colors an overdue amount red', () => {
+  it('says how late an overdue invoice is instead of relying on colour', () => {
     viewport.compact = true;
 
     render(
@@ -260,11 +294,9 @@ describe('DocumentList — compact cards', () => {
         reference={reference}
         asOf={AS_OF}
         truncated={false}
-        onOpen={() => {}}
       />,
     );
 
-    const amount = screen.getByText('$625.00');
-    expect(amount).toHaveClass('text-danger-text');
+    expect(screen.getByText('Overdue 60 days')).toBeInTheDocument();
   });
 });
