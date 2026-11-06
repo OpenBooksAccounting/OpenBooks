@@ -16,8 +16,10 @@ import {
   useFieldControl,
 } from '../../components';
 import { cx } from '../../lib/cx';
+import { todayLocal } from '../../lib/dates';
+import { useSelectedBankAccount } from '../banking/bank-account-selection';
 import type { CreateSessionRequest } from './queries';
-import { useBankAccountOptions, useCreateSession, useIntentKey } from './queries';
+import { useCreateSession, useIntentKey } from './queries';
 
 /**
  * Opening a reconciliation session (OB-087; ROADMAP D-45, D-46).
@@ -61,6 +63,16 @@ export function OpenSessionDialog({
   );
 }
 
+/**
+ * Statements close at month end, and the one being reconciled is nearly always last month's,
+ * so that is what the date starts as (B-9). The person changes it for anything else.
+ */
+function lastDayOfPreviousMonth(): string {
+  const [year, month] = todayLocal().split('-').map(Number);
+  // Day 0 of this month is the last day of the previous one.
+  return todayLocal(new Date(year ?? 1970, (month ?? 1) - 1, 0));
+}
+
 interface FormValues {
   bankAccountId: string | null;
   endDate: string;
@@ -77,19 +89,26 @@ function OpenSessionForm({
   const formId = useId();
   const [values, setValues] = useState<FormValues>({
     bankAccountId,
-    endDate: '',
+    endDate: lastDayOfPreviousMonth(),
     statementClosingBalance: null,
   });
+  const [attempted, setAttempted] = useState(false);
 
-  const accounts = useBankAccountOptions();
+  const { accounts } = useSelectedBankAccount();
   const create = useCreateSession();
   const intentKey = useIntentKey();
 
   const fieldErrors = presentApiError(create.error).fieldErrors;
-  const complete =
-    values.bankAccountId !== null &&
-    values.endDate !== '' &&
-    values.statementClosingBalance !== null;
+  // Validated on submit, not by disabling the button with no reason (DS-F2).
+  const missing = {
+    bankAccountId:
+      attempted && values.bankAccountId === null ? 'Choose a bank account.' : undefined,
+    endDate: attempted && values.endDate === '' ? 'Enter the statement end date.' : undefined,
+    statementClosingBalance:
+      attempted && values.statementClosingBalance === null
+        ? 'Enter the ending balance.'
+        : undefined,
+  };
 
   function set<K extends keyof FormValues>(field: K, value: FormValues[K]): void {
     setValues((current) => ({ ...current, [field]: value }));
@@ -107,6 +126,7 @@ function OpenSessionForm({
   }
 
   function submit(): void {
+    setAttempted(true);
     const request = body();
     if (request === null) return;
     create.mutate(
@@ -118,19 +138,14 @@ function OpenSessionForm({
   return (
     <DialogContent
       title="Open a reconciliation"
-      description="A statement to test against the books: the account, the date it closes, and the balance it claims."
+      description="Enter the figures from your bank statement."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={create.isPending}>Cancel</Button>
           </DialogClose>
-          <Button
-            type="submit"
-            form={formId}
-            variant="primary"
-            disabled={create.isPending || !complete}
-          >
-            {create.isPending ? 'Opening…' : 'Open reconciliation'}
+          <Button type="submit" form={formId} variant="primary" loading={create.isPending}>
+            Open reconciliation
           </Button>
         </>
       }
@@ -144,9 +159,9 @@ function OpenSessionForm({
           submit();
         }}
       >
-        {create.isError && <ErrorBanner error={create.error} />}
+        {create.isError && <ErrorBanner error={create.error} fieldsHighlighted />}
 
-        <Field error={fieldErrors['bankAccountId']}>
+        <Field required error={fieldErrors['bankAccountId'] ?? missing.bankAccountId}>
           <FieldLabel>Bank account</FieldLabel>
           <Combobox
             value={values.bankAccountId}
@@ -163,8 +178,9 @@ function OpenSessionForm({
         </Field>
 
         <Field
-          error={fieldErrors['endDate']}
-          hint="The date the statement closes. Every balance is computed as at this date; a line dated after it cannot be cleared into this session."
+          required
+          error={fieldErrors['endDate'] ?? missing.endDate}
+          hint="The last date on your statement."
         >
           <FieldLabel>Statement end date</FieldLabel>
           <EndDateInput
@@ -176,10 +192,11 @@ function OpenSessionForm({
         </Field>
 
         <Field
-          error={fieldErrors['statementClosingBalance']}
-          hint="What the statement says the account held at the end date — the claim the reconciliation tests."
+          required
+          error={fieldErrors['statementClosingBalance'] ?? missing.statementClosingBalance}
+          hint="Use the ending balance printed on your statement."
         >
-          <FieldLabel>Statement closing balance</FieldLabel>
+          <FieldLabel>Statement ending balance</FieldLabel>
           <MoneyInput
             value={values.statementClosingBalance}
             onValueChange={(amount) => {
@@ -214,7 +231,7 @@ function EndDateInput({
       onChange={(event) => {
         onChange(event.target.value);
       }}
-      className={cx(CONTROL_CLASSES, 'border-border font-mono tabular-nums')}
+      className={cx(CONTROL_CLASSES, 'tabular-nums')}
     />
   );
 }

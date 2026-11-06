@@ -66,11 +66,8 @@ export function FinaliseRefusal({ error }: { readonly error: unknown }): ReactEl
           The books and the bank do not agree yet
         </p>
         <p className="text-sm text-text-muted">
-          The cleared balance does not equal the statement&rsquo;s closing balance at the end date,
-          so the reconciliation cannot be asserted. Close the difference shown above — clear the
-          missing lines, or correct a clearing on the matching screen — and finalise again. An
-          unpresented cheque is not this: it is a reconciling difference the report explains, not a
-          reason the balances disagree.
+          The cleared balance does not equal the statement&rsquo;s ending balance. Match the missing
+          transactions on the Match tab, then finalize again.
         </p>
       </div>
     );

@@ -1,13 +1,30 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
-import { Button, ErrorBanner, Field, FieldLabel, TextInput, formatMoney } from '../../components';
+import { useNavigate } from 'react-router-dom';
+
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  Pill,
+  TextInput,
+  formatMoney,
+  useToast,
+} from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, formatDateRange, formatTimestamp } from '../../lib/dates';
 import { BalancesPanel } from './balances';
 import type { ReconciliationSession, ReconciliationSessionEvent } from './queries';
 import { useFinaliseSession, useIntentKey, useReopenSession, useSession } from './queries';
-import { FinaliseRefusal } from './refusal';
+import { FinaliseRefusal, isBalanceMismatch } from './refusal';
 import { ReconciliationReportView } from './report';
+import { useMemberName } from './use-member-name';
 
 /**
  * One reconciliation session (OB-087; ROADMAP E5, E6, E7, D-50, D-51).
@@ -21,7 +38,7 @@ import { ReconciliationReportView } from './report';
  *
  * ## Finalisation is the server's to assert, not this screen's to decide
  *
- * The Finalise button is enabled when the difference is zero, because a difference is what
+ * The Finalize button is enabled when the difference is zero, because a difference is what
  * E5 forbids and disabling the button there spares the user a call that would only be
  * refused. But the difference this screen holds was computed on read (D-46), and the figure
  * that decides is the one the server recomputes at the moment of the call — so the button
@@ -44,7 +61,7 @@ export function SessionDetail({
 }: {
   readonly sessionId: string;
   /**
-   * Whether the account this session reconciles is credit-normal — a credit card over a
+   * Whether the account this session reconciles is credit-normal - a credit card over a
    * liability (OB-227b). The balances arrive in the account's normal frame, so this decides
    * whether the panel reads a positive figure as a balance held or an amount owed.
    */
@@ -74,9 +91,11 @@ export function SessionDetail({
     <div className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-text">Reconciliation to {data.endDate}</h2>
-          <p className="text-sm text-text-subtle">
-            Covering {data.startDate} to {data.endDate}
+          <h3 className="text-lg font-semibold text-text">
+            Reconciliation to {formatDate(data.endDate)}
+          </h3>
+          <p className="text-sm text-text-muted">
+            Covering {formatDateRange(data.startDate, data.endDate)}
           </p>
         </div>
         <StateBadge session={data} />
@@ -99,7 +118,7 @@ export function SessionDetail({
             isCreditNormal={isCreditNormal}
           />
           {data.state === 'open' ? (
-            <FinalisePanel session={data} />
+            <FinalizePanel session={data} />
           ) : (
             <ReopenPanel session={data} />
           )}
@@ -117,18 +136,9 @@ function StateBadge({ session }: { readonly session: ReconciliationSession }): R
   const balanced = session.balances.difference === '0' || session.balances.difference === '-0';
   return (
     <div className="flex flex-col items-end gap-1">
-      <span
-        className={cx(
-          'rounded-full border px-2.5 py-0.5 text-xs font-medium',
-          finalised
-            ? 'border-success-border bg-success-soft text-success-text'
-            : 'border-border bg-surface-sunken text-text-muted',
-        )}
-      >
-        {finalised ? 'Finalised' : 'Open'}
-      </span>
+      <Pill tone={finalised ? 'positive' : 'muted'}>{finalised ? 'Finalized' : 'Open'}</Pill>
       {!finalised && (
-        <span className={cx('text-xs', balanced ? 'text-success-text' : 'text-warning-text')}>
+        <span className={cx('text-sm', balanced ? 'text-success-text' : 'text-warning-text')}>
           {balanced ? 'Balances' : 'Not reconciled yet'}
         </span>
       )}
@@ -163,133 +173,195 @@ function TabButton({
 }
 
 /**
- * The finalise control. Enabled when the difference is zero; the call still goes to the
+ * The finalize control. Enabled when the difference is zero; the call still goes to the
  * server, which recomputes the balances and is the one that refuses a mismatch (D-50).
+ *
+ * Finalizing freezes the session's lines until it is reopened, so it confirms first with that
+ * consequence in the sentence (B-8, DS-F3).
  */
-function FinalisePanel({ session }: { readonly session: ReconciliationSession }): ReactElement {
+function FinalizePanel({ session }: { readonly session: ReconciliationSession }): ReactElement {
   const finalise = useFinaliseSession();
   const intentKey = useIntentKey();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [confirming, setConfirming] = useState(false);
+  const [refusal, setRefusal] = useState<unknown>(null);
   const balanced = session.balances.difference === '0' || session.balances.difference === '-0';
+  const remaining = session.unclearedLineCount;
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border p-4">
-      <p className="text-sm text-text">Finalise this reconciliation</p>
-      <p className="text-xs text-text-subtle">
-        Asserts that the cleared balance equals the statement&rsquo;s closing balance at the end
-        date, and freezes the lines this session covered. An unpresented cheque does not stand in
-        the way — it is a reconciling difference, not a disagreement.
+      <p className="text-base font-medium text-text">Finalize this reconciliation</p>
+      <p className="max-w-prose text-sm text-text-muted">
+        Confirms your books match the statement and locks the matched lines until you reopen it.
       </p>
-      {finalise.isError && <FinaliseRefusal error={finalise.error} />}
-      <div>
-        <Button
-          variant="primary"
-          disabled={finalise.isPending || !balanced}
-          onClick={() => {
-            finalise.mutate({
-              sessionId: session.id,
-              idempotencyKey: intentKey(`finalise:${session.id}`),
-            });
-          }}
-        >
-          {finalise.isPending ? 'Finalising…' : 'Finalise reconciliation'}
-        </Button>
+      {refusal !== null && <FinaliseRefusal error={refusal} />}
+      <div className="flex flex-col gap-1">
+        <div>
+          <Button
+            variant="primary"
+            disabled={!balanced}
+            onClick={() => {
+              setRefusal(null);
+              setConfirming(true);
+            }}
+          >
+            Finalize reconciliation
+          </Button>
+        </div>
         {!balanced && (
-          <p className="pt-1 text-xs text-text-subtle">
-            The difference must reach zero first. Clear the missing lines on the matching screen.
+          <p className="text-sm text-text-muted">
+            {remaining > 0
+              ? `Match the remaining ${String(remaining)} ${remaining === 1 ? 'line' : 'lines'} first.`
+              : 'The difference must reach zero first.'}{' '}
+            <button
+              type="button"
+              className="text-accent-text hover:underline"
+              onClick={() => {
+                void navigate(`/banking/match?account=${session.bankAccountId}`);
+              }}
+            >
+              Go to Match
+            </button>
           </p>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Finalize reconciliation to ${formatDate(session.endDate)}?`}
+        consequence={`Statement balance ${formatMoney(session.balances.statementClosingBalance)}, ${String(session.clearedLineCount)} cleared ${session.clearedLineCount === 1 ? 'line' : 'lines'}. This locks those lines until you reopen it.`}
+        confirmLabel="Finalize"
+        onConfirm={async () => {
+          try {
+            await finalise.mutateAsync({
+              sessionId: session.id,
+              idempotencyKey: intentKey(`finalise:${session.id}`),
+            });
+          } catch (error) {
+            // The mismatch has its own reading and a next step; show it on the page.
+            if (!isBalanceMismatch(error)) throw error;
+            setRefusal(error);
+            return;
+          }
+          toast.success(`Reconciled to ${formatDate(session.endDate)}`);
+        }}
+      />
     </div>
   );
 }
 
 /**
- * The reopen control (E6). Requires a `reason` — a required field, because who and when are
+ * The reopen control (E6). Requires a `reason` - a required field, because who and when are
  * known without asking and why is not. It is `banking.reopen`-gated; a role without the
  * permission is refused with `permission_denied`, which `ErrorBanner` phrases as "not
- * available to you".
+ * available to you". The reason is typed inside the dialog, so a failure renders there too.
  */
 function ReopenPanel({ session }: { readonly session: ReconciliationSession }): ReactElement {
   const reopen = useReopenSession();
   const intentKey = useIntentKey();
+  const toast = useToast();
+  const formId = useId();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [attempted, setAttempted] = useState(false);
 
-  const canSubmit = reason.trim() !== '' && !reopen.isPending;
+  function close(next: boolean): void {
+    setOpen(next);
+    if (!next) {
+      setReason('');
+      setAttempted(false);
+      reopen.reset();
+    }
+  }
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border p-4">
-      <p className="text-sm text-text">Reopen this reconciliation</p>
-      <p className="text-xs text-text-subtle">
-        Reverts it to open so its clearings can change again. The reason is kept on the record — it
-        is the one part a later reader cannot reconstruct.
+      <p className="text-base font-medium text-text">Reopen this reconciliation</p>
+      <p className="max-w-prose text-sm text-text-muted">
+        Unlocks its lines so matches can change. You will be asked for a reason.
       </p>
-      {reopen.isError && <ErrorBanner error={reopen.error} />}
-      {open ? (
-        <form
-          className="flex flex-col gap-2"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!canSubmit) return;
-            reopen.mutate({
-              sessionId: session.id,
-              reason: reason.trim(),
-              idempotencyKey: intentKey(`reopen:${session.id}:${reason.trim()}`),
-            });
+      <div>
+        <Button
+          onClick={() => {
+            setOpen(true);
           }}
         >
-          <Field hint="Required. Why this finalised reconciliation is being reopened.">
-            <FieldLabel>Reason</FieldLabel>
-            <TextInput
-              value={reason}
-              autoComplete="off"
-              onChange={(event) => {
-                setReason(event.target.value);
-              }}
-            />
-          </Field>
-          <div className="flex gap-2">
-            <Button
-              variant="ghost"
-              disabled={reopen.isPending}
-              onClick={() => {
-                setOpen(false);
-                setReason('');
-              }}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" disabled={!canSubmit}>
-              {reopen.isPending ? 'Reopening…' : 'Reopen'}
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <div>
-          <Button
-            onClick={() => {
-              setOpen(true);
+          Reopen…
+        </Button>
+      </div>
+
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent
+          title="Reopen this reconciliation?"
+          description={`It was finalized to ${formatDate(session.endDate)}. Reopening unlocks its lines.`}
+          error={reopen.isError ? reopen.error : undefined}
+          footer={
+            <>
+              <DialogClose asChild>
+                <Button disabled={reopen.isPending}>Cancel</Button>
+              </DialogClose>
+              <Button type="submit" form={formId} variant="primary" loading={reopen.isPending}>
+                Reopen
+              </Button>
+            </>
+          }
+        >
+          <form
+            id={formId}
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              setAttempted(true);
+              const trimmed = reason.trim();
+              if (trimmed === '') return;
+              reopen.mutate(
+                {
+                  sessionId: session.id,
+                  reason: trimmed,
+                  idempotencyKey: intentKey(`reopen:${session.id}:${trimmed}`),
+                },
+                {
+                  onSuccess: () => {
+                    toast.success(`Reopened the reconciliation to ${formatDate(session.endDate)}`);
+                    close(false);
+                  },
+                },
+              );
             }}
           >
-            Reopen…
-          </Button>
-        </div>
-      )}
+            <Field
+              required
+              hint="Kept on the record for whoever reads the history later."
+              error={attempted && reason.trim() === '' ? 'Enter a reason.' : undefined}
+            >
+              <FieldLabel>Reason</FieldLabel>
+              <TextInput
+                value={reason}
+                autoComplete="off"
+                onChange={(event) => {
+                  setReason(event.target.value);
+                }}
+              />
+            </Field>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 const EVENT_LABEL: Readonly<Record<ReconciliationSessionEvent['type'], string>> = {
   opened: 'Opened',
-  finalised: 'Finalised',
+  finalised: 'Finalized',
   reopened: 'Reopened',
 };
 
 /**
- * The append-only record (E6): every open, finalise and reopen, with who and when, the
- * reason on a reopen, and the figure that was asserted on a finalise — captured at the
- * moment of the assertion so a session finalised, reopened, corrected and finalised again
+ * The append-only record (E6): every open, finalize and reopen, with who and when, the
+ * reason on a reopen, and the figure that was asserted on a finalize - captured at the
+ * moment of the assertion so a session finalized, reopened, corrected and finalized again
  * shows what each assertion actually claimed.
  */
 function EventLog({
@@ -297,9 +369,10 @@ function EventLog({
 }: {
   readonly events: readonly ReconciliationSessionEvent[];
 }): ReactElement {
+  const memberName = useMemberName();
   return (
     <section aria-label="History" className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-text">History</h3>
+      <h3 className="text-sm font-medium text-text-muted">History</h3>
       <ol className="flex flex-col gap-2">
         {events.map((event) => (
           <li
@@ -307,12 +380,14 @@ function EventLog({
             className="flex flex-col gap-0.5 rounded-md border border-border bg-surface p-3"
           >
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-sm font-medium text-text">{EVENT_LABEL[event.type]}</span>
-              <time className="font-mono text-xs text-text-subtle">{event.occurredAt}</time>
+              <span className="text-base font-medium text-text">{EVENT_LABEL[event.type]}</span>
+              <time dateTime={event.occurredAt} className="text-sm tabular-nums text-text-muted">
+                {formatTimestamp(event.occurredAt)}
+              </time>
             </div>
-            <span className="text-xs text-text-subtle">by {event.actorUserId}</span>
+            <span className="text-sm text-text-muted">by {memberName(event.actorUserId)}</span>
             {event.type === 'finalised' && event.statementClosingBalance !== null && (
-              <span className="text-xs text-text-muted">
+              <span className="text-sm text-text-muted">
                 Asserted{' '}
                 <span className="font-mono tabular-nums">
                   {formatMoney(event.statementClosingBalance)}
@@ -320,7 +395,7 @@ function EventLog({
               </span>
             )}
             {event.reason !== null && (
-              <span className="text-xs text-text-muted">Reason: {event.reason}</span>
+              <span className="text-sm text-text-muted">Reason: {event.reason}</span>
             )}
           </li>
         ))}

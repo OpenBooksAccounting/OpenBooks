@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { Button, Combobox, Field, FieldLabel, Select } from '../../components';
+import { Button, Combobox, Field, FieldLabel, FilterPanel, Select } from '../../components';
+import { useSelectedBankAccount } from '../banking/bank-account-selection';
+import { SectionHeader } from '../banking/section-header';
 import { OpenSessionDialog } from './open-session-dialog';
 import type { SessionFilters, SessionState } from './queries';
-import { NO_SESSION_FILTERS, useBankAccountOptions, useLedgerAccount } from './queries';
+import { useLedgerAccount } from './queries';
 import { SessionDetail } from './session-detail';
 import { SessionList } from './session-list';
 
@@ -13,8 +15,8 @@ import { SessionList } from './session-list';
  *
  * A reconciliation is a session against one bank account: it tests what the ledger holds
  * against what a statement claims, at a stated closing balance and date, and either asserts
- * the two agree (finalise, E5) or reports why they do not. This screen opens sessions, lists
- * them, and drills into one to finalise, reopen and read its report. It does not *clear*
+ * the two agree (finalize, E5) or reports why they do not. This screen opens sessions, lists
+ * them, and drills into one to finalize, reopen and read its report. It does not *clear*
  * lines into a session — that is the matching screen (OB-086).
  *
  * ## What this screen is careful not to couple
@@ -33,9 +35,9 @@ import { SessionList } from './session-list';
  */
 
 const STATE_OPTIONS = [
-  { value: 'any', label: 'Open and finalised' },
+  { value: 'any', label: 'Open and finalized' },
   { value: 'open', label: 'Open' },
-  { value: 'finalised', label: 'Finalised' },
+  { value: 'finalised', label: 'Finalized' },
 ];
 
 const ANY = 'any';
@@ -46,52 +48,55 @@ function toState(value: string): SessionState | null {
 }
 
 export function ReconciliationScreen(): ReactElement {
-  const [filters, setFilters] = useState<SessionFilters>(NO_SESSION_FILTERS);
+  // The bank account is the banking section's shared selection (B-5).
+  const { accounts, selectedId, setSelectedId } = useSelectedBankAccount();
+  const [state, setState] = useState<SessionState | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const detailRef = useRef<HTMLDivElement>(null);
 
-  const accounts = useBankAccountOptions();
+  const filters: SessionFilters = { bankAccountId: selectedId, state };
 
   // The ledger account the chosen bank account *is* (D-46), fetched only for its
   // `normalBalance`: the balances the server sends are in the account's normal frame
   // (OB-227b), so on a credit-normal account a positive figure is the amount owed and the
   // detail panel labels it as such. The bank-account row already holds `accountId`, so this
   // is one extra `GET`, not a second lookup the user waits on to pick an account.
-  const selectedBankAccount = accounts.find((account) => account.id === filters.bankAccountId);
+  const selectedBankAccount = accounts.find((account) => account.id === selectedId);
   const ledgerAccount = useLedgerAccount(selectedBankAccount?.accountId ?? null);
   const isCreditNormal = ledgerAccount.data?.normalBalance === 'credit';
 
-  function filter<K extends keyof SessionFilters>(key: K, value: SessionFilters[K]): void {
-    setFilters((current) => ({ ...current, [key]: value }));
-  }
+  // The detail renders below the list and can start off screen; bring it into view when a
+  // session is chosen (B-9). Optional-called because jsdom has no scrollIntoView.
+  useEffect(() => {
+    if (selected !== null)
+      detailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [selected]);
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Reconciliation</h1>
-          <p className="max-w-form text-text-muted">
-            Test what the books hold against what a statement claims. Finalising asserts they agree
-            at a stated balance; an unpresented cheque is a reconciling difference the report
-            explains, not a reason they disagree.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={filters.bankAccountId === null}
-          onClick={() => {
-            setOpening(true);
-          }}
-        >
-          Open reconciliation
-        </Button>
-      </div>
+      <SectionHeader
+        title="Reconciliation"
+        description="Check that your books match your bank statement."
+        actions={
+          <Button
+            variant="primary"
+            disabled={selectedId === null}
+            title={selectedId === null ? 'Choose a bank account first' : undefined}
+            onClick={() => {
+              setOpening(true);
+            }}
+          >
+            Open reconciliation
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
+      <FilterPanel activeCount={state === null ? 0 : 1}>
         <Field className="w-64">
           <FieldLabel>Bank account</FieldLabel>
           <Combobox
-            value={filters.bankAccountId}
+            value={selectedId}
             options={accounts.map((account) => ({
               value: account.id,
               label: account.name,
@@ -99,7 +104,7 @@ export function ReconciliationScreen(): ReactElement {
             }))}
             placeholder="Choose a bank account…"
             onValueChange={(bankAccountId) => {
-              filter('bankAccountId', bankAccountId);
+              setSelectedId(bankAccountId);
               // The selected session belongs to the account that was showing; changing
               // account clears it rather than leaving a detail panel for a session no longer
               // in the list.
@@ -111,31 +116,40 @@ export function ReconciliationScreen(): ReactElement {
         <Field className="w-52">
           <FieldLabel>State</FieldLabel>
           <Select
-            value={filters.state ?? ANY}
+            value={state ?? ANY}
             options={STATE_OPTIONS}
             onValueChange={(value) => {
-              filter('state', toState(value));
+              setState(toState(value));
             }}
           />
         </Field>
-      </div>
+      </FilterPanel>
 
-      <SessionList filters={filters} selectedId={selected} onSelect={setSelected} />
+      <SessionList
+        filters={filters}
+        selectedId={selected}
+        onSelect={setSelected}
+        onOpenReconciliation={() => {
+          setOpening(true);
+        }}
+      />
 
       {selected !== null && (
-        <SessionDetail
-          /* Keyed on the session, so opening a second starts from its own state rather than
-             the previous panel's tab and half-typed reopen reason. */
-          key={selected}
-          sessionId={selected}
-          isCreditNormal={isCreditNormal}
-        />
+        <div ref={detailRef}>
+          <SessionDetail
+            /* Keyed on the session, so opening a second starts from its own state rather than
+               the previous panel's tab and half-typed reopen reason. */
+            key={selected}
+            sessionId={selected}
+            isCreditNormal={isCreditNormal}
+          />
+        </div>
       )}
 
       <OpenSessionDialog
         open={opening}
         onOpenChange={setOpening}
-        bankAccountId={filters.bankAccountId}
+        bankAccountId={selectedId}
         onOpened={(sessionId) => {
           // Selected rather than merely listed: the detail panel is where the balance the
           // new session must agree with is stated, which is what the person who opened it

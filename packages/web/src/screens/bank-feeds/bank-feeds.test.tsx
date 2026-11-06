@@ -101,12 +101,12 @@ describe('BankFeedsScreen', () => {
     renderWithQueryClient(<BankFeedsScreen />);
 
     expect(await screen.findByText('Barclays Current')).toBeInTheDocument();
-    expect(screen.getByText('Stripe Financial Connections')).toBeInTheDocument();
+    expect(screen.getByText('Stripe feed')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText(/provider timeout/)).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Sync Stripe Financial Connections now' }),
-    ).toBeInTheDocument();
+    // Provider text is never printed raw (B-23).
+    expect(screen.getByText('The last sync failed. Try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/provider timeout/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sync Stripe feed now' })).toBeInTheDocument();
   });
 
   it('shows "Never" for a connection the sync has not reached yet, not a blank cell', async () => {
@@ -165,7 +165,10 @@ describe('BankFeedsScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<BankFeedsScreen />);
 
-    const connectButton = await screen.findByRole('button', { name: 'Connect a bank feed' });
+    const [connectButton] = await screen.findAllByRole('button', {
+      name: 'Connect a bank feed',
+    });
+    if (connectButton === undefined) throw new Error('no connect button');
     await waitFor(() => {
       expect(connectButton).toBeEnabled();
     });
@@ -173,10 +176,10 @@ describe('BankFeedsScreen', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Connect a bank feed' });
 
-    await user.click(within(dialog).getByRole('combobox', { name: 'Bank account' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /^Bank account/ }));
     await user.click(await screen.findByText('Barclays Current'));
 
-    await user.type(within(dialog).getByLabelText('Restricted key'), 'rk_test_verysecret');
+    await user.type(within(dialog).getByLabelText(/^Restricted key/), 'rk_test_verysecret');
 
     await user.click(within(dialog).getByRole('button', { name: 'Find accounts' }));
 
@@ -236,13 +239,12 @@ describe('BankFeedsScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<BankFeedsScreen />);
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Sync Stripe Financial Connections now' }),
-    );
+    await user.click(await screen.findByRole('button', { name: 'Sync Stripe feed now' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);
     });
+    expect(await screen.findByText('Synced 3 new transactions')).toBeInTheDocument();
     const posted = stub.calls.find((call) => call.method === 'POST');
     expect(posted?.path).toBe(`/v1/bank-feeds/${CONNECTION_ID}/sync`);
     expect(posted?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
@@ -263,9 +265,8 @@ describe('BankFeedsScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<BankFeedsScreen />);
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Disconnect Stripe Financial Connections' }),
-    );
+    await user.click(await screen.findByRole('button', { name: 'More actions for Stripe feed' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Disconnect' }));
 
     // The confirmation, not the deactivate, is what the row action opens first.
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect this bank feed?' });
@@ -274,6 +275,7 @@ describe('BankFeedsScreen', () => {
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);
     });
+    expect(await screen.findByText('Disconnected Barclays Current')).toBeInTheDocument();
     const posted = stub.calls.find((call) => call.method === 'POST');
     expect(posted?.path).toBe(`/v1/bank-feeds/${CONNECTION_ID}/deactivate`);
     expect(posted?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);

@@ -12,18 +12,14 @@ import {
 } from '../../components';
 import { newIdempotencyKey } from '../../api';
 import { cx } from '../../lib/cx';
+import { useSelectedBankAccount } from '../banking/bank-account-selection';
+import { SectionHeader } from '../banking/section-header';
 import { ImportProgress } from './import-progress';
 import { MappingEditor, initialMappingDraft, toDefinition } from './mapping-editor';
 import type { ColumnOption, MappingDraft } from './mapping-editor';
 import { ImportPreview } from './preview';
 import type { BankStatementFormat } from './queries';
-import {
-  useBankAccountOptions,
-  useBankImportMappings,
-  usePreviewImport,
-  useSaveMapping,
-  useStartImport,
-} from './queries';
+import { useBankImportMappings, usePreviewImport, useSaveMapping, useStartImport } from './queries';
 
 /**
  * Import a bank statement from a file (OB-085; ROADMAP D-41, D-42, D-49, acceptance E1).
@@ -55,9 +51,10 @@ const FORMATS: readonly { readonly value: BankStatementFormat; readonly label: s
 const BUILD = 'build';
 
 export function BankImportScreen(): ReactElement {
-  const accounts = useBankAccountOptions();
+  // The account is the banking section's shared selection (B-5), so the one chosen on
+  // another tab - or named by a link - is already here.
+  const { accounts, selectedId: accountId, setSelectedId: setAccountId } = useSelectedBankAccount();
 
-  const [accountId, setAccountId] = useState<string | null>(null);
   const [format, setFormat] = useState<BankStatementFormat>('csv');
   const [fileName, setFileName] = useState<string | null>(null);
   const [content, setContent] = useState<string | null>(null);
@@ -209,17 +206,14 @@ export function BankImportScreen(): ReactElement {
   const selectedSaved = (mappings.data ?? []).find((mapping) => mapping.id === mappingSource);
 
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Import a bank statement</h1>
-        <p className="max-w-form text-text-muted">
-          Upload a CSV or OFX file. Re-importing an overlapping statement is safe — rows already on
-          the account are recognised and skipped, never doubled.
-        </p>
-      </div>
+    <div className="flex flex-col gap-6">
+      <SectionHeader
+        title="Import a bank statement"
+        description="Upload a CSV or OFX file from your bank. Re-importing the same period is safe."
+      />
 
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <Field className="w-72">
+        <Field required className="w-72">
           <FieldLabel>Bank account</FieldLabel>
           <Combobox
             value={accountId}
@@ -233,7 +227,7 @@ export function BankImportScreen(): ReactElement {
           />
         </Field>
 
-        <Field className="w-40">
+        <Field required className="w-40">
           <FieldLabel>Format</FieldLabel>
           <Select
             value={format}
@@ -245,7 +239,13 @@ export function BankImportScreen(): ReactElement {
         </Field>
 
         <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium text-text">File</span>
+          <span className="text-sm font-medium text-text">
+            File
+            <span aria-hidden className="ml-0.5 text-danger-text">
+              *
+            </span>
+            <span className="sr-only"> (required)</span>
+          </span>
           <input
             type="file"
             // Extensions carry this, not MIME: an OS with no registered MIME type for
@@ -259,7 +259,7 @@ export function BankImportScreen(): ReactElement {
             onChange={onFile}
             className={cx(
               'block text-sm text-text-muted',
-              'file:mr-3 file:rounded-md file:border file:border-border file:bg-surface',
+              'file:mr-3 file:rounded-md file:border file:border-control file:bg-surface',
               'file:px-3 file:py-1.5 file:text-text hover:file:bg-surface-hover',
             )}
           />
@@ -283,7 +283,7 @@ export function BankImportScreen(): ReactElement {
           </Field>
 
           {usingSaved ? (
-            <p className="rounded-lg border border-border bg-surface p-3 text-sm text-text-muted">
+            <p className="max-w-prose rounded-lg border border-border bg-surface p-3 text-sm text-text-muted">
               Reading this file with the saved mapping
               {selectedSaved === undefined ? '' : ` “${selectedSaved.name}”`}. Choose “Build a new
               mapping” to change how the columns are read.
@@ -300,19 +300,18 @@ export function BankImportScreen(): ReactElement {
                   <FieldLabel>Save this mapping as</FieldLabel>
                   <TextInput
                     value={saveAsName}
-                    placeholder="e.g. Barclays Current"
+                    placeholder="e.g. Chase Checking"
                     onChange={(event) => {
                       setSaveAsName(event.target.value);
                     }}
                   />
                 </Field>
                 <Button
-                  disabled={
-                    definition === null || saveAsName.trim() === '' || saveMutation.isPending
-                  }
+                  disabled={definition === null || saveAsName.trim() === ''}
+                  loading={saveMutation.isPending}
                   onClick={saveMapping}
                 >
-                  {saveMutation.isPending ? 'Saving…' : 'Save mapping for reuse'}
+                  Save mapping for reuse
                 </Button>
               </div>
             </>
@@ -323,7 +322,7 @@ export function BankImportScreen(): ReactElement {
       )}
 
       {content !== null && format === 'ofx' && (
-        <p className="rounded-lg border border-border bg-surface p-3 text-sm text-text-muted">
+        <p className="max-w-prose rounded-lg border border-border bg-surface p-3 text-sm text-text-muted">
           OFX files name their own fields, so no column mapping is needed. Preview to see the rows
           that would be imported.
         </p>
@@ -331,17 +330,21 @@ export function BankImportScreen(): ReactElement {
 
       {importId === null && (
         <>
-          <div className="flex gap-2">
-            <Button disabled={!ready || previewMutation.isPending} onClick={runPreview}>
-              {previewMutation.isPending ? 'Reading…' : 'Preview'}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={!ready} loading={previewMutation.isPending} onClick={runPreview}>
+              Preview
             </Button>
             <Button
               variant="primary"
-              disabled={!ready || preview === null || startMutation.isPending}
+              disabled={!ready || preview === null}
+              loading={startMutation.isPending}
               onClick={runImport}
             >
-              {startMutation.isPending ? 'Starting…' : 'Import'}
+              Import
             </Button>
+            {ready && preview === null && (
+              <p className="text-sm text-text-muted">Preview the file first, then import it.</p>
+            )}
           </div>
 
           {previewMutation.isError && (
@@ -354,7 +357,7 @@ export function BankImportScreen(): ReactElement {
       )}
 
       {importId !== null && (
-        <ImportProgress importId={importId} onDone={startOver} onImportAnother={startOver} />
+        <ImportProgress importId={importId} bankAccountId={accountId} onImportAnother={startOver} />
       )}
     </div>
   );

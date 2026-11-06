@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +21,9 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
+import { Toaster, ToastProvider } from '../../components';
 import { createQueryClient } from '../../query/client';
+import { BankAccountSelectionProvider } from '../banking/bank-account-selection';
 import { ReconciliationScreen } from './reconciliation';
 import type {
   BankAccount,
@@ -222,12 +225,38 @@ function stubBankAccounts(): void {
   // The detail panel resolves the ledger account for its `normalBalance` (OB-227b); every
   // test that opens a session touches this route.
   stubLedgerAccount();
+  // History names people, not ids (B-7).
+  stub('GET', '/v1/members', () =>
+    json(200, {
+      members: [
+        {
+          userId: USER,
+          displayName: 'Maria Chen',
+          email: 'maria@example.com',
+          isActive: true,
+          roleCode: 'owner',
+          roleId: '77777777-7777-4777-8777-777777777777',
+          roleName: 'Owner',
+          invitedByUserId: null,
+          createdAt: '2026-01-01T09:00:00.000Z',
+          updatedAt: '2026-01-01T09:00:00.000Z',
+        },
+      ],
+    }),
+  );
 }
 
 function renderScreen(): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <ReconciliationScreen />
+      <MemoryRouter initialEntries={['/banking/reconcile']}>
+        <ToastProvider>
+          <BankAccountSelectionProvider>
+            <ReconciliationScreen />
+          </BankAccountSelectionProvider>
+          <Toaster />
+        </ToastProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -240,10 +269,9 @@ function requestsTo(method: string, pathname: string): Request[] {
 
 /** Selects the one bank account and opens its one session's detail panel. */
 async function openSessionDetail(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(await screen.findByRole('combobox', { name: 'Bank account' }));
-  await user.click(await screen.findByRole('option', { name: /Barclays Current/ }));
+  // The lone account is selected for us (B-5); no picking needed.
   await user.click(
-    await screen.findByRole('button', { name: 'Open the reconciliation to 2026-03-31' }),
+    await screen.findByRole('button', { name: 'Open the reconciliation to Mar 31, 2026' }),
   );
 }
 
@@ -284,15 +312,16 @@ describe('ReconciliationScreen — opening', () => {
 
     renderScreen();
 
-    await user.click(await screen.findByRole('combobox', { name: 'Bank account' }));
-    await user.click(await screen.findByRole('option', { name: /Barclays Current/ }));
-
-    await user.click(screen.getByRole('button', { name: 'Open reconciliation' }));
+    await user.click(await screen.findByRole('button', { name: 'Open reconciliation' }));
     const dialog = await screen.findByRole('dialog', { name: 'Open a reconciliation' });
 
-    await user.type(within(dialog).getByLabelText('Statement end date'), '2026-03-31');
+    const endDate = within(dialog).getByLabelText(/^Statement end date/);
+    // Starts as last month's end (B-9); the person overrides it for any other statement.
+    expect(endDate).not.toHaveValue('');
+    await user.clear(endDate);
+    await user.type(endDate, '2026-03-31');
     await user.type(
-      within(dialog).getByRole('textbox', { name: 'Statement closing balance' }),
+      within(dialog).getByRole('textbox', { name: /^Statement ending balance/ }),
       '1000',
     );
 
@@ -320,7 +349,7 @@ describe('ReconciliationScreen — the session detail', () => {
    * reconciling difference — an unpresented cheque — and it is non-zero and shown alongside,
    * never as the reason the account does not balance.
    */
-  it('shows cleared, statement, a zero difference and a non-zero uncleared amount, with finalise enabled', async () => {
+  it('shows cleared, statement, a zero difference and a non-zero uncleared amount, with finalize enabled', async () => {
     const user = userEvent.setup();
 
     stubBankAccounts();
@@ -337,7 +366,7 @@ describe('ReconciliationScreen — the session detail', () => {
     expect(test).toHaveTextContent('$1,000.00'); // cleared and statement both
     expect(test).toHaveTextContent('Balanced');
 
-    const differences = screen.getByRole('region', { name: 'Reconciling differences' });
+    const differences = screen.getByRole('region', { name: 'Timing differences' });
     // The unpresented cheque, signed, shown as an expected difference — not netted into the
     // verdict above.
     expect(differences).toHaveTextContent('-$500.00');
@@ -345,7 +374,7 @@ describe('ReconciliationScreen — the session detail', () => {
 
     // Zero difference, so the assertion is allowed — the server still decides, but the
     // control is not disabled.
-    expect(screen.getByRole('button', { name: 'Finalise reconciliation' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Finalize reconciliation' })).toBeEnabled();
   });
 
   /**
@@ -366,7 +395,9 @@ describe('ReconciliationScreen — the session detail', () => {
     renderScreen();
     await openSessionDetail(user);
 
-    expect(await screen.findByText(/a positive figure is the amount owed/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/a positive number means you owe this amount/),
+    ).toBeInTheDocument();
   });
 
   /**
@@ -386,7 +417,7 @@ describe('ReconciliationScreen — the session detail', () => {
     await openSessionDetail(user);
 
     expect(await screen.findByRole('region', { name: 'The reconciliation' })).toBeInTheDocument();
-    expect(screen.queryByText(/amount owed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you owe this amount/)).not.toBeInTheDocument();
   });
 
   /**
@@ -415,12 +446,68 @@ describe('ReconciliationScreen — the session detail', () => {
     renderScreen();
     await openSessionDetail(user);
 
-    await user.click(await screen.findByRole('button', { name: 'Finalise reconciliation' }));
+    await user.click(await screen.findByRole('button', { name: 'Finalize reconciliation' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Finalize reconciliation to Mar 31, 2026?',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Finalize' }));
 
     const refusal = await screen.findByRole('alert');
     expect(refusal).toHaveTextContent('The books and the bank do not agree yet');
-    // An unpresented cheque is named as the thing this is not.
-    expect(refusal).toHaveTextContent(/reconciling difference/);
+    expect(refusal).toHaveTextContent(/Match the missing transactions/);
+  });
+
+  /**
+   * Finalizing locks lines until reopened, so it asks first and says so (B-8), then confirms
+   * with a toast. Nothing is posted before the confirm.
+   */
+  it('asks before finalizing, naming the consequence, and toasts on success', async () => {
+    const user = userEvent.setup();
+
+    stubBankAccounts();
+    stub('GET', '/v1/reconciliation-sessions', () =>
+      json(200, { items: [summaryOf(session())], nextCursor: null }),
+    );
+    stub('GET', `/v1/reconciliation-sessions/${SESSION}`, () => json(200, session()));
+    stub('POST', `/v1/reconciliation-sessions/${SESSION}/finalise`, () =>
+      json(200, finalisedSession()),
+    );
+
+    renderScreen();
+    await openSessionDetail(user);
+
+    await user.click(await screen.findByRole('button', { name: 'Finalize reconciliation' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Finalize reconciliation to Mar 31, 2026?',
+    });
+    expect(dialog).toHaveTextContent(
+      'Statement balance $1,000.00, 4 cleared lines. This locks those lines until you reopen it.',
+    );
+    expect(requestsTo('POST', `/v1/reconciliation-sessions/${SESSION}/finalise`)).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Finalize' }));
+
+    expect(await screen.findByText('Reconciled to Mar 31, 2026')).toBeInTheDocument();
+    expect(requestsTo('POST', `/v1/reconciliation-sessions/${SESSION}/finalise`)).toHaveLength(1);
+  });
+
+  it('shows who did what by name, with readable timestamps, not ids', async () => {
+    const user = userEvent.setup();
+    const finalised = finalisedSession();
+
+    stubBankAccounts();
+    stub('GET', '/v1/reconciliation-sessions', () =>
+      json(200, { items: [summaryOf(finalised)], nextCursor: null }),
+    );
+    stub('GET', `/v1/reconciliation-sessions/${SESSION}`, () => json(200, finalised));
+
+    renderScreen();
+    await openSessionDetail(user);
+
+    const history = await screen.findByRole('region', { name: 'History' });
+    await within(history).findAllByText('by Maria Chen');
+    expect(history).not.toHaveTextContent(USER);
+    expect(history).not.toHaveTextContent('2026-04-02T09:00:00.000Z');
   });
 
   /**
@@ -444,17 +531,18 @@ describe('ReconciliationScreen — the session detail', () => {
     await openSessionDetail(user);
 
     await user.click(await screen.findByRole('button', { name: 'Reopen…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reopen this reconciliation?' });
 
-    // Nothing typed: the confirm is refused client-side, but the reason is not invented.
-    const confirm = screen.getByRole('button', { name: 'Reopen' });
-    expect(confirm).toBeDisabled();
+    // Nothing typed: submitting is refused client-side and nothing is posted.
+    await user.click(within(dialog).getByRole('button', { name: 'Reopen' }));
+    expect(await within(dialog).findByText('Enter a reason.')).toBeInTheDocument();
+    expect(requestsTo('POST', `/v1/reconciliation-sessions/${SESSION}/reopen`)).toHaveLength(0);
 
     await user.type(
-      screen.getByRole('textbox', { name: 'Reason' }),
+      within(dialog).getByRole('textbox', { name: /^Reason/ }),
       'Bank corrected a duplicated line',
     );
-    expect(confirm).toBeEnabled();
-    await user.click(confirm);
+    await user.click(within(dialog).getByRole('button', { name: 'Reopen' }));
 
     const [posted] = requestsTo('POST', `/v1/reconciliation-sessions/${SESSION}/reopen`);
     expect(posted).toBeDefined();
@@ -484,15 +572,16 @@ describe('ReconciliationScreen — the session detail', () => {
 
     const items = await screen.findByRole('region', { name: 'Reconciling items' });
     expect(items).toHaveTextContent('Cheque 1041 to Acme');
-    expect(items).toHaveTextContent('2026-03-28');
+    expect(items).toHaveTextContent('Mar 28, 2026');
     expect(items).toHaveTextContent('-$500.00');
     // The tie: the items sum to the uncleared amount.
-    expect(items).toHaveTextContent(/sum to the uncleared amount/);
+    expect(items).toHaveTextContent(/add up to/);
 
     const lines = screen.getByRole('region', { name: 'Uncleared statement lines' });
     expect(lines).toHaveTextContent('Faster payment in');
-    expect(lines).toHaveTextContent('2026-03-30');
-    // Positive, signed so its direction reads.
-    expect(lines).toHaveTextContent('+$250.00');
+    expect(lines).toHaveTextContent('Mar 30, 2026');
+    // No colour or forced plus by sign (DS-C3): the figure alone.
+    expect(lines).toHaveTextContent('$250.00');
+    expect(lines).not.toHaveTextContent('+$250.00');
   });
 });

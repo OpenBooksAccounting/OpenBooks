@@ -39,15 +39,9 @@ function isZero(wireAmount: string): boolean {
   return wireAmount === '0' || wireAmount === '-0';
 }
 
-function isNegative(wireAmount: string): boolean {
-  return wireAmount.startsWith('-') && wireAmount !== '-0';
-}
-
 /**
- * A signed figure whose sign is made to read. `formatMoney` carries the `-`; the `+` is
- * added for a positive non-zero amount so a reconciling difference states its direction
- * — money the books show that the bank has not, versus the other way round — rather than
- * leaving the reader to infer it.
+ * A signed figure: the minus sign carries the direction, and colour does not (DS-C3) - money
+ * the bank has not caught up with is not good or bad news.
  */
 export function SignedAmount({
   value,
@@ -56,18 +50,8 @@ export function SignedAmount({
   readonly value: string;
   readonly className?: string | undefined;
 }): ReactElement {
-  const formatted = formatMoney(value);
-  const withSign = isZero(value) || isNegative(value) ? formatted : `+${formatted}`;
   return (
-    <span
-      className={cx(
-        'font-mono tabular-nums',
-        isNegative(value) ? 'text-amount-negative' : 'text-amount-positive',
-        className,
-      )}
-    >
-      {withSign}
-    </span>
+    <span className={cx('font-mono tabular-nums text-text', className)}>{formatMoney(value)}</span>
   );
 }
 
@@ -83,8 +67,8 @@ function Figure({
   return (
     <div className="flex items-baseline justify-between gap-4 py-1.5">
       <div className="flex min-w-0 flex-col">
-        <span className="text-sm text-text">{label}</span>
-        <span className="text-xs text-text-subtle">{hint}</span>
+        <span className="text-base text-text">{label}</span>
+        <span className="text-sm text-text-muted">{hint}</span>
       </div>
       <div className="shrink-0 text-right">{children}</div>
     </div>
@@ -99,7 +83,7 @@ export function BalancesPanel({
   readonly balances: ReconciliationBalances;
   readonly unclearedLineCount: number;
   /**
-   * Whether the reconciled account is credit-normal — a credit card over a liability
+   * Whether the reconciled account is credit-normal - a credit card over a liability
    * (OB-227b). The server sends these balances in the account's normal frame, so on such an
    * account a positive figure is the amount *owed*, not money held. The panel does no
    * arithmetic on that (D-46); it only says which way the sign reads.
@@ -110,28 +94,30 @@ export function BalancesPanel({
 
   return (
     <div className="flex flex-col gap-4">
+      <p className="max-w-prose text-base text-text-muted">
+        Your books and your statement should end at the same balance. Here is how close they are.
+      </p>
       {isCreditNormal && (
-        <p className="rounded-md border border-border bg-surface-sunken px-3 py-2 text-xs text-text-subtle">
-          This is a credit-normal account, such as a credit card. Its balances are shown in the
-          account&rsquo;s normal frame, so a positive figure is the amount owed.
+        <p className="max-w-prose rounded-md border border-border bg-surface-sunken px-3 py-2 text-sm text-text-muted">
+          For credit cards, a positive number means you owe this amount.
         </p>
       )}
       <section
         aria-label="The reconciliation"
         className="flex flex-col rounded-lg border border-border bg-surface p-4"
       >
-        <h3 className="pb-1 text-sm font-semibold text-text">What must agree to finalise</h3>
+        <h3 className="pb-1 text-sm font-medium text-text-muted">Must match to finalize</h3>
         <Figure
           label="Cleared balance"
-          hint="Opening balance plus every line cleared into this session — what the bank has actually processed."
+          hint="Opening balance plus the transactions matched so far."
         >
           <span className="font-mono tabular-nums text-text">
             {formatMoney(balances.clearedBalance)}
           </span>
         </Figure>
         <Figure
-          label="Statement closing balance"
-          hint="What the statement says the account held at the end date — the claim from outside being tested."
+          label="Statement ending balance"
+          hint="The ending balance printed on your statement."
         >
           <span className="font-mono tabular-nums text-text">
             {formatMoney(balances.statementClosingBalance)}
@@ -141,9 +127,9 @@ export function BalancesPanel({
         <div className="mt-1 border-t border-border pt-2">
           <div className="flex items-baseline justify-between gap-4">
             <div className="flex min-w-0 flex-col">
-              <span className="text-sm font-medium text-text">Difference</span>
-              <span className="text-xs text-text-subtle">
-                Statement closing balance minus cleared balance. It must reach zero to finalise.
+              <span className="text-base font-medium text-text">Difference</span>
+              <span className="text-sm text-text-muted">
+                Statement balance minus cleared. Must be zero.
               </span>
             </div>
             <div className="shrink-0 text-right">
@@ -158,7 +144,7 @@ export function BalancesPanel({
               )}
               <span
                 className={cx(
-                  'block text-xs',
+                  'block text-sm',
                   balanced ? 'text-success-text' : 'text-warning-text',
                 )}
               >
@@ -170,30 +156,23 @@ export function BalancesPanel({
       </section>
 
       <section
-        aria-label="Reconciling differences"
+        aria-label="Timing differences"
         className="flex flex-col rounded-lg border border-border bg-surface p-4"
       >
-        <h3 className="text-sm font-semibold text-text">Reconciling differences — expected</h3>
-        <p className="pb-1 text-xs text-text-subtle">
-          Why the ledger and the cleared balance are not the same figure. These are normal and do
-          not block a reconciliation: an unpresented cheque or a deposit in transit is money the
-          books show that the bank has not yet.
+        <h3 className="text-sm font-medium text-text-muted">Not yet on the statement</h3>
+        <p className="max-w-prose pb-1 text-sm text-text-muted">
+          Normal timing gaps, like a check you wrote that has not cleared. They do not block
+          finalizing.
         </p>
-        <Figure
-          label="Book balance"
-          hint="The ledger account's own balance at the end date, computed from journal lines."
-        >
+        <Figure label="Book balance" hint="Your ledger balance at the statement end date.">
           <span className="font-mono tabular-nums text-text">
             {formatMoney(balances.bookBalance)}
           </span>
         </Figure>
-        <Figure
-          label="Uncleared amount"
-          hint="Book balance minus cleared balance — the ledger entries no statement line has cleared."
-        >
+        <Figure label="Not yet cleared" hint="Book balance minus cleared balance.">
           <span className="flex flex-col items-end">
             <SignedAmount value={balances.unclearedAmount} />
-            <span className="text-xs text-text-subtle">
+            <span className="text-sm text-text-muted">
               {unclearedLineCount === 1
                 ? '1 uncleared line'
                 : `${String(unclearedLineCount)} uncleared lines`}

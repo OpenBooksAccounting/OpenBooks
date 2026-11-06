@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
 import { permissionSet, useIdentity } from '../../auth/identity';
-import { Button, Dialog, DialogClose, DialogContent, ErrorBanner } from '../../components';
+import { Button, ConfirmDialog, ErrorBanner, PageHeader, useToast } from '../../components';
 import { ConnectBankFeedDialog } from './connect-dialog';
 import { BankFeedList } from './list';
 import type { BankFeedConnection } from './queries';
@@ -47,6 +47,7 @@ export function BankFeedsScreen(): ReactElement {
   const [confirming, setConfirming] = useState<BankFeedConnection | null>(null);
   const [syncPendingId, setSyncPendingId] = useState<string | null>(null);
 
+  const toast = useToast();
   const bankAccounts = useBankAccountOptions();
   const list = useBankFeedList(null);
   const sync = useSyncBankFeed();
@@ -67,52 +68,61 @@ export function BankFeedsScreen(): ReactElement {
     sync.reset();
     sync.mutate(
       { bankFeedId: connection.id, idempotencyKey: intentKey(`sync:${connection.id}`) },
-      { onSettled: () => setSyncPendingId(null) },
+      {
+        onSettled: () => setSyncPendingId(null),
+        onSuccess: (result) => {
+          toast.success(
+            result.linesImported === 0
+              ? 'Synced. No new transactions.'
+              : `Synced ${String(result.linesImported)} new ${result.linesImported === 1 ? 'transaction' : 'transactions'}`,
+          );
+        },
+      },
     );
   }
 
-  function onConfirmDisconnect(): void {
+  // Resolves once the feed is disconnected; a rejection stays in the confirm dialog (DS-F4).
+  async function onConfirmDisconnect(): Promise<void> {
     if (confirming === null) return;
     const connection = confirming;
     deactivate.reset();
-    deactivate.mutate(
-      { bankFeedId: connection.id, idempotencyKey: intentKey(`disconnect:${connection.id}`) },
-      { onSuccess: () => setConfirming(null) },
-    );
+    await deactivate.mutateAsync({
+      bankFeedId: connection.id,
+      idempotencyKey: intentKey(`disconnect:${connection.id}`),
+    });
+    toast.success(`Disconnected ${accountName(connection)}`);
+  }
+
+  function accountName(connection: BankFeedConnection): string {
+    return bankAccountsById.get(connection.bankAccountId)?.name ?? 'the bank feed';
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Bank feeds</h1>
-          <p className="max-w-form text-text-muted">
-            Connect this organization&rsquo;s own Stripe Financial Connections credential to a bank
-            account and a daily job imports its transactions. The restricted key is stored securely
-            through the secrets provider and cannot be viewed again on this screen, or any other,
-            once saved.
-          </p>
-        </div>
-        {canConnect && (
-          <Button
-            variant="primary"
-            disabled={bankAccounts.data === undefined}
-            onClick={() => {
-              setConnecting(true);
-            }}
-          >
-            Connect a bank feed
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Bank feeds"
+        subtitle="Automatically pull transactions from your bank. Needs a Stripe account."
+        actions={
+          canConnect ? (
+            <Button
+              variant="primary"
+              disabled={bankAccounts.data === undefined}
+              onClick={() => {
+                setConnecting(true);
+              }}
+            >
+              Connect a bank feed
+            </Button>
+          ) : undefined
+        }
+      />
 
       {!canRead ? (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-border bg-surface p-6">
-          <p className="text-base font-medium text-text">You cannot view bank feeds.</p>
-          <p className="text-sm text-text-muted">
-            Viewing live feeds needs the <code>banking.read</code> permission. Ask an administrator
-            of this organization to grant it.
+          <p className="text-base font-medium text-text">
+            You don&rsquo;t have access to bank feeds.
           </p>
+          <p className="max-w-prose text-base text-text-muted">Ask an admin to give you access.</p>
         </div>
       ) : (
         <>
@@ -135,7 +145,6 @@ export function BankFeedsScreen(): ReactElement {
           )}
 
           {sync.isError && <ErrorBanner error={sync.error} />}
-          {deactivate.isError && <ErrorBanner error={deactivate.error} />}
 
           <BankFeedList
             connections={connections}
@@ -144,20 +153,26 @@ export function BankFeedsScreen(): ReactElement {
             canSync={canSync}
             canDisconnect={canConnect}
             syncPendingId={syncPendingId}
-            disconnectPendingId={deactivate.isPending ? deactivate.variables.bankFeedId : null}
             onSync={onSync}
             onDisconnect={setConfirming}
+            {...(canConnect
+              ? {
+                  onConnect: () => {
+                    setConnecting(true);
+                  },
+                }
+              : {})}
           />
 
           {list.hasNextPage && (
             <div>
               <Button
-                disabled={list.isFetchingNextPage}
+                loading={list.isFetchingNextPage}
                 onClick={() => {
                   void list.fetchNextPage();
                 }}
               >
-                {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                Load more
               </Button>
             </div>
           )}
@@ -170,37 +185,17 @@ export function BankFeedsScreen(): ReactElement {
         onOpenChange={setConnecting}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={confirming !== null}
         onOpenChange={(open) => {
           if (!open) setConfirming(null);
         }}
-      >
-        {confirming !== null && (
-          <DialogContent
-            title="Disconnect this bank feed?"
-            description="The daily sync stops pulling and the bank account reverts to file import. Every transaction already imported stays exactly as it is. There is no reactivate — reconnecting is a fresh connection."
-            footer={
-              <>
-                <DialogClose asChild>
-                  <Button disabled={deactivate.isPending}>Cancel</Button>
-                </DialogClose>
-                <Button
-                  variant="primary"
-                  disabled={deactivate.isPending}
-                  onClick={onConfirmDisconnect}
-                >
-                  {deactivate.isPending ? 'Disconnecting…' : 'Disconnect feed'}
-                </Button>
-              </>
-            }
-          >
-            <p className="text-sm text-text-muted">
-              This affects only the live feed. Nothing already recorded changes.
-            </p>
-          </DialogContent>
-        )}
-      </Dialog>
+        tone="danger"
+        title="Disconnect this bank feed?"
+        consequence={`Disconnect ${confirming === null ? 'this feed' : accountName(confirming)}? Daily sync stops and the account goes back to file uploads. Imported transactions stay. To resume, connect it again.`}
+        confirmLabel="Disconnect feed"
+        onConfirm={onConfirmDisconnect}
+      />
     </div>
   );
 }

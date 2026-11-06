@@ -58,9 +58,8 @@ export function DeactivateRefusal({ error }: { readonly error: unknown }): React
           This account has a reconciliation open
         </p>
         <p className="text-sm text-text-muted">
-          A deactivated account can settle no clearing, so an open reconciliation session would be
-          stranded with lines it could never clear. Finalise the session, or reopen and close it, on
-          the reconciliation screen &mdash; then deactivate the account here.
+          An open reconciliation can&rsquo;t be completed once its account is deactivated. Finalize
+          it, or reopen and close it, on the Reconcile tab &mdash; then deactivate the account here.
         </p>
       </div>
     );

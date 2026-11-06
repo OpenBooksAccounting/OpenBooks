@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,7 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
+import { Toaster, ToastProvider } from '../../components';
 import { createQueryClient } from '../../query/client';
 import { BankAccountsScreen } from './bank-accounts';
 import type { Account, BankAccount } from './queries';
@@ -89,7 +91,12 @@ function stubLedgerAccounts(): void {
 function renderScreen(): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <BankAccountsScreen />
+      <MemoryRouter>
+        <ToastProvider>
+          <BankAccountsScreen />
+          <Toaster />
+        </ToastProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -128,13 +135,14 @@ describe('BankAccountsScreen — registering', () => {
 
     renderScreen();
 
-    await user.click(await screen.findByRole('button', { name: 'Register bank account' }));
+    const [register] = await screen.findAllByRole('button', { name: 'Register bank account' });
+    await user.click(register as HTMLElement);
     const dialog = await screen.findByRole('dialog', { name: 'Register a bank account' });
 
-    await user.click(within(dialog).getByRole('combobox', { name: 'Ledger account' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /^Ledger account/ }));
     await user.click(await screen.findByRole('option', { name: /1000 — Bank/ }));
 
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Barclays Current');
+    await user.type(within(dialog).getByRole('textbox', { name: /^Name/ }), 'Barclays Current');
     await user.type(
       within(dialog).getByRole('textbox', { name: 'Institution (optional)' }),
       'Barclays',
@@ -154,6 +162,20 @@ describe('BankAccountsScreen — registering', () => {
     expect(Object.keys(body)).not.toContain('externalAccountId');
     // Every write carries a key.
     expect(posted?.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
+    // The follow-up: a toast, and the way on to the next banking step (B-5).
+    expect(await screen.findByText('Registered Barclays Current')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Import a statement' })).toHaveAttribute(
+      'href',
+      `/banking/import?account=${BANK_ACC}`,
+    );
+  });
+
+  it('offers to add the first account when there are none', async () => {
+    stub('GET', '/v1/bank-accounts', () => json(200, { items: [], nextCursor: null }));
+    renderScreen();
+    expect(
+      await screen.findByText('Add your first bank account to start importing statements.'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -168,11 +190,37 @@ describe('BankAccountsScreen — deactivate and reactivate', () => {
 
     renderScreen();
 
-    await user.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    // Deactivating is destructive-ish, so it lives in the row menu and asks first (B-22).
+    await user.click(await screen.findByRole('button', { name: 'Actions for Barclays Current' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
 
+    const dialog = await screen.findByRole('dialog', { name: 'Deactivate Barclays Current?' });
+    expect(dialog).toHaveTextContent(/disappear from the import, match and reconcile pickers/);
+    // Nothing fires until the confirm.
+    expect(requestsTo('POST', `/v1/bank-accounts/${BANK_ACC}/deactivate`)).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Deactivate' }));
+
+    await vi.waitFor(() => {
+      expect(requestsTo('POST', `/v1/bank-accounts/${BANK_ACC}/deactivate`)).toHaveLength(1);
+    });
     const [posted] = requestsTo('POST', `/v1/bank-accounts/${BANK_ACC}/deactivate`);
-    expect(posted).toBeDefined();
     expect(posted?.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await screen.findByText('Deactivated Barclays Current')).toBeInTheDocument();
+  });
+
+  it('cancelling the confirmation deactivates nothing', async () => {
+    const user = userEvent.setup();
+    stub('GET', '/v1/bank-accounts', () => json(200, { items: [bankAccount()], nextCursor: null }));
+
+    renderScreen();
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Barclays Current' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Deactivate Barclays Current?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    expect(requestsTo('POST', `/v1/bank-accounts/${BANK_ACC}/deactivate`)).toHaveLength(0);
   });
 
   it('reactivates an inactive account through the reactivate route', async () => {
@@ -211,10 +259,13 @@ describe('BankAccountsScreen — deactivate and reactivate', () => {
 
     renderScreen();
 
-    await user.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Barclays Current' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Deactivate Barclays Current?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Deactivate' }));
 
     const refusal = await screen.findByRole('alert');
     expect(refusal).toHaveTextContent('This account has a reconciliation open');
-    expect(refusal).toHaveTextContent(/Finalise the session/);
+    expect(refusal).toHaveTextContent(/Finalize it, or reopen and close it/);
   });
 });

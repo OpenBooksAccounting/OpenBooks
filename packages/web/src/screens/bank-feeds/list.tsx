@@ -1,15 +1,22 @@
 import type { ReactElement } from 'react';
 
-import { Button, Pill, ResponsiveTable } from '../../components';
+import { ActionMenu, Button, EmptyState, Pill, ResponsiveTable } from '../../components';
 import { cx } from '../../lib/cx';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
-import { formatTimestamp } from '../settings/support';
+import { formatTimestamp } from '../../lib/dates';
+import { enumLabel } from '../../lib/vocab';
+import { FEED_SOURCE_LABEL } from '../bank-accounts/feed-source';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { BankAccount, BankFeedConnection } from './queries';
 
-const FEED_SOURCE_LABEL: Readonly<Record<BankFeedConnection['feedSource'], string>> = {
-  stripe_financial_connections: 'Stripe Financial Connections',
-  fake: 'Fake (test)',
-};
+/**
+ * The server's `lastSyncError` is provider text meant for logs, so it is never printed (B-23).
+ * Access problems get the one fix the person can act on; anything else is a plain retry.
+ */
+function syncErrorMessage(raw: string): string {
+  return /expired|revoked|invalid|unauthori[sz]ed|permission|forbidden|\b40[13]\b/i.test(raw)
+    ? 'Access to your bank has expired. Disconnect this feed and connect it again.'
+    : 'The last sync failed. Try again.';
+}
 
 /**
  * Every live-feed connection the org holds, active and inactive alike (the list serves both,
@@ -27,9 +34,10 @@ export interface BankFeedListProps {
   readonly canSync: boolean;
   readonly canDisconnect: boolean;
   readonly syncPendingId: string | null;
-  readonly disconnectPendingId: string | null;
   readonly onSync: (connection: BankFeedConnection) => void;
   readonly onDisconnect: (connection: BankFeedConnection) => void;
+  /** Offered by the empty state when the person may connect a feed. */
+  readonly onConnect?: () => void;
 }
 
 function bankAccountLabel(
@@ -47,11 +55,28 @@ export function BankFeedList({
   canSync,
   canDisconnect,
   syncPendingId,
-  disconnectPendingId,
   onSync,
   onDisconnect,
+  onConnect,
 }: BankFeedListProps): ReactElement {
   const showActions = canSync || canDisconnect;
+
+  if (connections.length === 0) {
+    return loading ? (
+      <p className="text-text-muted">Loading…</p>
+    ) : (
+      <EmptyState
+        title="No bank feeds yet"
+        body="A bank feed pulls your bank's transactions in automatically, every day."
+        action={
+          onConnect === undefined ? undefined : (
+            // The header already carries the page's one primary (DS-A1).
+            <Button onClick={onConnect}>Connect a bank feed</Button>
+          )
+        }
+      />
+    );
+  }
 
   return (
     <ResponsiveTable className="rounded-lg border border-border bg-surface">
@@ -82,18 +107,13 @@ export function BankFeedList({
           </tr>
         </thead>
         <tbody>
-          {connections.length === 0 && (
-            <EmptyRow columns={showActions ? 6 : 5}>
-              {loading ? 'Loading…' : 'No bank feeds connected yet.'}
-            </EmptyRow>
-          )}
           {connections.map((connection) => {
-            const label = FEED_SOURCE_LABEL[connection.feedSource];
+            const label = enumLabel(FEED_SOURCE_LABEL, connection.feedSource);
             return (
               <tr key={connection.id}>
                 <td className={TD_CLASSES}>
                   {bankAccountLabel(bankAccountsById, connection.bankAccountId)}
-                  <span className="block font-mono text-xs text-text-subtle">
+                  <span className="block text-sm tabular-nums text-text-subtle">
                     {connection.externalAccountId}
                   </span>
                 </td>
@@ -111,8 +131,8 @@ export function BankFeedList({
                     {connection.isActive ? 'Active' : 'Disconnected'}
                   </Pill>
                   {connection.lastSyncError !== null && (
-                    <span className="mt-1 block text-xs text-warning-text">
-                      Last sync failed: {connection.lastSyncError}
+                    <span className="mt-1 block text-sm text-warning-text">
+                      {syncErrorMessage(connection.lastSyncError)}
                     </span>
                   )}
                 </td>
@@ -122,27 +142,29 @@ export function BankFeedList({
                       {canSync && connection.isActive && (
                         <Button
                           size="sm"
-                          disabled={syncPendingId === connection.id}
+                          loading={syncPendingId === connection.id}
                           aria-label={`Sync ${label} now`}
                           onClick={() => {
                             onSync(connection);
                           }}
                         >
-                          {syncPendingId === connection.id ? 'Syncing…' : 'Sync now'}
+                          Sync now
                         </Button>
                       )}
                       {canDisconnect && connection.isActive && (
-                        <Button
+                        <ActionMenu
                           size="sm"
-                          variant="ghost"
-                          disabled={disconnectPendingId === connection.id}
-                          aria-label={`Disconnect ${label}`}
-                          onClick={() => {
-                            onDisconnect(connection);
-                          }}
-                        >
-                          Disconnect
-                        </Button>
+                          aria-label={`More actions for ${label}`}
+                          items={[
+                            {
+                              label: 'Disconnect',
+                              tone: 'danger',
+                              onSelect: () => {
+                                onDisconnect(connection);
+                              },
+                            },
+                          ]}
+                        />
                       )}
                     </div>
                   </td>

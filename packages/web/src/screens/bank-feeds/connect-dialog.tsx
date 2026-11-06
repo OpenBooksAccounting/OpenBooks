@@ -13,6 +13,7 @@ import {
   FieldLabel,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { BankAccount, BankFeedLinkSession, ConnectBankFeedBody } from './queries';
 import { useBankFeedLinkSession, useConnectBankFeed, useIntentKey } from './queries';
@@ -64,8 +65,8 @@ export function ConnectBankFeedDialog({
 }
 
 const FEED_SOURCE_OPTIONS = [
-  { value: 'stripe_financial_connections', label: 'Stripe Financial Connections' },
-  { value: 'fake', label: 'Fake (test)' },
+  { value: 'stripe_financial_connections', label: 'Stripe feed' },
+  { value: 'fake', label: 'Test feed' },
 ];
 
 type FeedSource = 'stripe_financial_connections' | 'fake';
@@ -114,6 +115,8 @@ function ConnectBankFeedForm({
   const [values, setValues] = useState<FormValues>(INITIAL_VALUES);
   const [linkedAccounts, setLinkedAccounts] = useState<readonly LinkedAccount[] | null>(null);
 
+  const toast = useToast();
+  const [attempted, setAttempted] = useState(false);
   const linkSession = useBankFeedLinkSession();
   const connect = useConnectBankFeed();
   const intentKey = useIntentKey();
@@ -125,13 +128,20 @@ function ConnectBankFeedForm({
   const linkErrors = presentApiError(linkSession.error).fieldErrors;
   const connectErrors = presentApiError(connect.error).fieldErrors;
 
-  const credentialsComplete = values.bankAccountId !== null && values.restrictedKey.trim() !== '';
+  // Validated on submit, not by disabling the button with no reason (DS-F2).
+  const missing = {
+    bankAccountId:
+      attempted && values.bankAccountId === null ? 'Choose a bank account.' : undefined,
+    restrictedKey:
+      attempted && values.restrictedKey.trim() === '' ? 'Paste your Stripe key.' : undefined,
+  };
 
   function set<K extends keyof FormValues>(field: K, value: FormValues[K]): void {
     setValues((current) => ({ ...current, [field]: value }));
   }
 
   function findAccounts(): void {
+    setAttempted(true);
     if (values.bankAccountId === null) return;
     const restrictedKey = values.restrictedKey.trim();
     if (restrictedKey === '') return;
@@ -182,6 +192,7 @@ function ConnectBankFeedForm({
           // Cleared on submit (D-83): nothing keeps holding the key once it has been sent.
           setValues(INITIAL_VALUES);
           setLinkedAccounts(null);
+          toast.success('Bank feed connected');
           onConnected();
         },
       },
@@ -198,7 +209,7 @@ function ConnectBankFeedForm({
   return (
     <DialogContent
       title="Connect a bank feed"
-      description="Links this organization's own Stripe Financial Connections credential to an existing bank account. A daily job then imports its transactions. The key is stored securely and never shown again."
+      description="Connect a bank account through Stripe to import its transactions every day."
       footer={
         <>
           <DialogClose asChild>
@@ -218,18 +229,10 @@ function ConnectBankFeedForm({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={
-              pending ||
-              (step === 'credentials' ? !credentialsComplete : values.externalAccountId === null)
-            }
+            loading={pending}
+            disabled={step === 'pick' && values.externalAccountId === null}
           >
-            {step === 'credentials'
-              ? linkSession.isPending
-                ? 'Finding accounts…'
-                : 'Find accounts'
-              : connect.isPending
-                ? 'Connecting…'
-                : 'Connect feed'}
+            {step === 'credentials' ? 'Find accounts' : 'Connect feed'}
           </Button>
         </>
       }
@@ -243,14 +246,15 @@ function ConnectBankFeedForm({
           submit();
         }}
       >
-        {linkSession.isError && <ErrorBanner error={linkSession.error} />}
-        {connect.isError && <ErrorBanner error={connect.error} />}
+        {linkSession.isError && <ErrorBanner error={linkSession.error} fieldsHighlighted />}
+        {connect.isError && <ErrorBanner error={connect.error} fieldsHighlighted />}
 
         {step === 'credentials' ? (
           <>
             <Field
-              error={connectErrors['bankAccountId']}
-              hint="The bank account this feed imports into. Its balance is the ledger account's — the feed only supplies the lines."
+              required
+              error={connectErrors['bankAccountId'] ?? missing.bankAccountId}
+              hint="The bank account these transactions go into."
             >
               <FieldLabel>Bank account</FieldLabel>
               <Combobox
@@ -277,8 +281,9 @@ function ConnectBankFeedForm({
             </Field>
 
             <Field
-              error={linkErrors['restrictedKey']}
-              hint="This organization's own Stripe Financial Connections restricted key. Stored through the secrets provider and never shown again, on this screen or any other."
+              required
+              error={linkErrors['restrictedKey'] ?? missing.restrictedKey}
+              hint="Paste your Stripe restricted key. It's stored securely and can't be viewed again."
             >
               <FieldLabel>Restricted key</FieldLabel>
               <TextInput
@@ -294,7 +299,7 @@ function ConnectBankFeedForm({
         ) : (
           <Field
             error={connectErrors['externalAccountId']}
-            hint="The accounts this credential can already pull. Pick the one to import into the bank account above."
+            hint="Choose the account to import from."
           >
             <FieldLabel>Account to connect</FieldLabel>
             <Select

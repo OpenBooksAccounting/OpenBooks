@@ -172,10 +172,7 @@ export function MappingEditor({ columns, value, onChange }: MappingEditorProps):
           />
         </Field>
 
-        <Field
-          className="w-64"
-          hint="Chosen, not detected: 01/02/2026 is a different month under each."
-        >
+        <Field className="w-64" hint="Pick the date order your file uses.">
           <FieldLabel>Date order</FieldLabel>
           <Select
             value={value.dateOrder}
@@ -274,7 +271,7 @@ export function MappingEditor({ columns, value, onChange }: MappingEditorProps):
         <ColumnSelect
           label="Bank reference"
           optional
-          hint="The strongest field in the duplicate check (D-42) — map it when the file has one."
+          hint="Map this if your file has one; it prevents duplicates."
           columns={columns}
           value={value.columns.bankReference}
           onChange={(index) => {

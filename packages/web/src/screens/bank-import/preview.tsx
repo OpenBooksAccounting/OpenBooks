@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 
-import { ResponsiveTable, formatMoney } from '../../components';
+import { Pill, ResponsiveTable, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, formatDateRange } from '../../lib/dates';
 import type { BankStatementImportPreview } from './queries';
 
 /**
@@ -35,9 +36,9 @@ export function ImportPreview({
           </span>{' '}
           on this account.
         </p>
-        <p className="text-xs text-text-subtle">
-          Already-present rows are skipped, not doubled — re-importing an overlapping statement is
-          safe (E1). This is a prediction; the import reports its own final counts.
+        <p className="text-sm text-text-muted">
+          Rows already on the account are skipped, not doubled. This is a prediction; the import
+          reports its own final counts.
         </p>
 
         <ClaimsRow preview={preview} />
@@ -48,7 +49,7 @@ export function ImportPreview({
           role="status"
           className="rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning-text"
         >
-          This file names account <span className="font-mono">{preview.externalAccountId}</span>,
+          This file names account <span className="tabular-nums">{preview.externalAccountId}</span>,
           which is not the identifier on this bank account. Check you are importing into the right
           account before you continue.
         </p>
@@ -89,22 +90,20 @@ export function ImportPreview({
                     line.isDuplicate && 'text-text-subtle',
                   )}
                 >
-                  <td className="py-2 pr-3 font-mono text-sm text-text-muted">{line.postedDate}</td>
+                  <td className="py-2 pr-3 text-sm tabular-nums text-text-muted">
+                    {formatDate(line.postedDate)}
+                  </td>
                   <td className="py-2 pr-3">
                     <span className="text-text">{line.description}</span>
                     {line.counterparty !== null && (
-                      <span className="block text-xs text-text-subtle">{line.counterparty}</span>
+                      <span className="block text-sm text-text-subtle">{line.counterparty}</span>
                     )}
                   </td>
                   <td className="py-2 pr-3 text-right">
                     <SignedAmount value={line.amount} />
                   </td>
                   <td className="py-2 text-right">
-                    {line.isDuplicate && (
-                      <span className="rounded-sm border border-border bg-surface-sunken px-1.5 py-0.5 text-xs text-text-muted">
-                        Already present
-                      </span>
-                    )}
+                    {line.isDuplicate && <Pill tone="muted">Already present</Pill>}
                   </td>
                 </tr>
               ))}
@@ -131,8 +130,8 @@ function ClaimsRow({
       {hasRange && (
         <div className="flex gap-2">
           <dt className="text-text-subtle">Statement period</dt>
-          <dd className="font-mono text-text">
-            {preview.statementStart} – {preview.statementEnd}
+          <dd className="tabular-nums text-text">
+            {formatDateRange(preview.statementStart ?? '', preview.statementEnd ?? '')}
           </dd>
         </div>
       )}
@@ -149,7 +148,7 @@ function ClaimsRow({
       {hasExternal && (
         <div className="flex gap-2">
           <dt className="text-text-subtle">File account</dt>
-          <dd className="font-mono text-text">{preview.externalAccountId}</dd>
+          <dd className="tabular-nums text-text">{preview.externalAccountId}</dd>
         </div>
       )}
     </dl>
@@ -157,22 +156,9 @@ function ClaimsRow({
 }
 
 /**
- * A signed statement amount, in the ledger's two amount roles.
- *
- * `amount-positive`/`amount-negative` rather than `success`/`danger`: money out of the
- * account is not a fault, and the token layer keeps the roles apart for that reason
- * (`styles/tokens.css`).
+ * A signed statement amount: a minus sign for money out, no colour (DS-C3). Money out of the
+ * account is not a fault, and colour by sign says it is.
  */
 function SignedAmount({ value }: { readonly value: string }): ReactElement {
-  const negative = value.startsWith('-') && value !== '-0';
-  return (
-    <span
-      className={cx(
-        'font-mono tabular-nums',
-        negative ? 'text-amount-negative' : 'text-amount-positive',
-      )}
-    >
-      {formatMoney(value)}
-    </span>
-  );
+  return <span className="font-mono tabular-nums text-text">{formatMoney(value)}</span>;
 }

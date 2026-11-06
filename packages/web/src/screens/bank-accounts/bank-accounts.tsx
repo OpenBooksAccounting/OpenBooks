@@ -1,19 +1,36 @@
+import { useQueryClient } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
-import { Button, ErrorBanner, ResponsiveTable, Select } from '../../components';
+import {
+  ActionMenu,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  FilterPanel,
+  Pill,
+  ResponsiveTable,
+  Select,
+  useToast,
+} from '../../components';
 import type { SelectOption } from '../../components';
+import { enumLabel } from '../../lib/vocab';
+import { BANKING_ACCOUNTS_KEY } from '../banking/bank-account-selection';
+import { SectionHeader } from '../banking/section-header';
 import { CreateBankAccountDialog } from './create-dialog';
+import { FEED_SOURCE_LABEL } from './feed-source';
 import type { BankAccount } from './queries';
 import { useBankAccountList, useIntentKey, useSetBankAccountActive } from './queries';
-import { DeactivateRefusal } from './refusal';
+import { DeactivateRefusal, isOpenSessionRefusal } from './refusal';
 
 /**
  * Bank-account setup (OB-095, closing the gap OB-084 left; ROADMAP D-46).
  *
  * The banking screens could *pick* a bank account from a list but nothing in the UI
  * *created* one; this screen is where an org registers a bank account, sees the ones it has
- * — active and inactive alike — and deactivates or reactivates each. A bank account is a
+ * - active and inactive alike - and deactivates or reactivates each. A bank account is a
  * ledger account plus import metadata (D-46), so registering one chooses a ledger account
  * rather than inventing it (D-23), and there is no balance on this screen: the balance is
  * the ledger account's, read through the reports a client already has.
@@ -22,17 +39,22 @@ import { DeactivateRefusal } from './refusal';
  *
  * Deactivation is refused while a reconciliation session on the account is still open
  * (`bank_account_has_open_session`): a deactivated account settles no clearing, so a live
- * session would be stranded. The screen does not re-enforce that — the server does — it only
+ * session would be stranded. The screen does not re-enforce that - the server does - it only
  * renders the refusal as a sequence to follow (`refusal.tsx`), the way the reconciliation
  * screen renders the balance-mismatch refusal it cannot pre-empt either.
  *
- * This screen exports itself and is wired into the Banking section at integration; it does
- * not touch the shell nav.
+ * Deactivating asks first (DS-F3, B-22); reactivating is harmless and stays one click. Both
+ * toast with an Undo, since each is the other's exact inverse (DS-F1).
  */
 export function BankAccountsScreen(): ReactElement {
   const [activeFilter, setActiveFilter] = useState<boolean | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deactivating, setDeactivating] = useState<BankAccount | null>(null);
+  const [refusal, setRefusal] = useState<unknown>(null);
+  const [registered, setRegistered] = useState<BankAccount | null>(null);
 
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const rowIntentKey = useIntentKey();
 
   const list = useBankAccountList(activeFilter);
@@ -40,37 +62,70 @@ export function BankAccountsScreen(): ReactElement {
 
   const accounts = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
 
-  function toggleActive(account: BankAccount): void {
-    const isActive = !account.isActive;
+  async function changeActive(account: BankAccount, isActive: boolean): Promise<void> {
+    setRefusal(null);
     setActive.reset();
-    setActive.mutate({
+    await setActive.mutateAsync({
       bankAccountId: account.id,
       isActive,
       idempotencyKey: rowIntentKey(`${isActive ? 'reactivate' : 'deactivate'}:${account.id}`),
+    });
+    // The Match/Import/Reconcile pickers read a separate active-only list.
+    await queryClient.invalidateQueries({ queryKey: BANKING_ACCOUNTS_KEY });
+    toast.success(`${isActive ? 'Reactivated' : 'Deactivated'} ${account.name}`, {
+      undo: {
+        run: async () => {
+          await setActive.mutateAsync({
+            bankAccountId: account.id,
+            isActive: !isActive,
+            idempotencyKey: rowIntentKey(`undo:${String(isActive)}:${account.id}`),
+          });
+          await queryClient.invalidateQueries({ queryKey: BANKING_ACCOUNTS_KEY });
+        },
+      },
+    });
+  }
+
+  function reactivate(account: BankAccount): void {
+    changeActive(account, true).catch((error: unknown) => {
+      setRefusal(error);
     });
   }
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Bank accounts</h1>
-          <p className="max-w-form text-sm text-text-muted">
-            Each bank account is a ledger account plus the metadata a statement import needs. Its
-            balance is the ledger account&rsquo;s — reconciliation tests a statement against it.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            setCreating(true);
-          }}
-        >
-          Register bank account
-        </Button>
-      </header>
+      <SectionHeader
+        title="Bank accounts"
+        description="Add the bank accounts and credit cards you want to import and reconcile."
+        actions={
+          <Button
+            variant="primary"
+            onClick={() => {
+              setCreating(true);
+            }}
+          >
+            Register bank account
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-center gap-2">
+      {registered !== null && (
+        <p
+          role="status"
+          className="rounded-lg border border-success-border bg-success-soft p-3 text-base text-text"
+        >
+          {registered.name} is ready.{' '}
+          <Link
+            to={`/banking/import?account=${registered.id}`}
+            className="font-medium text-accent-text hover:underline"
+          >
+            Import a statement
+          </Link>{' '}
+          to start matching its transactions.
+        </p>
+      )}
+
+      <FilterPanel activeCount={activeFilter === null ? 0 : 1}>
         <Select
           aria-label="Filter by status"
           className="w-52"
@@ -80,7 +135,7 @@ export function BankAccountsScreen(): ReactElement {
             setActiveFilter(value === ALL ? null : value === 'active');
           }}
         />
-      </div>
+      </FilterPanel>
 
       {list.isError && (
         <ErrorBanner
@@ -91,26 +146,36 @@ export function BankAccountsScreen(): ReactElement {
         />
       )}
 
-      {/* A row-level activation error surfaces here — the open-session refusal is the one
-          worth its own reading (`refusal.tsx`); anything else falls back to the shared
-          surface. Cleared when the successful counterpart runs (invalidation refetches). */}
-      {setActive.error !== null && <DeactivateRefusal error={setActive.error} />}
+      {/* A row-level activation refusal surfaces here - the open-session one is worth its
+          own reading (`refusal.tsx`); anything else falls back to the shared surface. */}
+      {refusal !== null && <DeactivateRefusal error={refusal} />}
 
-      {list.isPending && <p className="text-text-subtle">Loading bank accounts…</p>}
+      {list.isPending && <p className="text-text-muted">Loading bank accounts…</p>}
 
       {!list.isPending && !list.isError && accounts.length === 0 && (
-        <div className="flex flex-col items-start gap-2 rounded-lg border border-border bg-surface p-6">
-          <p className="text-base font-medium text-text">
-            {activeFilter === null
-              ? 'This organization has no bank accounts yet.'
-              : 'No bank accounts match this filter.'}
-          </p>
-          {activeFilter === null && (
-            <p className="text-sm text-text-muted">
-              Register one over a ledger account to import statements into it and reconcile it.
-            </p>
-          )}
-        </div>
+        <EmptyState
+          title="No bank accounts yet"
+          body="Add your first bank account to start importing statements."
+          action={
+            // The header already carries the page's one primary (DS-A1).
+            <Button
+              onClick={() => {
+                setCreating(true);
+              }}
+            >
+              Register bank account
+            </Button>
+          }
+          {...(activeFilter === null
+            ? {}
+            : {
+                filtered: {
+                  onClear: () => {
+                    setActiveFilter(null);
+                  },
+                },
+              })}
+        />
       )}
 
       {accounts.length > 0 && (
@@ -118,29 +183,62 @@ export function BankAccountsScreen(): ReactElement {
           <BankAccountTable
             accounts={accounts}
             busyId={setActive.isPending ? setActive.variables.bankAccountId : null}
-            onToggleActive={toggleActive}
+            onReactivate={reactivate}
+            onDeactivate={(account) => {
+              setDeactivating(account);
+            }}
           />
 
           <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-text-subtle">
-              {accounts.length} bank account{accounts.length === 1 ? '' : 's'} loaded
-              {list.hasNextPage ? '.' : ' — that is all of them.'}
+            <p className="text-sm text-text-muted">
+              {accounts.length} bank account{accounts.length === 1 ? '' : 's'}
+              {list.hasNextPage ? ' loaded.' : '.'}
             </p>
             {list.hasNextPage && (
               <Button
-                disabled={list.isFetchingNextPage}
+                loading={list.isFetchingNextPage}
                 onClick={() => {
                   void list.fetchNextPage();
                 }}
               >
-                {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                Load more
               </Button>
             )}
           </div>
         </>
       )}
 
-      <CreateBankAccountDialog open={creating} onOpenChange={setCreating} />
+      <CreateBankAccountDialog
+        open={creating}
+        onOpenChange={setCreating}
+        onCreated={(account) => {
+          setRegistered(account);
+          void queryClient.invalidateQueries({ queryKey: BANKING_ACCOUNTS_KEY });
+          toast.success(`Registered ${account.name}`);
+        }}
+      />
+
+      <ConfirmDialog
+        open={deactivating !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeactivating(null);
+        }}
+        tone="danger"
+        title={`Deactivate ${deactivating?.name ?? 'this account'}?`}
+        consequence={`${deactivating?.name ?? 'This account'} will disappear from the import, match and reconcile pickers. Its history stays, and you can reactivate it later.`}
+        confirmLabel="Deactivate"
+        onConfirm={async () => {
+          if (deactivating === null) return;
+          try {
+            await changeActive(deactivating, false);
+          } catch (error) {
+            // The open-reconciliation refusal is a sequence to follow, so it reads better
+            // on the page than as a dialog error; everything else stays in the dialog.
+            if (!isOpenSessionRefusal(error)) throw error;
+            setRefusal(error);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -148,20 +246,16 @@ export function BankAccountsScreen(): ReactElement {
 const CELL = 'px-3 py-2 align-top';
 const HEADER_CELL = 'px-3 py-2 text-left text-xs font-medium text-text-muted';
 
-/** The live sources (OB-227); `file` is rendered separately, so it needs no entry here. */
-const FEED_SOURCE_LABEL: Readonly<Record<'stripe_financial_connections' | 'fake', string>> = {
-  stripe_financial_connections: 'Stripe feed',
-  fake: 'Fake feed',
-};
-
 function BankAccountTable({
   accounts,
   busyId,
-  onToggleActive,
+  onReactivate,
+  onDeactivate,
 }: {
   readonly accounts: readonly BankAccount[];
   readonly busyId: string | null;
-  readonly onToggleActive: (account: BankAccount) => void;
+  readonly onReactivate: (account: BankAccount) => void;
+  readonly onDeactivate: (account: BankAccount) => void;
 }): ReactElement {
   return (
     <ResponsiveTable className="rounded-lg border border-border bg-surface">
@@ -179,7 +273,7 @@ function BankAccountTable({
               Institution
             </th>
             <th scope="col" className={HEADER_CELL}>
-              Bank identifier
+              Account number at bank
             </th>
             <th scope="col" className={HEADER_CELL}>
               Status
@@ -198,36 +292,51 @@ function BankAccountTable({
                 </span>
               </td>
               <td className={`${CELL} whitespace-nowrap`}>
-                {account.feedSource === 'file' ? (
-                  <span className="text-text-muted">File upload</span>
-                ) : (
-                  // A live-fed account is visibly distinct from a file account (OB-227); the
-                  // feed is managed on the Bank feeds screen, not here.
-                  <span className="font-medium text-accent">
-                    {FEED_SOURCE_LABEL[account.feedSource]}
-                  </span>
-                )}
+                {/* A live-fed account is visibly distinct from a file account (OB-227); the
+                    feed is managed on the Bank feeds screen, not here. */}
+                <span
+                  className={
+                    account.feedSource === 'file' ? 'text-text-muted' : 'font-medium text-text'
+                  }
+                >
+                  {enumLabel(FEED_SOURCE_LABEL, account.feedSource)}
+                </span>
               </td>
               <td className={`${CELL} text-text-muted`}>{account.institutionName ?? '—'}</td>
-              <td className={`${CELL} font-mono text-text-muted`}>
+              <td className={`${CELL} tabular-nums text-text-muted`}>
                 {account.externalAccountId ?? '—'}
               </td>
               <td className={`${CELL} whitespace-nowrap`}>
-                <span className={account.isActive ? 'text-text-muted' : 'text-warning-text'}>
+                <Pill tone={account.isActive ? 'positive' : 'muted'}>
                   {account.isActive ? 'Active' : 'Inactive'}
-                </span>
+                </Pill>
               </td>
               <td className={`${CELL} whitespace-nowrap text-right`}>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busyId === account.id}
-                  onClick={() => {
-                    onToggleActive(account);
-                  }}
-                >
-                  {account.isActive ? 'Deactivate' : 'Reactivate'}
-                </Button>
+                {account.isActive ? (
+                  <ActionMenu
+                    size="sm"
+                    aria-label={`Actions for ${account.name}`}
+                    items={[
+                      {
+                        label: 'Deactivate',
+                        tone: 'danger',
+                        onSelect: () => {
+                          onDeactivate(account);
+                        },
+                      },
+                    ]}
+                  />
+                ) : (
+                  <Button
+                    size="sm"
+                    loading={busyId === account.id}
+                    onClick={() => {
+                      onReactivate(account);
+                    }}
+                  >
+                    Reactivate
+                  </Button>
+                )}
               </td>
             </tr>
           ))}

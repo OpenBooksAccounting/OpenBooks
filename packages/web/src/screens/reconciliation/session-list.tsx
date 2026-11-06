@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 
-import { Button, ErrorBanner, formatMoney } from '../../components';
+import { Button, EmptyState, ErrorBanner, Pill, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate, formatDateRange } from '../../lib/dates';
 import type { ReconciliationSessionSummary, SessionFilters } from './queries';
 import { useSessionList } from './queries';
 
@@ -24,19 +25,19 @@ export function SessionList({
   filters,
   selectedId,
   onSelect,
+  onOpenReconciliation,
 }: {
   readonly filters: SessionFilters;
   readonly selectedId: string | null;
   readonly onSelect: (sessionId: string) => void;
+  readonly onOpenReconciliation: () => void;
 }): ReactElement {
   const list = useSessionList(filters);
   const rows = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
 
   if (filters.bankAccountId === null) {
     return (
-      <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-        Choose a bank account to see its reconciliations.
-      </p>
+      <EmptyState title="Choose a bank account" body="Pick one above to see its reconciliations." />
     );
   }
 
@@ -54,9 +55,15 @@ export function SessionList({
       )}
 
       {list.isSuccess && rows.length === 0 && (
-        <p className="rounded-lg border border-border bg-surface p-6 text-center text-text-muted">
-          No reconciliations for this account yet. Open one against a statement to start.
-        </p>
+        <EmptyState
+          title="No reconciliations yet"
+          body="Open one with your bank statement to check this account against your books."
+          action={
+            <Button variant="primary" onClick={onOpenReconciliation}>
+              Open reconciliation
+            </Button>
+          }
+        />
       )}
 
       {rows.length > 0 && (
@@ -77,12 +84,12 @@ export function SessionList({
       {list.hasNextPage && (
         <div>
           <Button
-            disabled={list.isFetchingNextPage}
+            loading={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
             }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Load more
           </Button>
         </div>
       )}
@@ -106,7 +113,7 @@ function SessionRow({
     <li>
       <button
         type="button"
-        aria-label={`Open the reconciliation to ${session.endDate}`}
+        aria-label={`Open the reconciliation to ${formatDate(session.endDate)}`}
         aria-pressed={selected}
         onClick={onOpen}
         className={cx(
@@ -117,33 +124,28 @@ function SessionRow({
         )}
       >
         <div className="flex flex-col">
-          <span className="font-medium text-text">To {session.endDate}</span>
-          <span className="text-xs text-text-subtle">
-            {session.startDate} to {session.endDate}
+          <span className="font-medium text-text">To {formatDate(session.endDate)}</span>
+          <span className="text-sm text-text-muted">
+            {formatDateRange(session.startDate, session.endDate)}
             {session.unclearedLineCount > 0
               ? ` · ${String(session.unclearedLineCount)} uncleared`
               : ''}
           </span>
         </div>
         <div className="flex items-center gap-3">
-          <span
-            className={cx(
-              'font-mono text-sm tabular-nums',
-              balanced ? 'text-success-text' : 'text-warning-text',
+          <span className={cx('text-sm', balanced ? 'text-success-text' : 'text-warning-text')}>
+            {balanced ? (
+              'Balanced'
+            ) : (
+              <>
+                Off by{' '}
+                <span className="font-mono tabular-nums">
+                  {formatMoney(session.balances.difference)}
+                </span>
+              </>
             )}
-          >
-            {balanced ? 'Balanced' : `Off by ${formatMoney(session.balances.difference)}`}
           </span>
-          <span
-            className={cx(
-              'rounded-full border px-2.5 py-0.5 text-xs font-medium',
-              finalised
-                ? 'border-success-border bg-success-soft text-success-text'
-                : 'border-border bg-surface-sunken text-text-muted',
-            )}
-          >
-            {finalised ? 'Finalised' : 'Open'}
-          </span>
+          <Pill tone={finalised ? 'positive' : 'muted'}>{finalised ? 'Finalized' : 'Open'}</Pill>
         </div>
       </button>
     </li>

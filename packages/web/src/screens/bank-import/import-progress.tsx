@@ -1,5 +1,7 @@
 import type { ReactElement } from 'react';
 
+import { useNavigate } from 'react-router-dom';
+
 import { Button, ErrorBanner } from '../../components';
 import { useStatementImport } from './queries';
 
@@ -14,14 +16,16 @@ import { useStatementImport } from './queries';
  */
 export function ImportProgress({
   importId,
-  onDone,
+  bankAccountId,
   onImportAnother,
 }: {
   readonly importId: string;
-  readonly onDone: () => void;
+  /** The account imported into, so the hand-off to Match opens on it (B-5). */
+  readonly bankAccountId: string | null;
   readonly onImportAnother: () => void;
 }): ReactElement {
   const poll = useStatementImport(importId);
+  const navigate = useNavigate();
 
   if (poll.isError) {
     return (
@@ -64,9 +68,8 @@ export function ImportProgress({
           <p className="text-sm text-text-muted">
             {poll.data?.failureReason ?? 'The file could not be read.'}
           </p>
-          <p className="text-xs text-text-subtle">
-            Nothing was imported — the parse is all-or-nothing (E1). Fix the file or the mapping and
-            upload it again.
+          <p className="text-sm text-text-muted">
+            Nothing was imported. Fix the file or the mapping and upload it again.
           </p>
         </div>
         <div>
@@ -78,6 +81,9 @@ export function ImportProgress({
 
   // Complete. `result` is present exactly when `status` is `complete` (the wire refinement).
   const result = poll.data?.result ?? null;
+  const newLines = result?.linesImported ?? 0;
+  const matchPath =
+    bankAccountId === null ? '/banking/match' : `/banking/match?account=${bankAccountId}`;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 rounded-lg border border-success-border bg-success-soft p-3">
@@ -88,16 +94,26 @@ export function ImportProgress({
             : `${result.linesImported} imported, ${result.linesDuplicate} already present` +
               ` (${result.linesRead} read).`}
         </p>
-        <p className="text-xs text-text-subtle">
-          Already-present rows were skipped, not doubled — that is the ordinary outcome of an
-          overlapping upload (E1).
+        <p className="text-sm text-text-muted">
+          Rows already on the account were skipped, not doubled.
         </p>
       </div>
-      <div className="flex gap-2">
-        <Button variant="primary" onClick={onImportAnother}>
+      <div className="flex flex-wrap gap-2">
+        {/* The next step is matching what was just imported, not starting over (B-5). With
+            nothing new there is nothing to match, so importing another file leads. */}
+        <Button
+          variant={newLines > 0 ? 'primary' : 'secondary'}
+          onClick={() => {
+            void navigate(matchPath);
+          }}
+        >
+          {newLines > 0
+            ? `Match ${String(newLines)} new ${newLines === 1 ? 'line' : 'lines'}`
+            : 'Go to Match'}
+        </Button>
+        <Button variant={newLines > 0 ? 'secondary' : 'primary'} onClick={onImportAnother}>
           Import another file
         </Button>
-        <Button onClick={onDone}>Done</Button>
       </div>
     </div>
   );

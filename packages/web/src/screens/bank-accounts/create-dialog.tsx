@@ -13,7 +13,7 @@ import {
   FieldLabel,
   TextInput,
 } from '../../components';
-import type { Account, CreateBankAccountBody } from './queries';
+import type { Account, BankAccount, CreateBankAccountBody } from './queries';
 import { useCreateBankAccount, useIntentKey, useLedgerAccountOptions } from './queries';
 
 /**
@@ -30,17 +30,27 @@ import { useCreateBankAccount, useIntentKey, useLedgerAccountOptions } from './q
 export interface CreateBankAccountDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** The registered account, so the screen can toast and offer the next step (B-5). */
+  readonly onCreated?: (account: BankAccount) => void;
 }
 
 export function CreateBankAccountDialog({
   open,
   onOpenChange,
+  onCreated,
 }: CreateBankAccountDialogProps): ReactElement {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Mounted only while open, so re-opening starts from an empty form rather than from
           whatever the last one was abandoned holding. */}
-      {open && <CreateBankAccountForm onCreated={() => onOpenChange(false)} />}
+      {open && (
+        <CreateBankAccountForm
+          onCreated={(account) => {
+            onOpenChange(false);
+            onCreated?.(account);
+          }}
+        />
+      )}
     </Dialog>
   );
 }
@@ -52,7 +62,11 @@ interface FormValues {
   externalAccountId: string;
 }
 
-function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }): ReactElement {
+function CreateBankAccountForm({
+  onCreated,
+}: {
+  readonly onCreated: (account: BankAccount) => void;
+}): ReactElement {
   const formId = useId();
   const [values, setValues] = useState<FormValues>({
     accountId: null,
@@ -65,8 +79,14 @@ function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }
   const create = useCreateBankAccount();
   const intentKey = useIntentKey();
 
+  const [attempted, setAttempted] = useState(false);
+
   const fieldErrors = presentApiError(create.error).fieldErrors;
-  const complete = values.accountId !== null && values.name.trim() !== '';
+  // Validated on submit rather than by greying the button out with no reason (DS-F2).
+  const missing = {
+    accountId: attempted && values.accountId === null ? 'Choose a ledger account.' : undefined,
+    name: attempted && values.name.trim() === '' ? 'Enter a name.' : undefined,
+  };
 
   function set<K extends keyof FormValues>(field: K, value: FormValues[K]): void {
     setValues((current) => ({ ...current, [field]: value }));
@@ -87,6 +107,7 @@ function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }
   }
 
   function submit(): void {
+    setAttempted(true);
     const request = body();
     if (request === null) return;
     create.mutate(
@@ -103,19 +124,14 @@ function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }
   return (
     <DialogContent
       title="Register a bank account"
-      description="A ledger account plus the metadata a statement import needs. Its balance is the ledger account's — there is no second figure here."
+      description="Pick the account in your chart that this bank account tracks."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={create.isPending}>Cancel</Button>
           </DialogClose>
-          <Button
-            type="submit"
-            form={formId}
-            variant="primary"
-            disabled={create.isPending || !complete}
-          >
-            {create.isPending ? 'Registering…' : 'Register bank account'}
+          <Button type="submit" form={formId} variant="primary" loading={create.isPending}>
+            Register bank account
           </Button>
         </>
       }
@@ -129,11 +145,12 @@ function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }
           submit();
         }}
       >
-        {create.isError && <ErrorBanner error={create.error} />}
+        {create.isError && <ErrorBanner error={create.error} fieldsHighlighted />}
 
         <Field
-          error={fieldErrors['accountId']}
-          hint="The ledger account this bank account is. Its balance is what reconciliation tests a statement against."
+          required
+          error={fieldErrors['accountId'] ?? missing.accountId}
+          hint="The asset account in your chart this bank account tracks."
         >
           <FieldLabel>Ledger account</FieldLabel>
           <Combobox
@@ -146,7 +163,11 @@ function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }
           />
         </Field>
 
-        <Field error={fieldErrors['name']} hint="What you call this account — “Barclays Current”.">
+        <Field
+          required
+          error={fieldErrors['name'] ?? missing.name}
+          hint="What you call this account, e.g. Chase Checking."
+        >
           <FieldLabel>Name</FieldLabel>
           <TextInput
             value={values.name}
@@ -168,9 +189,9 @@ function CreateBankAccountForm({ onCreated }: { readonly onCreated: () => void }
 
         <Field
           error={fieldErrors['externalAccountId']}
-          hint="What the bank’s own file calls this account — OFX’s ACCTID. Held so an upload can be checked against the account it is imported into."
+          hint="Usually the account number on your statement. Used to catch uploads into the wrong account."
         >
-          <FieldLabel>Bank’s account identifier (optional)</FieldLabel>
+          <FieldLabel>Account number at bank (optional)</FieldLabel>
           <TextInput
             value={values.externalAccountId}
             onChange={(event) => {

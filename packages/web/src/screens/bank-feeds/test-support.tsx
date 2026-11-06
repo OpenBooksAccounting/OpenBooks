@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 
+import { Toaster, ToastProvider } from '../../components';
+
 /**
  * The harness this screen's tests share — `recurring-invoices/test-support.tsx`, copied
  * rather than imported for the self-containment reason `queries.ts`'
@@ -174,5 +176,12 @@ export function renderWithQueryClient(ui: ReactElement): void {
     },
   });
 
-  render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        {ui}
+        <Toaster />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
 }

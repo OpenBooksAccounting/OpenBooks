@@ -46,7 +46,7 @@ function CheckboxControl({
       {...control}
       type="checkbox"
       checked={checked}
-      className="size-4 rounded-sm border border-border accent-accent"
+      className="size-4 rounded-sm border border-control accent-accent"
       onChange={(event) => {
         onCheckedChange(event.target.checked);
       }}

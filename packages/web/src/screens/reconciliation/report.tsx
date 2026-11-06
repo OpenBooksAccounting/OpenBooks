@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 
 import { ErrorBanner, ResponsiveTable, formatMoney } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { SignedAmount } from './balances';
 import type { ReconcilingItem, UnclearedStatementLine } from './queries';
 import { useReconciliationReport } from './queries';
@@ -51,19 +52,16 @@ export function ReconciliationReportView({
 
   return (
     <div className="flex flex-col gap-6">
-      <p className="max-w-form text-sm text-text-muted">
-        The gap between the ledger and the bank, itemised as at {report.data.endDate}. The
-        reconciling items are the books&rsquo; own entries the bank has not caught up with; the
-        statement lines are the bank&rsquo;s entries the books have not.
+      <p className="max-w-prose text-base text-text-muted">
+        What explains the gap between your books and the bank as of{' '}
+        {formatDate(report.data.endDate)}.
       </p>
 
       <section aria-label="Reconciling items" className="flex flex-col gap-2">
-        <h3 className="text-sm font-semibold text-text">
-          Reconciling items — in the books, not yet on the bank
-        </h3>
+        <h3 className="text-sm font-semibold text-text">In your books, not yet at the bank</h3>
         {reconcilingItems.length === 0 ? (
           <p className="rounded-lg border border-border bg-surface p-4 text-sm text-text-muted">
-            Nothing. Every ledger movement in this window has been cleared against a statement line.
+            Nothing. Every book entry in this period has been matched to the statement.
           </p>
         ) : (
           <ResponsiveTable>
@@ -95,20 +93,18 @@ export function ReconciliationReportView({
             </table>
           </ResponsiveTable>
         )}
-        <p className="text-xs text-text-subtle">
-          These sum to the uncleared amount,{' '}
-          <span className="font-mono tabular-nums">{formatMoney(balances.unclearedAmount)}</span> —
-          the cleared balance plus these items is the book balance.
+        <p className="max-w-prose text-sm text-text-muted">
+          These add up to{' '}
+          <span className="font-mono tabular-nums">{formatMoney(balances.unclearedAmount)}</span>,
+          the gap between the cleared balance and your book balance.
         </p>
       </section>
 
       <section aria-label="Uncleared statement lines" className="flex flex-col gap-2">
-        <h3 className="text-sm font-semibold text-text">
-          Uncleared statement lines — on the bank, not yet in the books
-        </h3>
+        <h3 className="text-sm font-semibold text-text">At the bank, not yet in your books</h3>
         {unclearedStatementLines.length === 0 ? (
           <p className="rounded-lg border border-border bg-surface p-4 text-sm text-text-muted">
-            Nothing. Every statement line in this window has been matched into the books.
+            Nothing. Every statement line in this period has been matched.
           </p>
         ) : (
           <ResponsiveTable>
@@ -140,9 +136,8 @@ export function ReconciliationReportView({
             </table>
           </ResponsiveTable>
         )}
-        <p className="text-xs text-text-subtle">
-          Shown so the backlog is visible, but outside the uncleared amount above: a statement line
-          has no journal, so it moves neither balance until it is matched.
+        <p className="max-w-prose text-sm text-text-muted">
+          These are not part of the total above; they only count once they are matched.
         </p>
       </section>
     </div>
@@ -152,7 +147,7 @@ export function ReconciliationReportView({
 function ReconcilingItemRow({ item }: { readonly item: ReconcilingItem }): ReactElement {
   return (
     <tr className="border-b border-border align-top">
-      <td className="py-2 pr-3 font-mono text-sm text-text-muted">{item.date}</td>
+      <td className="py-2 pr-3 text-sm tabular-nums text-text-muted">{formatDate(item.date)}</td>
       <td className="py-2 pr-3 text-text">{item.description ?? '—'}</td>
       <td className="py-2 pr-3 text-sm text-text-muted">{item.reference ?? '—'}</td>
       <td className="py-2 text-right">
@@ -169,7 +164,7 @@ function UnclearedStatementLineRow({
 }): ReactElement {
   return (
     <tr className="border-b border-border align-top">
-      <td className="py-2 pr-3 font-mono text-sm text-text-muted">{line.date}</td>
+      <td className="py-2 pr-3 text-sm tabular-nums text-text-muted">{formatDate(line.date)}</td>
       <td className="py-2 pr-3 text-text">{line.description}</td>
       <td className="py-2 pr-3 text-sm text-text-muted">{line.reference ?? '—'}</td>
       <td className="py-2 text-right">

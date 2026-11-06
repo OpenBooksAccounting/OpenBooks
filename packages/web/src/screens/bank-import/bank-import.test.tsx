@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,7 +19,10 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
+import type { ReactElement } from 'react';
+
 import { createQueryClient } from '../../query/client';
+import { BankAccountSelectionProvider } from '../banking/bank-account-selection';
 import { BankImportScreen } from './bank-import';
 import type {
   BankAccount,
@@ -132,10 +136,20 @@ const DEBIT_CREDIT_CSV = [
   '2026-01-15,RENT,900.00,',
 ].join('\n');
 
+function Where(): ReactElement {
+  const location = useLocation();
+  return <div data-testid="where">{location.pathname + location.search}</div>;
+}
+
 function renderScreen(): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <BankImportScreen />
+      <MemoryRouter initialEntries={['/banking/import']}>
+        <BankAccountSelectionProvider>
+          <BankImportScreen />
+          <Where />
+        </BankAccountSelectionProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -153,7 +167,7 @@ async function bodyOf(request: Request): Promise<Record<string, unknown>> {
 /** Open a Radix `Select` by the label its trigger carries, and commit an option. */
 async function pick(
   user: ReturnType<typeof userEvent.setup>,
-  triggerName: string,
+  triggerName: string | RegExp,
   optionName: string,
 ): Promise<void> {
   await user.click(screen.getByRole('combobox', { name: triggerName }));
@@ -161,7 +175,7 @@ async function pick(
 }
 
 async function chooseAccount(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByRole('combobox', { name: 'Bank account' }));
+  await user.click(screen.getByRole('combobox', { name: /^Bank account/ }));
   await user.click(await screen.findByRole('option', { name: /Barclays Current/ }));
 }
 
@@ -170,7 +184,7 @@ async function uploadCsv(
   content: string = CSV,
 ): Promise<void> {
   const file = new File([content], 'statement.csv', { type: 'text/csv' });
-  await user.upload(screen.getByLabelText('File'), file);
+  await user.upload(screen.getByLabelText(/^File/), file);
   // The mapping controls appear only once the file has been read as text.
   await screen.findByRole('combobox', { name: 'Column mapping' });
 }
@@ -355,12 +369,12 @@ describe('BankImportScreen — OFX', () => {
 
     renderScreen();
     await chooseAccount(user);
-    await pick(user, 'Format', 'OFX / QFX');
+    await pick(user, /^Format/, 'OFX / QFX');
 
     const file = new File(['<OFX><SIGNONMSGSRSV1></SIGNONMSGSRSV1></OFX>'], 'statement.ofx', {
       type: 'application/x-ofx',
     });
-    await user.upload(screen.getByLabelText('File'), file);
+    await user.upload(screen.getByLabelText(/^File/), file);
 
     // Accepted and read: the filename shows, and OFX gets no column-mapping controls.
     expect(await screen.findByText('statement.ofx')).toBeInTheDocument();
@@ -390,10 +404,10 @@ describe('BankImportScreen — OFX', () => {
 
     renderScreen();
     await chooseAccount(user);
-    await pick(user, 'Format', 'OFX / QFX');
+    await pick(user, /^Format/, 'OFX / QFX');
 
     const file = new File(['<OFX></OFX>'], 'STATEMENT.OFX', { type: 'application/x-ofx' });
-    await user.upload(screen.getByLabelText('File'), file);
+    await user.upload(screen.getByLabelText(/^File/), file);
 
     expect(await screen.findByText('STATEMENT.OFX')).toBeInTheDocument();
   });
@@ -500,8 +514,44 @@ describe('BankImportScreen — import and poll', () => {
     );
     expect(requestsTo('GET', IMPORT_PATH).length).toBeGreaterThanOrEqual(2);
 
+    // The hand-off (B-5): the next step is matching the 40 new lines on this account, not a
+    // blank form. The old "Done" button is gone.
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Match 40 new lines' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(`/banking/match?account=${ACC}`);
+
     const [started] = requestsTo('POST', '/v1/bank-statement-imports');
     expect(started?.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('offers another file as the secondary action after a successful import', async () => {
+    const user = userEvent.setup();
+
+    stub('POST', '/v1/bank-statement-imports/preview', () => json(200, preview()));
+    stub('POST', '/v1/bank-statement-imports', () =>
+      json(202, { id: IMPORT, bankAccountId: ACC, status: 'queued' }),
+    );
+    stub('GET', IMPORT_PATH, () =>
+      json(
+        200,
+        importRow({
+          status: 'complete',
+          result: { linesRead: 1, linesImported: 1, linesDuplicate: 0 },
+        }),
+      ),
+    );
+
+    renderScreen();
+    await chooseAccount(user);
+    await uploadCsv(user);
+    await buildSignedMapping(user);
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+
+    expect(await screen.findByRole('button', { name: 'Match 1 new line' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Import another file' }));
+    expect(await screen.findByLabelText(/^File/)).toBeInTheDocument();
   });
 
   /** A failed import shows its reason and says nothing was written (E1's all-or-nothing). */
