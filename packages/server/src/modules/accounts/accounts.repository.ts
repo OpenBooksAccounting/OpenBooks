@@ -85,6 +85,11 @@ export interface NewAccountRow {
   readonly normalBalance: NormalBalance;
   readonly parentAccountId: Buffer | null;
   readonly description: string | null;
+  /**
+   * Only a curated starter chart supplies this (OB-240); the public create schema
+   * omits it, so every other account is born unclassified.
+   */
+  readonly cashBasisRole?: CashBasisRole | null;
 }
 
 /**
@@ -144,7 +149,7 @@ export async function insertAccount(db: TenantDatabase, input: NewAccountRow): P
         // Accounts are created unclassified (`createAccountRequestSchema` accepts no
         // such field): the setup nudge asks after the fact, on the account list where
         // every unclassified row is visible at once.
-        cash_basis_role: null,
+        cash_basis_role: input.cashBasisRole ?? null,
       })
       .execute();
   } catch (error) {

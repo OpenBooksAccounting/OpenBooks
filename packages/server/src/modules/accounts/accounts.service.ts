@@ -1,6 +1,7 @@
 import type {
   Account,
   AccountPage,
+  CashBasisRole,
   CreateAccountRequest,
   ListAccountsQuery,
   UpdateAccountRequest,
@@ -86,6 +87,20 @@ export async function createAccount(
   input: CreateAccountRequest,
   ctx: RequestContext,
 ): Promise<Account> {
+  return createClassifiedAccount(input, ctx, null);
+}
+
+/**
+ * `createAccount` with a cash-basis role set at birth (OB-240). Not exported from the
+ * module barrel: the public create schema deliberately omits the field because a user
+ * does not yet know how a new account will be used, whereas a curated starter chart
+ * does, and `applyChartTemplate` is the one caller that may say so.
+ */
+export async function createClassifiedAccount(
+  input: CreateAccountRequest,
+  ctx: RequestContext,
+  cashBasisRole: CashBasisRole | null,
+): Promise<Account> {
   await requirePermission(ctx, 'accounts.write');
   const request = parseInput(createAccountRequestSchema, input);
 
@@ -106,6 +121,7 @@ export async function createAccount(
       normalBalance: request.normalBalance,
       parentAccountId,
       description: request.description ?? null,
+      cashBasisRole,
     });
 
     return toAccount(row);

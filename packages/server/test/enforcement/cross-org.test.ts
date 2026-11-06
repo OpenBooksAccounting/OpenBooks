@@ -258,13 +258,27 @@ async function scene(app: App): Promise<Scene> {
     normalBalance: 'credit',
   });
 
+  // The org already holds the current fiscal year from creation (D-UX-6), so a 2026 request
+  // conflicts while 2026 is current; read the period back whichever way it got there.
   const year = await app.inject({
     method: 'POST',
     url: '/v1/fiscal-years',
     headers: authorizedWrite(owner, 'a7-year'),
     payload: { fiscalYear: 2026 },
   });
-  const periodId = year.json<{ periods: { id: string }[] }>().periods[0]?.id;
+  const periods =
+    year.statusCode === 201
+      ? year.json<{ periods: { id: string }[] }>().periods
+      : (
+          await app.inject({
+            method: 'GET',
+            url: '/v1/fiscal-periods',
+            headers: { cookie: owner.cookie },
+          })
+        )
+          .json<{ periods: { id: string; startDate: string }[] }>()
+          .periods.filter((period) => period.startDate.startsWith('2026-'));
+  const periodId = periods[0]?.id;
 
   const posted = await app.inject({
     method: 'POST',

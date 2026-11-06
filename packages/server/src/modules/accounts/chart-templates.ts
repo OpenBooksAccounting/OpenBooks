@@ -1,4 +1,9 @@
-import type { AccountType, ChartTemplateId, NormalBalance } from '@openbooks/shared-types';
+import type {
+  AccountType,
+  CashBasisRole,
+  ChartTemplateId,
+  NormalBalance,
+} from '@openbooks/shared-types';
 
 /**
  * The starter charts of accounts that ship with OpenBooks (OB-039, D-23).
@@ -66,6 +71,11 @@ export interface ChartTemplateAccount {
   readonly normalBalance: NormalBalance;
   /** A code appearing earlier in the same template, or `null` for a top-level account. */
   readonly parentCode: string | null;
+  /**
+   * The account's cash-basis classification, set at application (OB-240). `null` for equity, revenue and expense,
+   * where the role has no meaning.
+   */
+  readonly cashBasisRole: CashBasisRole | null;
   readonly description?: string;
 }
 
@@ -104,6 +114,16 @@ export interface ChartTemplate {
 }
 
 /**
+ * The accounts that are cash or a cash equivalent (OB-240): checking, savings, petty
+ * cash and undeposited funds. Every other asset or liability is `accrual`, a pure-accrual
+ * holding account (receivable, prepaid, accrued, unearned). Equity, revenue and expense
+ * accounts stay `null`: the role means nothing for them, since they are recognised
+ * through the cash account they pair against. The role stays a default, not a lock: it
+ * is editable per account.
+ */
+const CASH_CODES: ReadonlySet<string> = new Set(['1010', '1020', '1050', '1060']);
+
+/**
  * Positional arguments rather than fifty-five object literals.
  *
  * The content of this file is what has to be reviewed, and it is reviewed by
@@ -127,6 +147,11 @@ function account(
     type,
     normalBalance,
     parentCode,
+    cashBasisRole: CASH_CODES.has(code)
+      ? 'cash'
+      : type === 'asset' || type === 'liability'
+        ? 'accrual'
+        : null,
     ...(description === undefined ? {} : { description }),
   };
 }

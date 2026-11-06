@@ -3,12 +3,28 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { FormEvent, ReactElement } from 'react';
 import { useState } from 'react';
 
-import { api, idempotencyHeader, newIdempotencyKey, presentApiError, unwrap } from '../api';
+import {
+  ApiError,
+  api,
+  idempotencyHeader,
+  newIdempotencyKey,
+  presentApiError,
+  unwrap,
+} from '../api';
 import type { components } from '../api';
 import { FISCAL_YEAR_OPTIONS } from '../auth/create-org';
 import { adoptSession } from '../auth/identity';
 import type { CallerIdentity } from '../auth/identity';
-import { Button, ErrorBanner, Field, FieldLabel, Select, TextInput } from '../components';
+import {
+  Button,
+  ErrorBanner,
+  Field,
+  FieldError,
+  FieldLabel,
+  PageHeader,
+  Select,
+  TextInput,
+} from '../components';
 
 /**
  * Register and sign in (spec §5).
@@ -65,17 +81,15 @@ export function AuthScreen(): ReactElement {
   const [mode, setMode] = useState<Mode>('sign-in');
 
   return (
-    <div className="mx-auto flex w-full max-w-sm flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">
-          {mode === 'sign-in' ? 'Sign in' : 'Create an account'}
-        </h1>
-        <p className="text-text-muted">
-          {mode === 'sign-in'
-            ? 'Enter the address and password for your books.'
-            : 'This creates your login and your first organization together.'}
-        </p>
-      </div>
+    <div className="mx-auto flex w-full max-w-form flex-col gap-6">
+      <PageHeader
+        title={mode === 'sign-in' ? 'Sign in' : 'Create an account'}
+        subtitle={
+          mode === 'sign-in'
+            ? 'Enter the email and password for your books.'
+            : 'This creates your login and your first organization together.'
+        }
+      />
 
       {mode === 'sign-in' ? <SignInForm /> : <RegisterForm />}
 
@@ -101,7 +115,10 @@ function SignInForm(): ReactElement {
       signInWith(queryClient, credentials, idempotencyKey),
   });
 
-  const presented = signIn.isError ? presentApiError(signIn.error) : null;
+  // The server answers a wrong email and a wrong password identically with a 401, so say so
+  // plainly instead of the generic "sign in to continue" the presenter gives a lapsed session.
+  const badCredentials = signIn.error instanceof ApiError && signIn.error.status === 401;
+  const presented = signIn.isError && !badCredentials ? presentApiError(signIn.error) : null;
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -110,7 +127,7 @@ function SignInForm(): ReactElement {
 
   return (
     <form className="flex flex-col gap-4" onSubmit={submit}>
-      <Field error={presented?.fieldErrors['email']}>
+      <Field required error={presented?.fieldErrors['email']}>
         <FieldLabel>Email</FieldLabel>
         <TextInput
           type="email"
@@ -123,7 +140,7 @@ function SignInForm(): ReactElement {
         />
       </Field>
 
-      <Field error={presented?.fieldErrors['password']}>
+      <Field required error={presented?.fieldErrors['password']}>
         <FieldLabel>Password</FieldLabel>
         <TextInput
           type="password"
@@ -136,9 +153,10 @@ function SignInForm(): ReactElement {
         />
       </Field>
 
+      {badCredentials && <FieldError>Email or password is incorrect.</FieldError>}
       {presented !== null && <ErrorBanner error={signIn.error} />}
 
-      <Button type="submit" variant="primary" disabled={signIn.isPending}>
+      <Button type="submit" variant="primary" loading={signIn.isPending}>
         Sign in
       </Button>
     </form>
@@ -152,6 +170,7 @@ function RegisterForm(): ReactElement {
   const [password, setPassword] = useState('');
   const [orgName, setOrgName] = useState('');
   const [fiscalYearStartMonth, setFiscalYearStartMonth] = useState('1');
+  const [emptyChart, setEmptyChart] = useState(false);
 
   const register = useMutation({
     mutationFn: async ({ registerKey, signInKey, body }: RegisterVariables) => {
@@ -180,9 +199,13 @@ function RegisterForm(): ReactElement {
         displayName,
         email,
         password,
-        // No `chartTemplateId`: the starter charts cannot be listed without an org scope,
-        // and D-23's default is no chart. The accounts screen applies one afterwards.
-        org: { name: orgName, fiscalYearStartMonth: Number(fiscalYearStartMonth) },
+        // D-UX-7 reverses D-23's no-chart default: a new org starts with the general chart,
+        // already classified for cash-basis reporting (OB-240), unless the user opts out.
+        org: {
+          name: orgName,
+          fiscalYearStartMonth: Number(fiscalYearStartMonth),
+          ...(emptyChart ? {} : { chartTemplateId: 'general_small_business' as const }),
+        },
       },
       registerKey: newIdempotencyKey(),
       signInKey: newIdempotencyKey(),
@@ -191,7 +214,7 @@ function RegisterForm(): ReactElement {
 
   return (
     <form className="flex flex-col gap-4" onSubmit={submit}>
-      <Field error={presented?.fieldErrors['displayName']}>
+      <Field required error={presented?.fieldErrors['displayName']}>
         <FieldLabel>Your name</FieldLabel>
         <TextInput
           value={displayName}
@@ -203,7 +226,7 @@ function RegisterForm(): ReactElement {
         />
       </Field>
 
-      <Field error={presented?.fieldErrors['email']}>
+      <Field required error={presented?.fieldErrors['email']}>
         <FieldLabel>Email</FieldLabel>
         <TextInput
           type="email"
@@ -216,7 +239,7 @@ function RegisterForm(): ReactElement {
         />
       </Field>
 
-      <Field error={presented?.fieldErrors['password']}>
+      <Field required hint="At least 12 characters" error={presented?.fieldErrors['password']}>
         <FieldLabel>Password</FieldLabel>
         <TextInput
           type="password"
@@ -229,7 +252,7 @@ function RegisterForm(): ReactElement {
         />
       </Field>
 
-      <Field error={presented?.fieldErrors['org.name']}>
+      <Field required error={presented?.fieldErrors['org.name']}>
         <FieldLabel>Organization name</FieldLabel>
         <TextInput
           value={orgName}
@@ -250,9 +273,21 @@ function RegisterForm(): ReactElement {
         />
       </Field>
 
+      <label className="flex items-center gap-2 text-sm text-text">
+        <input
+          type="checkbox"
+          checked={emptyChart}
+          className="size-4 rounded-sm border border-border accent-accent"
+          onChange={(event) => {
+            setEmptyChart(event.target.checked);
+          }}
+        />
+        Start with an empty chart of accounts
+      </label>
+
       {presented !== null && <ErrorBanner error={register.error} />}
 
-      <Button type="submit" variant="primary" disabled={register.isPending}>
+      <Button type="submit" variant="primary" loading={register.isPending}>
         Create account
       </Button>
     </form>

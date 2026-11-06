@@ -62,6 +62,18 @@ async function chartCodes(orgUuid: string): Promise<readonly string[]> {
   return rows.map((row) => row.code);
 }
 
+/** The org's fiscal periods in date order, as `[start, end]` ISO dates. */
+async function periodsOf(orgUuid: string): Promise<readonly (readonly [string, string])[]> {
+  const rows = await db.app
+    .selectFrom('fiscal_periods')
+    .select(['start_date', 'end_date'])
+    .where('org_id', '=', uuidToBuffer(orgUuid))
+    .orderBy('start_date')
+    .execute();
+
+  return rows.map((row) => [String(row.start_date), String(row.end_date)] as const);
+}
+
 /** The slugs of every org carrying `name`, which is how a rolled-back org is looked for. */
 async function slugsOfOrgsNamed(name: string): Promise<readonly string[]> {
   const rows = await db.app.selectFrom('orgs').select('slug').where('name', '=', name).execute();
@@ -202,6 +214,73 @@ describe('the starter chart at org creation (D-23)', () => {
 
     const codes = await chartCodes(orgId ?? '');
     expect(codes).toHaveLength(CHART_TEMPLATES.general_small_business.accounts.length);
+  });
+});
+
+describe('a new org starts with its current fiscal year (D-17, D-UX-6)', () => {
+  /** The same rule the implementation uses, restated so the test is not its mirror image. */
+  function expectedStart(startMonth: number, now: Date): string {
+    const year =
+      now.getUTCMonth() + 1 >= startMonth ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+    return `${String(year)}-${String(startMonth).padStart(2, '0')}-01`;
+  }
+
+  it('generates twelve gapless periods covering today, on both creation paths', async () => {
+    const { scope } = await asNewUser();
+    const created = await runAsIdentity(scope, () => createOrg({ name: 'Periodic Books' }));
+    const issued = await runUnauthenticated(() =>
+      register({
+        email: 'periodic@openbooks.test',
+        password: VALID_PASSWORD,
+        displayName: 'Periodic',
+        org: { name: 'Periodic Registered Books' },
+      }),
+    );
+
+    for (const orgId of [created.org.id, issued.identity.activeOrgId ?? '']) {
+      const periods = await periodsOf(orgId);
+      expect(periods).toHaveLength(12);
+      expect(periods[0]?.[0]).toBe(expectedStart(1, new Date()));
+    }
+  });
+
+  it('respects the fiscal year start month', async () => {
+    const { scope } = await asNewUser();
+    const created = await runAsIdentity(scope, () =>
+      createOrg({ name: 'July Periodic Books', fiscalYearStartMonth: 7 }),
+    );
+
+    const periods = await periodsOf(created.org.id);
+    expect(periods).toHaveLength(12);
+    expect(periods[0]?.[0]).toBe(expectedStart(7, new Date()));
+  });
+});
+
+describe('the starter chart arrives fully classified for cash-basis reporting (OB-240)', () => {
+  it('leaves no asset or liability unclassified, with only the cash accounts flagged cash', async () => {
+    const { scope } = await asNewUser();
+    const created = await runAsIdentity(scope, () =>
+      createOrg({ name: 'Classified Books', chartTemplateId: 'general_small_business' }),
+    );
+
+    const rows = await db.app
+      .selectFrom('accounts')
+      .select(['code', 'type', 'cash_basis_role'])
+      .where('org_id', '=', uuidToBuffer(created.org.id))
+      .execute();
+
+    expect(rows).toHaveLength(CHART_TEMPLATES.general_small_business.accounts.length);
+    expect(
+      rows.filter(
+        (row) => (row.type === 'asset' || row.type === 'liability') && row.cash_basis_role === null,
+      ),
+    ).toEqual([]);
+    expect(
+      rows
+        .filter((row) => row.cash_basis_role === 'cash')
+        .map((row) => row.code)
+        .sort(),
+    ).toEqual(['1010', '1020', '1050', '1060']);
   });
 });
 

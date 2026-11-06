@@ -52,6 +52,7 @@ interface Call {
   readonly method: string;
   readonly path: string;
   readonly idempotencyKey: string | null;
+  readonly body?: unknown;
 }
 
 function record(): Call[] {
@@ -59,11 +60,18 @@ function record(): Call[] {
   fetchMock.mockImplementation((input) => {
     if (!(input instanceof Request)) throw new Error('the generated client sends a Request');
     const path = new URL(input.url).pathname;
-    calls.push({
-      method: input.method,
-      path,
-      idempotencyKey: input.headers.get('idempotency-key'),
-    });
+    const idempotencyKey = input.headers.get('idempotency-key');
+    const call: Call = { method: input.method, path, idempotencyKey };
+    calls.push(call);
+    if (input.method === 'POST' && path === '/v1/auth/register') {
+      return input
+        .clone()
+        .json()
+        .then((body: unknown) => {
+          Object.assign(call, { body });
+          return json(201, IDENTITY);
+        });
+    }
 
     if (path === '/v1/auth/register') return Promise.resolve(json(201, IDENTITY));
     if (path === '/v1/auth/login') return Promise.resolve(json(200, IDENTITY));
@@ -81,13 +89,16 @@ function record(): Call[] {
   return calls;
 }
 
-async function submitRegistration(): Promise<void> {
+async function submitRegistration(options: { emptyChart?: boolean } = {}): Promise<void> {
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Create an account instead' }));
-  await user.type(screen.getByLabelText('Your name'), 'Ian');
-  await user.type(screen.getByLabelText('Email'), 'ian@example.test');
-  await user.type(screen.getByLabelText('Password'), 'correct horse battery staple');
-  await user.type(screen.getByLabelText('Organization name'), 'Northwind Books');
+  await user.type(screen.getByLabelText(/^Your name/), 'Ian');
+  await user.type(screen.getByLabelText(/^Email/), 'ian@example.test');
+  await user.type(screen.getByLabelText(/^Password/), 'correct horse battery staple');
+  await user.type(screen.getByLabelText(/^Organization name/), 'Northwind Books');
+  if (options.emptyChart === true) {
+    await user.click(screen.getByLabelText('Start with an empty chart of accounts'));
+  }
   await user.click(screen.getByRole('button', { name: 'Create account' }));
 }
 
@@ -147,5 +158,68 @@ describe('the auth screen', () => {
     await waitFor(() => {
       expect(queryClient.getQueryData(IDENTITY_QUERY_KEY)).toEqual(IDENTITY);
     });
+  });
+
+  it('applies the general starter chart by default', async () => {
+    const calls = record();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <AuthScreen />
+      </QueryClientProvider>,
+    );
+    await submitRegistration();
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === '/v1/auth/register')?.body).toMatchObject({
+        org: { name: 'Northwind Books', chartTemplateId: 'general_small_business' },
+      });
+    });
+  });
+
+  it('sends no chart when the user opts out', async () => {
+    const calls = record();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <AuthScreen />
+      </QueryClientProvider>,
+    );
+    await submitRegistration({ emptyChart: true });
+
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === '/v1/auth/register')).toBe(true);
+    });
+    const body = calls.find((call) => call.path === '/v1/auth/register')?.body as {
+      org: Record<string, unknown>;
+    };
+    expect(body.org).not.toHaveProperty('chartTemplateId');
+  });
+
+  it('states the password rule up front', async () => {
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <AuthScreen />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Create an account instead' }));
+    expect(screen.getByText('At least 12 characters')).toBeInTheDocument();
+  });
+
+  it('reads a failed sign-in as an incorrect email or password', async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        json(401, { error: { code: 'unauthenticated', message: 'Sign in to continue.' } }),
+      ),
+    );
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <AuthScreen />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/^Email/), 'ian@example.test');
+    await user.type(screen.getByLabelText(/^Password/), 'wrong password here');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Email or password is incorrect.')).toBeInTheDocument();
   });
 });

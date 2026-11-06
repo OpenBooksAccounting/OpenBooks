@@ -63,7 +63,8 @@ async function setup(nonce: string): Promise<Fixture> {
     headers: authorizedWrite(owner, `year-${nonce}`),
     payload: { fiscalYear: YEAR },
   });
-  expect(year.statusCode, year.body).toBe(201);
+  // 409 when YEAR is the current year, which org creation already generated (D-UX-6).
+  expect([201, 409], year.body).toContain(year.statusCode);
 
   const created = await app.inject({
     method: 'POST',

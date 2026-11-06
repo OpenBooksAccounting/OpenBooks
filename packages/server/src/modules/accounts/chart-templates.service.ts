@@ -12,7 +12,7 @@ import { uuidToBuffer } from '../../db';
 import { ConflictError, InternalError, parseInput } from '../../errors';
 import { requirePermission } from '../permissions';
 import { nominateControlAccountsIfUnset } from '../settings';
-import { createAccount } from './accounts.service';
+import { createClassifiedAccount } from './accounts.service';
 import { orgScope, selectExistingCodes } from './accounts.repository';
 import type { ChartTemplate } from './chart-templates';
 import { CHART_TEMPLATES } from './chart-templates';
@@ -142,7 +142,7 @@ export async function applyChartTemplate(
     for (const entry of template.accounts) {
       const parentAccountId = resolveParentId(template, entry.parentCode, idsByCode);
 
-      const account = await createAccount(
+      const account = await createClassifiedAccount(
         {
           code: entry.code,
           name: entry.name,
@@ -152,6 +152,7 @@ export async function applyChartTemplate(
           description: entry.description ?? null,
         },
         ctx,
+        entry.cashBasisRole,
       );
 
       idsByCode.set(entry.code, account.id);

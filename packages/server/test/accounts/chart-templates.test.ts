@@ -124,6 +124,37 @@ describe('applying a template to a new org', () => {
     }
   });
 
+  it('classifies every asset and liability for cash-basis reporting, so no setup nudge is owed (OB-240)', async () => {
+    const actor = await actorIn(db);
+    await applyChartTemplate({ templateId: 'general_small_business' }, actor.ctx);
+
+    const chart = await wholeChart(actor.ctx);
+    expect(
+      chart.filter(
+        (account) =>
+          (account.type === 'asset' || account.type === 'liability') &&
+          account.cashBasisRole === null,
+      ),
+    ).toEqual([]);
+    // The role means nothing for equity, revenue and expense.
+    expect(
+      chart.filter(
+        (account) =>
+          (account.type === 'equity' || account.type === 'revenue' || account.type === 'expense') &&
+          account.cashBasisRole !== null,
+      ),
+    ).toEqual([]);
+    expect(
+      chart
+        .filter((account) => account.cashBasisRole === 'cash')
+        .map((account) => account.code)
+        .sort(),
+    ).toEqual(['1010', '1020', '1050', '1060']);
+    // Receivable and payable are accrual holding accounts, not cash.
+    expect(accountFor(chart, '1100').cashBasisRole).toBe('accrual');
+    expect(accountFor(chart, '2010').cashBasisRole).toBe('accrual');
+  });
+
   it('lands the four contra accounts on the side that makes them contra', async () => {
     const actor = await actorIn(db);
     await applyChartTemplate({ templateId: 'general_small_business' }, actor.ctx);

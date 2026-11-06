@@ -106,7 +106,10 @@ async function setUpBooks(app: App, slug: string): Promise<Books> {
     headers: authorizedWrite(session, `year-${slug}`),
     payload: { fiscalYear: 2026 },
   });
-  if (year.statusCode !== 201) throw new Error(`fiscal year failed: ${year.body}`);
+  // 409: the org was created with the current fiscal year already (D-UX-6).
+  if (year.statusCode !== 201 && year.statusCode !== 409) {
+    throw new Error(`fiscal year failed: ${year.body}`);
+  }
 
   const nominated = await app.inject({
     method: 'PATCH',

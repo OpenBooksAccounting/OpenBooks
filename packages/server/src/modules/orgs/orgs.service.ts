@@ -1,11 +1,19 @@
 import { randomBytes } from 'node:crypto';
 
-import { deriveContext, getContext, runInContext } from '../../context';
+import {
+  createRequestContext,
+  deriveContext,
+  getContext,
+  hasContext,
+  runInContext,
+} from '../../context';
+import type { RequestContext } from '../../context';
 import type { DB } from '../../db';
-import { newUuid, systemDb, uuidToBuffer, withTransaction } from '../../db';
+import { bufferToUuid, newUuid, systemDb, uuidToBuffer, withTransaction } from '../../db';
 import { InternalError, NotFoundError, UnauthenticatedError, ValidationError } from '../../errors';
 import type { ChartTemplateId } from '../accounts';
 import { applyChartTemplate } from '../accounts';
+import { generateFiscalYear } from '../periods';
 import { resolveMembership } from '../permissions';
 import type { Kysely } from 'kysely';
 import type { OrgRow } from './orgs.repository';
@@ -129,6 +137,7 @@ export async function createOrgIn(
     if (input.chartTemplateId !== undefined) {
       await applyStarterChart(uuid, input.chartTemplateId);
     }
+    await generateCurrentFiscalYear(uuid, fiscalYearStartMonth, ownerUserId);
 
     return {
       org: { id: uuid, name, slug, fiscalYearStartMonth },
@@ -187,6 +196,52 @@ export async function createOrgIn(
 async function applyStarterChart(orgId: string, templateId: ChartTemplateId): Promise<void> {
   const ctx = deriveContext({ orgId, roleId: OWNER_ROLE_ID });
   await runInContext(ctx, () => applyChartTemplate({ templateId }, ctx));
+}
+
+/**
+ * A scope for the new org, acting as its new Owner.
+ *
+ * Derived from the caller's when there is one, so provenance carries forward. Registration
+ * through HTTP always has one; a direct service call (the auth tests, a future CLI
+ * bootstrap) may not, and then the Owner is the actor, which is who the rows are for.
+ */
+function ownerScope(orgId: string, ownerUserId: Buffer): RequestContext {
+  if (hasContext()) return deriveContext({ orgId, roleId: OWNER_ROLE_ID });
+  const userId = bufferToUuid(ownerUserId);
+  return createRequestContext({
+    orgId,
+    roleId: OWNER_ROLE_ID,
+    userId,
+    actorType: 'user',
+    actorId: userId,
+  });
+}
+
+/**
+ * Generates the fiscal year containing today, so the new org can post immediately.
+ *
+ * D-17 makes periods a prerequisite of posting and forbids creating them implicitly
+ * on first post, so creation is the place to satisfy it (D-UX-6): without this, a
+ * fresh org's first invoice approval fails with `period_missing`. Same scope
+ * mechanism and same transaction as `applyStarterChart`, so a failure here leaves no
+ * org behind.
+ *
+ * The year rule is the one `fiscalYearSpan` encodes the other way around: the year
+ * starts in the current calendar year once the month has reached the start month, and
+ * in the previous one otherwise. "Today" is the UTC date, which can differ from the
+ * owner's by a day at the boundary; the web's one-click "create periods" covers that.
+ */
+async function generateCurrentFiscalYear(
+  orgId: string,
+  startMonth: number,
+  ownerUserId: Buffer,
+): Promise<void> {
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const fiscalYear = now.getUTCMonth() + 1 >= startMonth ? year : year - 1;
+
+  const ctx = ownerScope(orgId, ownerUserId);
+  await runInContext(ctx, () => generateFiscalYear({ fiscalYear }));
 }
 
 /**
