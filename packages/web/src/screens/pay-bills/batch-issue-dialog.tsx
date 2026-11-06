@@ -10,10 +10,18 @@ import {
   Field,
   FieldLabel,
   TextInput,
+  formatMoney,
+  useToast,
 } from '../../components';
-import { todayCalendarDate } from './amounts';
-import type { IssueResult, PendingPayment } from './queries';
-import { useIntentKey, useIssuePendingPayments } from './queries';
+import { todayLocal } from '../../lib/dates';
+import { sumMinorUnits } from './amounts';
+import type { BankAccount, IssueResult, PendingPayment } from './queries';
+import {
+  bankAccountName,
+  issueFailureMessage,
+  useIntentKey,
+  useIssuePendingPayments,
+} from './queries';
 
 /**
  * Issuing several pending payments at once, `POST /v1/disbursements/issue` (G2/D-63).
@@ -26,35 +34,61 @@ import { useIntentKey, useIssuePendingPayments } from './queries';
  */
 export interface BatchIssueDialogProps {
   readonly payments: readonly PendingPayment[];
+  readonly bankAccounts: readonly BankAccount[];
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }
 
 export function BatchIssueDialog({
   payments,
+  bankAccounts,
   open,
   onOpenChange,
 }: BatchIssueDialogProps): ReactElement {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open && <BatchIssueDialogContent payments={payments} onOpenChange={onOpenChange} />}
+      {open && (
+        <BatchIssueDialogContent
+          payments={payments}
+          bankAccounts={bankAccounts}
+          onOpenChange={onOpenChange}
+        />
+      )}
     </Dialog>
   );
 }
 
+/** "Operating account", "Operating account and Payroll", or "3 bank accounts". */
+function sourceAccounts(
+  payments: readonly PendingPayment[],
+  bankAccounts: readonly BankAccount[],
+): string {
+  const ids = [...new Set(payments.map((payment) => payment.bankAccountId))];
+  const names = ids.map((id) => bankAccountName(bankAccounts, id));
+  if (ids.length === 1) return names[0] ?? 'the bank account';
+  if (ids.length === 2 && names.every((name) => name !== null)) return names.join(' and ');
+  return `${ids.length} bank accounts`;
+}
+
 function BatchIssueDialogContent({
   payments,
+  bankAccounts,
   onOpenChange,
 }: {
   readonly payments: readonly PendingPayment[];
+  readonly bankAccounts: readonly BankAccount[];
   readonly onOpenChange: (open: boolean) => void;
 }): ReactElement {
   const formId = useId();
-  const [date, setDate] = useState(() => todayCalendarDate());
+  const [date, setDate] = useState(() => todayLocal());
   const [result, setResult] = useState<IssueResult | null>(null);
 
+  const toast = useToast();
   const issue = useIssuePendingPayments();
   const intentKey = useIntentKey();
+
+  const vendorCount = new Set(payments.map((payment) => payment.contactId)).size;
+  const total = sumMinorUnits(payments.map((payment) => payment.totalAmount));
 
   const vendorNameOf = (pendingPaymentId: string): string =>
     payments.find((payment) => payment.id === pendingPaymentId)?.vendorName ?? pendingPaymentId;
@@ -83,15 +117,10 @@ function BatchIssueDialogContent({
               {outcome.status === 'issued' ? (
                 <span className="text-success-text">
                   Issued
-                  {outcome.checkNumber !== null && (
-                    <>
-                      {' '}
-                      · <span className="font-mono">{outcome.checkNumber}</span>
-                    </>
-                  )}
+                  {outcome.checkNumber !== null && <> · check #{outcome.checkNumber}</>}
                 </span>
               ) : (
-                <span className="font-mono text-danger-text">{outcome.error ?? 'failed'}</span>
+                <span className="text-danger-text">{issueFailureMessage(outcome.error)}</span>
               )}
             </li>
           ))}
@@ -103,14 +132,14 @@ function BatchIssueDialogContent({
   return (
     <DialogContent
       title={`Issue ${payments.length} payment${payments.length === 1 ? '' : 's'}`}
-      description="One date for the whole batch. Each payment is materialised in its own transaction — one refusal does not lose the rest."
+      description={`Pay ${formatMoney(total)} to ${vendorCount} ${vendorCount === 1 ? 'vendor' : 'vendors'} from ${sourceAccounts(payments, bankAccounts)}. All payments use one date. If one fails, the rest still go through.`}
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={issue.isPending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={issue.isPending}>
-            {issue.isPending ? 'Issuing…' : 'Issue'}
+          <Button type="submit" form={formId} variant="primary" loading={issue.isPending}>
+            Issue {payments.length} {payments.length === 1 ? 'payment' : 'payments'}
           </Button>
         </>
       }
@@ -128,14 +157,22 @@ function BatchIssueDialogContent({
               date,
               idempotencyKey: intentKey(`issue-batch:${date}:${pendingPaymentIds.join(',')}`),
             },
-            { onSuccess: setResult },
+            {
+              onSuccess: (outcome) => {
+                const issued = outcome.outcomes.filter((o) => o.status === 'issued').length;
+                if (issued > 0) {
+                  toast.success(`${issued} ${issued === 1 ? 'payment' : 'payments'} issued`);
+                }
+                setResult(outcome);
+              },
+            },
           );
         }}
       >
         {issue.isError && <ErrorBanner error={issue.error} />}
 
-        <Field hint="Must fall in an open fiscal period.">
-          <FieldLabel>Date</FieldLabel>
+        <Field required hint="Must be in an open period.">
+          <FieldLabel>Payment date</FieldLabel>
           <TextInput
             type="date"
             value={date}

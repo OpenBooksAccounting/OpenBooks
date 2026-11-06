@@ -1,16 +1,11 @@
 import type { ReactElement } from 'react';
 
-import { Button, Pill, ResponsiveTable, Select, formatMoney } from '../../components';
+import { ActionMenu, Button, Pill, ResponsiveTable, Select, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
 import { useIsCompact } from '../../lib/use-viewport';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { PendingPayment, Rail } from './queries';
-
-const RAIL_OPTIONS: readonly { readonly value: Rail; readonly label: string }[] = [
-  { value: 'check', label: 'Check' },
-  { value: 'ach', label: 'ACH' },
-  { value: 'wire', label: 'Wire' },
-];
+import { RAIL_OPTIONS, railLabel } from './queries';
 
 const STATUS_TONE: Readonly<Record<PendingPayment['status'], 'positive' | 'muted' | 'neutral'>> = {
   open: 'neutral',
@@ -27,7 +22,7 @@ const STATUS_LABEL: Readonly<Record<PendingPayment['status'], string>> = {
 /**
  * The pending-payment queue (OB-116; ROADMAP D-64, D-65, D-68, D-110).
  *
- * Rail is edited in place — `PATCH { rail }`, never a dedicated route, the same shape
+ * Payment method (the wire's `rail`) is edited in place — `PATCH { rail }`, never a dedicated route, the same shape
  * `recurring-invoices.tsx` describes for pause/resume — and only while `status === 'open'`:
  * an issued payment's rail is what actually moved the money and is never rewritten after the
  * fact, and a cancelled one has nothing left to route.
@@ -67,10 +62,14 @@ export function PendingPaymentsTable(props: PendingPaymentsTableProps): ReactEle
     onCancel,
   } = props;
 
+  if (payments.length === 0) {
+    return loading ? <p className="p-4 text-center text-text-muted">Loading…</p> : <></>;
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
-        <caption className="sr-only">Pending payments</caption>
+        <caption className="sr-only">Payments</caption>
         <thead>
           <tr>
             <th scope="col" className={TH_CLASSES}>
@@ -86,7 +85,7 @@ export function PendingPaymentsTable(props: PendingPaymentsTableProps): ReactEle
               Amount
             </th>
             <th scope="col" className={TH_CLASSES}>
-              Rail
+              Payment method
             </th>
             <th scope="col" className={TH_CLASSES}>
               Status
@@ -97,25 +96,24 @@ export function PendingPaymentsTable(props: PendingPaymentsTableProps): ReactEle
           </tr>
         </thead>
         <tbody>
-          {payments.length === 0 && (
-            <EmptyRow columns={7}>{loading ? 'Loading…' : 'Nothing is queued.'}</EmptyRow>
-          )}
           {payments.map((payment) => {
             const open = payment.status === 'open';
             return (
               <tr key={payment.id}>
                 <td className={TD_CLASSES}>
                   {open && (
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.has(payment.id)}
-                      disabled={disabled}
-                      aria-label={`Select the payment to ${payment.vendorName}`}
-                      className="size-4 rounded-sm border border-border accent-accent"
-                      onChange={() => {
-                        onToggleSelect(payment);
-                      }}
-                    />
+                    <label className="flex size-6 items-center justify-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(payment.id)}
+                        disabled={disabled}
+                        aria-label={`Select the payment to ${payment.vendorName}`}
+                        className="size-4 rounded-sm border border-control accent-accent"
+                        onChange={() => {
+                          onToggleSelect(payment);
+                        }}
+                      />
+                    </label>
                   )}
                 </td>
                 <td className={TD_CLASSES}>{payment.vendorName}</td>
@@ -126,7 +124,7 @@ export function PendingPaymentsTable(props: PendingPaymentsTableProps): ReactEle
                 <td className={cx(TD_CLASSES, 'w-32')}>
                   {open ? (
                     <Select
-                      aria-label={`Rail for the payment to ${payment.vendorName}`}
+                      aria-label={`Payment method for the payment to ${payment.vendorName}`}
                       value={payment.rail}
                       options={RAIL_OPTIONS}
                       disabled={disabled || railPendingId === payment.id}
@@ -135,7 +133,7 @@ export function PendingPaymentsTable(props: PendingPaymentsTableProps): ReactEle
                       }}
                     />
                   ) : (
-                    <span className="capitalize">{payment.rail}</span>
+                    <span>{railLabel(payment.rail)}</span>
                   )}
                 </td>
                 <td className={TD_CLASSES}>
@@ -154,17 +152,20 @@ export function PendingPaymentsTable(props: PendingPaymentsTableProps): ReactEle
                       >
                         Issue
                       </Button>
-                      <Button
+                      <ActionMenu
                         size="sm"
-                        variant="danger"
-                        disabled={disabled}
-                        aria-label={`Cancel the payment to ${payment.vendorName}`}
-                        onClick={() => {
-                          onCancel(payment);
-                        }}
-                      >
-                        Cancel
-                      </Button>
+                        aria-label={`More actions for the payment to ${payment.vendorName}`}
+                        items={[
+                          {
+                            label: 'Cancel payment',
+                            tone: 'danger',
+                            disabled,
+                            onSelect: () => {
+                              onCancel(payment);
+                            },
+                          },
+                        ]}
+                      />
                     </div>
                   )}
                 </td>
@@ -189,15 +190,11 @@ function PendingPaymentCards({
   onCancel,
 }: PendingPaymentsTableProps): ReactElement {
   if (payments.length === 0) {
-    return (
-      <p className="rounded-lg border border-border bg-surface p-4 text-center text-text-muted">
-        {loading ? 'Loading…' : 'Nothing is queued.'}
-      </p>
-    );
+    return loading ? <p className="p-4 text-center text-text-muted">Loading…</p> : <></>;
   }
 
   return (
-    <ul className="flex flex-col gap-3" aria-label="Pending payments">
+    <ul className="flex flex-col gap-3" aria-label="Payments">
       {payments.map((payment) => {
         const open = payment.status === 'open';
 
@@ -214,7 +211,7 @@ function PendingPaymentCards({
                     checked={selectedIds.has(payment.id)}
                     disabled={disabled}
                     aria-label={`Select the payment to ${payment.vendorName}`}
-                    className="size-4 shrink-0 rounded-sm border border-border accent-accent"
+                    className="size-4 shrink-0 rounded-sm border border-control accent-accent"
                     onChange={() => {
                       onToggleSelect(payment);
                     }}
@@ -231,21 +228,21 @@ function PendingPaymentCards({
 
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
               <div className="col-span-2">
-                <dt className="text-xs text-text-subtle">Memo</dt>
+                <dt className="text-sm text-text-subtle">Memo</dt>
                 <dd className="text-text-muted">{payment.memo ?? '—'}</dd>
               </div>
               <div>
-                <dt className="text-xs text-text-subtle">Amount</dt>
+                <dt className="text-sm text-text-subtle">Amount</dt>
                 <dd className="font-mono tabular-nums text-text">
                   {formatMoney(payment.totalAmount)}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-text-subtle">Rail</dt>
+                <dt className="text-sm text-text-subtle">Payment method</dt>
                 <dd>
                   {open ? (
                     <Select
-                      aria-label={`Rail for the payment to ${payment.vendorName}`}
+                      aria-label={`Payment method for the payment to ${payment.vendorName}`}
                       value={payment.rail}
                       options={RAIL_OPTIONS}
                       disabled={disabled || railPendingId === payment.id}
@@ -254,7 +251,7 @@ function PendingPaymentCards({
                       }}
                     />
                   ) : (
-                    <span className="capitalize text-text">{payment.rail}</span>
+                    <span className="text-text">{railLabel(payment.rail)}</span>
                   )}
                 </dd>
               </div>
@@ -273,18 +270,19 @@ function PendingPaymentCards({
                 >
                   Issue
                 </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  className="min-h-[44px] flex-1"
-                  disabled={disabled}
-                  aria-label={`Cancel the payment to ${payment.vendorName}`}
-                  onClick={() => {
-                    onCancel(payment);
-                  }}
-                >
-                  Cancel
-                </Button>
+                <ActionMenu
+                  aria-label={`More actions for the payment to ${payment.vendorName}`}
+                  items={[
+                    {
+                      label: 'Cancel payment',
+                      tone: 'danger',
+                      disabled,
+                      onSelect: () => {
+                        onCancel(payment);
+                      },
+                    },
+                  ]}
+                />
               </div>
             )}
           </li>

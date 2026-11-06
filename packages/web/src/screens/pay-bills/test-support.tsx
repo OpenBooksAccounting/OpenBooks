@@ -167,7 +167,7 @@ export function installApiStub(routes: readonly StubRoute[]): ApiStub {
  * multi-second wait, and a shared cache would let one test's list satisfy the next test's
  * query before its own stub was ever consulted.
  */
-export function renderWithQueryClient(ui: ReactElement): void {
+export function renderWithQueryClient(ui: ReactElement, route = '/'): void {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -177,7 +177,7 @@ export function renderWithQueryClient(ui: ReactElement): void {
 
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }

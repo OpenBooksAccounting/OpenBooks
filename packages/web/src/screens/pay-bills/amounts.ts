@@ -23,15 +23,3 @@ export function subtractMinorUnits(left: string, right: string): string {
 export function isZeroAmount(wireAmount: string): boolean {
   return wireAmount === '0' || wireAmount === '-0';
 }
-
-/**
- * `YYYY-MM-DD` in the reader's own timezone. Duplicated from `money-in/amounts.tsx` and
- * `dunning/queries.ts` rather than imported — each screen folder is self-contained, the
- * reason `sales/queries.ts` gives for the same three lines appearing a third time.
- */
-export function todayCalendarDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}

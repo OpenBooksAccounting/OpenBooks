@@ -11,12 +11,14 @@ import {
   formatMoney,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { sumMinorUnits } from './amounts';
 import type { BillDraft, VendorSettings } from './draft';
 import type { BankAccount, PayableBill, Rail } from './queries';
+import { RAIL_OPTIONS } from './queries';
 
 /**
- * One vendor's slice of the build — the bank account and rail `CreatePendingPaymentRequest`
+ * One vendor's slice of the run — the bank account and payment method `CreatePendingPaymentRequest`
  * carries once per request (D-63), plus the bills it will disburse. Rendered per vendor
  * rather than as one global picker because two vendors paid from different accounts in the
  * same run is the ordinary case this batch shape exists for (D-63's fan-out).
@@ -33,12 +35,6 @@ export interface VendorPaymentGroupProps {
   readonly onChange: (patch: Partial<VendorSettings>) => void;
   readonly onEditDisbursementDetails: () => void;
 }
-
-const RAIL_OPTIONS: readonly { readonly value: Rail; readonly label: string }[] = [
-  { value: 'check', label: 'Check' },
-  { value: 'ach', label: 'ACH' },
-  { value: 'wire', label: 'Wire' },
-];
 
 export function VendorPaymentGroup({
   vendorName,
@@ -91,7 +87,7 @@ export function VendorPaymentGroup({
           const draft = drafts.get(bill.billId);
           return (
             <li key={bill.billId} className="flex justify-between text-sm text-text-muted">
-              <span className="font-mono">{bill.reference ?? bill.billId}</span>
+              <span>{bill.reference ?? `Bill dated ${formatDate(bill.issueDate)}`}</span>
               <span className="font-mono tabular-nums">{formatMoney(draft?.payAmount ?? '0')}</span>
             </li>
           );
@@ -99,7 +95,11 @@ export function VendorPaymentGroup({
       </ul>
 
       <div className="flex flex-wrap items-end gap-3">
-        <Field className="w-56">
+        <Field
+          className="w-56"
+          required
+          error={incomplete ? 'Pick the bank account to pay from.' : undefined}
+        >
           <FieldLabel>Bank account</FieldLabel>
           <Combobox
             options={bankAccountOptions}
@@ -112,8 +112,8 @@ export function VendorPaymentGroup({
           />
         </Field>
 
-        <Field className="w-32">
-          <FieldLabel>Rail</FieldLabel>
+        <Field className="w-40">
+          <FieldLabel>Payment method</FieldLabel>
           <Select
             value={settings.rail}
             options={RAIL_OPTIONS}
@@ -136,10 +136,6 @@ export function VendorPaymentGroup({
           />
         </Field>
       </div>
-
-      {incomplete && (
-        <p className="text-xs text-warning-text">Pick a bank account before building payments.</p>
-      )}
     </div>
   );
 }

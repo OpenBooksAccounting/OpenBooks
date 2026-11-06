@@ -33,6 +33,35 @@ export type BankAccount = components['schemas']['BankAccount'];
 export type VendorCredit = components['schemas']['VendorCreditSummary'];
 export type DiscountSuggestion = components['schemas']['DiscountSuggestion'];
 
+/** The one list of payment methods (the wire calls them rails). Check is handled in-app;
+ * ACH and wire are hand-offs to an outside system (D-110). */
+export const RAIL_OPTIONS: readonly { readonly value: Rail; readonly label: string }[] = [
+  { value: 'check', label: 'Check' },
+  { value: 'ach', label: 'ACH' },
+  { value: 'wire', label: 'Wire' },
+];
+
+export function railLabel(rail: Rail): string {
+  return RAIL_OPTIONS.find((option) => option.value === rail)?.label ?? 'Unknown';
+}
+
+/** The bank account's name for a queued payment, or null when it is not an active account
+ * (`useBankAccountOptions` lists active ones only) — callers then say "the bank account". */
+export function bankAccountName(accounts: readonly BankAccount[], id: string): string | null {
+  return accounts.find((account) => account.id === id)?.name ?? null;
+}
+
+/**
+ * A failed `IssueOutcome.error` is a refusal token (`inactive_bank_account`), not prose.
+ * Say what happened, then the reason in words — never the token itself (DS-F5).
+ */
+export function issueFailureMessage(token: string | null): string {
+  const base = "The payment wasn't sent.";
+  if (token === null || !/^[a-z0-9_]+$/.test(token)) return `${base} Try again.`;
+  const reason = token.replaceAll('_', ' ');
+  return `${base} Reason: ${reason}.`;
+}
+
 const ROOT = 'pay-bills';
 
 /**

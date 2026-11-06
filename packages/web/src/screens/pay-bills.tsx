@@ -1,9 +1,17 @@
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
-import { Button, ErrorBanner, Field, FieldLabel } from '../components';
-import { todayCalendarDate as todayDate } from './pay-bills/amounts';
+import {
+  Button,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  PageHeader,
+  TextInput,
+  useToast,
+} from '../components';
+import { todayLocal } from '../lib/dates';
 import { DisbursementDetailsDialog } from './pay-bills/disbursement-details-dialog';
 import {
   BLANK_DRAFT,
@@ -23,15 +31,15 @@ import {
 import { VendorPaymentGroup } from './pay-bills/vendor-payment-group';
 
 /**
- * The Pay Bills window (OB-116; ROADMAP D-63…D-68, D-79, D-109, D-110).
+ * The Pay bills screen (OB-116; ROADMAP D-63…D-68, D-79, D-109, D-110).
  *
  * ## What "building" is, and what it is not
  *
  * `POST /v1/pay-bills` posts no journal (D-64): a pending payment is pencil. Selecting bills
- * here and pressing "Build payments" reserves each named bill's `committed` — which is why
+ * here and pressing "Create payments" reserves each named bill's `committed` — which is why
  * every other selection on this screen sees `availableToPay` shrink the moment a build
- * succeeds (D-68) — and queues one `PendingPayment` per vendor on the Disbursements screen.
- * Nothing is disbursed and no check is printed until that screen's own "Issue".
+ * succeeds (D-68) — and queues one `PendingPayment` per vendor on the Payments made screen.
+ * Nothing is paid and no check is printed until that screen's own "Issue".
  *
  * ## Why selection is per bill and configuration is per vendor
  *
@@ -40,9 +48,21 @@ import { VendorPaymentGroup } from './pay-bills/vendor-payment-group';
  * a `PendingPayment` carries one contact and one disbursement (D-63) — every bill selected
  * for the same vendor in the same build shares both, which is what `VendorPaymentGroup`
  * below is for.
+ *
+ * ## `?bill=<id>` (OB-277)
+ *
+ * A bill's "Pay bill" button links here with its id; the bill is ticked and scrolled into
+ * view once the payable list arrives, so the visit starts one click from "Create payments".
+ * Applied once, so un-ticking it afterwards sticks.
  */
 export function PayBillsScreen(): ReactElement {
-  const [paymentDate] = useState(() => todayDate());
+  const [paymentDateInput, setPaymentDateInput] = useState(() => todayLocal());
+  // A cleared date input yields '' — discounts are then judged against today.
+  const paymentDate = paymentDateInput === '' ? todayLocal() : paymentDateInput;
+  const [searchParams] = useSearchParams();
+  const requestedBillId = searchParams.get('bill');
+  const preselected = useRef(false);
+  const toast = useToast();
   const [drafts, setDrafts] = useState<ReadonlyMap<string, BillDraft>>(new Map());
   const [vendorSettings, setVendorSettings] = useState<ReadonlyMap<string, VendorSettings>>(
     new Map(),
@@ -59,6 +79,28 @@ export function PayBillsScreen(): ReactElement {
   const intentKey = useIntentKey();
 
   const bills = payableBills.data ?? [];
+
+  useEffect(() => {
+    if (preselected.current || requestedBillId === null || payableBills.data === undefined) return;
+    preselected.current = true;
+    const match = payableBills.data.find((bill) => bill.billId === requestedBillId);
+    if (match === undefined || match.availableToPay === '0') return;
+    setDrafts((current) => {
+      const next = new Map(current);
+      next.set(match.billId, {
+        ...(next.get(match.billId) ?? BLANK_DRAFT),
+        selected: true,
+        payAmount: match.availableToPay,
+      });
+      return next;
+    });
+    // After the row has rendered in its selected state.
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`payable-bill-${match.billId}`)
+        ?.scrollIntoView?.({ block: 'center' });
+    });
+  }, [payableBills.data, requestedBillId]);
 
   function changeDraft(billId: string, patch: Partial<BillDraft>): void {
     setDrafts((current) => {
@@ -100,6 +142,7 @@ export function PayBillsScreen(): ReactElement {
         onSuccess: (built_) => {
           setDrafts(new Map());
           setBuilt(built_.length);
+          toast.success(`${built_.length} ${built_.length === 1 ? 'payment' : 'payments'} created`);
         },
       },
     );
@@ -107,38 +150,33 @@ export function PayBillsScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Pay bills</h1>
-          <p className="max-w-form text-text-muted">
-            Select what to pay, apply a discount or a vendor credit, choose a bank account and a
-            rail per vendor, and build the pending-payment queue. Nothing is disbursed here —
-            issuing happens on the{' '}
-            <Link
-              to="/disbursements"
-              className="font-medium text-accent underline-offset-2 hover:underline"
-            >
-              Disbursements
-            </Link>{' '}
-            screen.
-          </p>
-        </div>
-        <Field className="w-44">
-          <FieldLabel>Payment date</FieldLabel>
-          <p className="font-mono tabular-nums text-text">{paymentDate}</p>
-        </Field>
-      </div>
+      <PageHeader
+        title="Pay bills"
+        subtitle="Choose the bills to pay, a bank account and a payment method. You issue them next."
+        actions={
+          <Field className="w-44" hint="Checks early-payment discounts.">
+            <FieldLabel>Payment date</FieldLabel>
+            <TextInput
+              type="date"
+              value={paymentDateInput}
+              onChange={(event) => {
+                setPaymentDateInput(event.target.value);
+              }}
+            />
+          </Field>
+        }
+      />
 
       {built > 0 && (
         <p
           role="status"
-          className="rounded-lg border border-success-border bg-success-soft p-3 text-sm text-success-text"
+          className="flex flex-wrap items-center gap-x-2 rounded-lg border border-success-border bg-success-soft p-3 text-base text-success-text"
         >
-          Built {built} {built === 1 ? 'payment' : 'payments'} onto the{' '}
+          {built} {built === 1 ? 'payment is' : 'payments are'} ready to issue. Nothing has been
+          paid yet.{' '}
           <Link to="/disbursements" className="font-medium underline-offset-2 hover:underline">
-            Disbursements
-          </Link>{' '}
-          queue.
+            Issue payments
+          </Link>
         </p>
       )}
 
@@ -164,7 +202,7 @@ export function PayBillsScreen(): ReactElement {
 
       {vendorGroups.size > 0 && (
         <div className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold text-text">Building</h2>
+          <h2 className="text-lg font-semibold text-text">Payments to create</h2>
           {[...vendorGroups.entries()].map(([contactId, vendorBills]) => (
             <VendorPaymentGroup
               key={contactId}
@@ -186,8 +224,13 @@ export function PayBillsScreen(): ReactElement {
           ))}
 
           <div>
-            <Button variant="primary" disabled={!ready || payBills.isPending} onClick={submit}>
-              {payBills.isPending ? 'Building…' : 'Build payments'}
+            <Button
+              variant="primary"
+              loading={payBills.isPending}
+              disabled={!ready}
+              onClick={submit}
+            >
+              Create payments
             </Button>
           </div>
         </div>

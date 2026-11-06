@@ -12,9 +12,11 @@ import {
   FieldLabel,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { UpdateVendorDisbursementDetailsRequest, VendorDisbursementDetails } from './queries';
 import {
+  RAIL_OPTIONS,
   useIntentKey,
   useUpdateVendorDisbursementDetails,
   useVendorDisbursementDetails,
@@ -33,12 +35,6 @@ export interface DisbursementDetailsDialogProps {
   readonly vendorName: string;
   readonly onOpenChange: (open: boolean) => void;
 }
-
-const RAIL_OPTIONS = [
-  { value: 'check', label: 'Check' },
-  { value: 'ach', label: 'ACH' },
-  { value: 'wire', label: 'Wire' },
-];
 
 /** Radix `Select.Item` refuses an empty `value`, so "no preference" needs a real sentinel —
  * `recurring-invoices/line-row.tsx`'s `NONE`/`NO_TAX_RATE`, the same shape. */
@@ -85,8 +81,8 @@ function DisbursementDetailsLoader({
 
   return (
     <DialogContent
-      title={`${vendorName}'s disbursement details`}
-      description="Where a check draws from and the coordinates an ACH or wire handoff needs. Sensitive — this is the vendor's real bank data."
+      title={`Bank details for ${vendorName}`}
+      description="Bank details for paying this vendor by ACH or wire."
       footer={
         details.data === undefined ? (
           <DialogClose asChild>
@@ -103,7 +99,7 @@ function DisbursementDetailsLoader({
           }}
         />
       )}
-      {details.isPending && <p className="text-text-subtle">Loading…</p>}
+      {details.isPending && <p className="text-text-muted">Loading…</p>}
       {details.data !== undefined && (
         <DisbursementDetailsForm contactId={contactId} details={details.data} onDone={onDone} />
       )}
@@ -139,6 +135,7 @@ function DisbursementDetailsForm({
   const formId = useId();
   const [values, setValues] = useState<FormValues>(() => valuesFrom(details));
   const update = useUpdateVendorDisbursementDetails();
+  const toast = useToast();
   const intentKey = useIntentKey();
 
   const fieldErrors = presentApiError(update.error).fieldErrors;
@@ -167,7 +164,12 @@ function DisbursementDetailsForm({
         patch,
         idempotencyKey: intentKey(`disbursement-details:${contactId}:${JSON.stringify(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success('Bank details saved');
+          onDone();
+        },
+      },
     );
   }
 
@@ -185,9 +187,9 @@ function DisbursementDetailsForm({
 
       <Field
         error={fieldErrors['preferredPaymentRail']}
-        hint="What the Pay Bills window pre-selects for this vendor. Any run can still choose a different rail."
+        hint="Used as the default when paying this vendor."
       >
-        <FieldLabel>Preferred rail</FieldLabel>
+        <FieldLabel>Preferred payment method</FieldLabel>
         <Select
           value={values.preferredPaymentRail}
           options={[{ value: NO_PREFERENCE, label: 'No preference' }, ...RAIL_OPTIONS]}
@@ -224,7 +226,7 @@ function DisbursementDetailsForm({
 
       <Field
         error={fieldErrors['wireInstructions']}
-        hint="Free text — bank name, SWIFT/BIC, intermediary instructions, whatever the vendor gave."
+        hint="Bank name, SWIFT or BIC code, and any other instructions the vendor gave."
       >
         <FieldLabel>Wire instructions</FieldLabel>
         <TextInput
@@ -241,8 +243,8 @@ function DisbursementDetailsForm({
         <DialogClose asChild>
           <Button disabled={update.isPending}>Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={update.isPending}>
-          {update.isPending ? 'Saving…' : 'Save'}
+        <Button type="submit" variant="primary" loading={update.isPending}>
+          Save
         </Button>
       </div>
     </form>

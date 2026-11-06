@@ -6,7 +6,7 @@ import type { StubRoute } from './test-support';
 import { installApiStub, renderWithQueryClient } from './test-support';
 
 /**
- * The Disbursements queue (OB-116; ROADMAP D-64, D-65, D-68, D-109, D-110).
+ * Payments made (OB-116; ROADMAP D-64, D-65, D-68, D-109, D-110).
  *
  * Four things are worth a test:
  *
@@ -54,6 +54,31 @@ function pendingPayment(overrides: Record<string, unknown> = {}): Record<string,
   };
 }
 
+function bankAccountsRoute(): StubRoute {
+  return {
+    method: 'GET',
+    path: '/v1/bank-accounts',
+    reply: () => ({
+      status: 200,
+      body: {
+        items: [
+          {
+            id: BANK_ACCOUNT_ID,
+            accountId: '44444444-4444-4444-8444-444444444444',
+            name: 'Operating account',
+            institutionName: 'First Bank',
+            externalAccountId: null,
+            feedSource: 'file',
+            isActive: true,
+            ...TIMESTAMPS,
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  };
+}
+
 function listRoute(payments: readonly Record<string, unknown>[]): StubRoute {
   return {
     method: 'GET',
@@ -63,6 +88,13 @@ function listRoute(payments: readonly Record<string, unknown>[]): StubRoute {
 }
 
 describe('DisbursementsScreen', () => {
+  it('is titled Payments made', async () => {
+    installApiStub([listRoute([pendingPayment()])]);
+    renderWithQueryClient(<DisbursementsScreen />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments made' })).toBeVisible();
+  });
+
   it('reads status, rail and the total off the server rather than deriving them', async () => {
     installApiStub([listRoute([pendingPayment()])]);
     renderWithQueryClient(<DisbursementsScreen />);
@@ -72,9 +104,9 @@ describe('DisbursementsScreen', () => {
     // The status filter above the table also renders "Open" (as the current filter's own
     // selected label), so the queue row's status pill is found within the table.
     expect(within(screen.getByRole('table')).getByText('Open')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /Rail for the payment/ })).toHaveTextContent(
-      'Check',
-    );
+    expect(
+      screen.getByRole('combobox', { name: /Payment method for the payment/ }),
+    ).toHaveTextContent('Check');
   });
 
   it('routes to a different rail with one PATCH and one idempotency key', async () => {
@@ -89,7 +121,9 @@ describe('DisbursementsScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<DisbursementsScreen />);
 
-    await user.click(await screen.findByRole('combobox', { name: /Rail for the payment/ }));
+    await user.click(
+      await screen.findByRole('combobox', { name: /Payment method for the payment/ }),
+    );
     await user.click(await screen.findByRole('option', { name: 'ACH' }));
 
     await waitFor(() => {
@@ -103,6 +137,7 @@ describe('DisbursementsScreen', () => {
   it('shows the check number an issue succeeds with', async () => {
     installApiStub([
       listRoute([pendingPayment()]),
+      bankAccountsRoute(),
       {
         method: 'POST',
         path: '/v1/pending-payments/:pendingPaymentId/issue',
@@ -126,12 +161,50 @@ describe('DisbursementsScreen', () => {
     const dialog = await screen.findByRole('dialog', {
       name: 'Issue the payment to Acme Supplies',
     });
-    await user.click(within(dialog).getByRole('button', { name: 'Issue' }));
+    // The dialog is the confirmation: amount, vendor and the account the money leaves.
+    expect(
+      await within(dialog).findByText(
+        /Pay \$1,000\.00 to Acme Supplies from Operating account by check/,
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Issue payment' }));
 
     expect(await screen.findByText('1042')).toBeInTheDocument();
   });
 
-  it('cancels an open pending payment with one idempotency key', async () => {
+  it('shows a readable reason, not the raw code, when an issue fails', async () => {
+    installApiStub([
+      listRoute([pendingPayment()]),
+      bankAccountsRoute(),
+      {
+        method: 'POST',
+        path: '/v1/pending-payments/:pendingPaymentId/issue',
+        reply: () => ({
+          status: 200,
+          body: {
+            pendingPaymentId: PENDING_PAYMENT_ID,
+            status: 'failed',
+            paymentId: null,
+            checkNumber: null,
+            error: 'inactive_bank_account',
+          },
+        }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<DisbursementsScreen />);
+
+    await user.click(await screen.findByRole('button', { name: 'Issue' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Issue payment' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      "The payment wasn't sent. Reason: inactive bank account.",
+    );
+    expect(within(dialog).queryByText('inactive_bank_account')).not.toBeInTheDocument();
+  });
+
+  it('cancels only after confirming, naming the amount and vendor', async () => {
     const stub = installApiStub([
       listRoute([pendingPayment()]),
       {
@@ -143,9 +216,13 @@ describe('DisbursementsScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<DisbursementsScreen />);
 
-    await user.click(await screen.findByRole('button', { name: /Cancel the payment/ }));
+    await user.click(await screen.findByRole('button', { name: /More actions for the payment/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Cancel payment' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Cancel this pending payment?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel this payment?' });
+    expect(dialog).toHaveTextContent('Cancel the $1,000.00 payment to Acme Supplies?');
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+
     await user.click(within(dialog).getByRole('button', { name: 'Cancel payment' }));
 
     await waitFor(() => {
@@ -153,5 +230,55 @@ describe('DisbursementsScreen', () => {
     });
     const cancel = stub.calls.find((call) => call.method === 'POST');
     expect(cancel?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('batch issue states the total, vendor count and bank account before issuing', async () => {
+    const stub = installApiStub([
+      listRoute([pendingPayment()]),
+      bankAccountsRoute(),
+      {
+        method: 'POST',
+        path: '/v1/disbursements/issue',
+        reply: () => ({
+          status: 200,
+          body: {
+            outcomes: [
+              {
+                pendingPaymentId: PENDING_PAYMENT_ID,
+                status: 'issued',
+                paymentId: null,
+                checkNumber: '1043',
+                error: null,
+              },
+            ],
+          },
+        }),
+      },
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<DisbursementsScreen />);
+
+    await user.click(await screen.findByRole('checkbox', { name: /Select the payment to/ }));
+    await user.click(screen.getByRole('button', { name: 'Issue 1 selected' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByText(/Pay \$1,000\.00 to 1 vendor from Operating account/),
+    ).toBeInTheDocument();
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Issue 1 payment' }));
+
+    expect(await within(dialog).findByText(/check #1043/)).toBeInTheDocument();
+  });
+
+  it('points an empty queue at Pay bills', async () => {
+    installApiStub([listRoute([])]);
+    renderWithQueryClient(<DisbursementsScreen />);
+
+    expect(await screen.findByRole('heading', { name: 'No payments waiting' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Pay bills' })).toHaveAttribute(
+      'href',
+      '/pay-bills',
+    );
   });
 });

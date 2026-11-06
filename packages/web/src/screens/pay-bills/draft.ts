@@ -86,7 +86,7 @@ export function groupByVendor(
  * One `CreatePendingPaymentRequest` per vendor with a complete draft — a bank account chosen
  * and every selected bill carrying a pay amount. A vendor missing either is left out rather
  * than sent half-formed; the screen surfaces which one via `incompleteVendorIds` below so
- * "Build payments" can stay disabled instead of silently dropping a vendor's bills.
+ * "Create payments" can stay disabled instead of silently dropping a vendor's bills.
  */
 export function buildPayments(
   bills: readonly PayableBill[],
@@ -116,7 +116,7 @@ export function buildPayments(
   return payments;
 }
 
-/** The vendors with bills selected but no bank account chosen yet — what keeps "Build
+/** The vendors with bills selected but no bank account chosen yet — what keeps "Create
  * payments" disabled beyond "nothing is selected". */
 export function incompleteVendorIds(
   bills: readonly PayableBill[],

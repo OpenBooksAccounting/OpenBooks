@@ -12,7 +12,7 @@ import { installApiStub, renderWithQueryClient } from './test-support';
  *
  * 1. **The table reads `outstanding`/`committed`/`availableToPay` off the server**, never
  *    deriving them (D-34, D-68).
- * 2. **Selecting a bill defaults its pay amount to what is available, and "Build payments"
+ * 2. **Selecting a bill defaults its pay amount to what is available, and "Create payments"
  *    sends one `CreatePendingPaymentRequest` per vendor with one idempotency key** — the
  *    batch shape D-63 describes, exercised at the smallest possible size, one vendor.
  * 3. **The discount affordance fills `discountAmount`/`discountAccountId` from the preview
@@ -130,7 +130,7 @@ describe('PayBillsScreen', () => {
     expect(screen.getByText('$0.00')).toBeInTheDocument(); // committed
   });
 
-  it('defaults the pay amount to what is available and builds one payment per vendor with one idempotency key', async () => {
+  it('defaults the pay amount to what is available and creates one payment per vendor with one idempotency key', async () => {
     const stub = installApiStub([
       ...referenceRoutes(),
       billsRoute([payableBill()]),
@@ -158,10 +158,10 @@ describe('PayBillsScreen', () => {
 
     expect(screen.getByLabelText('Pay amount for Acme Supplies')).toHaveValue('1000.00');
 
-    await user.click(screen.getByRole('combobox', { name: 'Bank account' }));
+    await user.click(screen.getByRole('combobox', { name: /Bank account/ }));
     await user.click(await screen.findByText('Operating account'));
 
-    await user.click(screen.getByRole('button', { name: 'Build payments' }));
+    await user.click(screen.getByRole('button', { name: 'Create payments' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/pay-bills')).toHaveLength(1);
@@ -179,7 +179,7 @@ describe('PayBillsScreen', () => {
     });
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Built 1 payment onto the Disbursements queue.',
+      '1 payment is ready to issue. Nothing has been paid yet. Issue payments',
     );
   });
 
@@ -215,9 +215,9 @@ describe('PayBillsScreen', () => {
     // 1000.00 available minus the 20.00 discount.
     expect(screen.getByLabelText('Pay amount for Acme Supplies')).toHaveValue('980.00');
 
-    await user.click(screen.getByRole('combobox', { name: 'Bank account' }));
+    await user.click(screen.getByRole('combobox', { name: /Bank account/ }));
     await user.click(await screen.findByText('Operating account'));
-    await user.click(screen.getByRole('button', { name: 'Build payments' }));
+    await user.click(screen.getByRole('button', { name: 'Create payments' }));
 
     await waitFor(() => {
       expect(stub.calls.some((call) => call.method === 'POST')).toBe(true);
@@ -228,5 +228,39 @@ describe('PayBillsScreen', () => {
     };
     expect(body.payments[0]?.intents[0]?.discountAmount).toBe('2000');
     expect(body.payments[0]?.intents[0]?.discountAccountId).toBe(DISCOUNT_ACCOUNT_ID);
+  });
+
+  it('pre-selects the bill named by ?bill= so it lands ready to pay', async () => {
+    installApiStub([...referenceRoutes(), billsRoute([payableBill()]), noDiscountRoute()]);
+    renderWithQueryClient(<PayBillsScreen />, `/pay-bills?bill=${BILL_ID}`);
+
+    expect(await screen.findByRole('checkbox', { name: /Select Acme Supplies/ })).toBeChecked();
+    expect(await screen.findByLabelText('Pay amount for Acme Supplies')).toHaveValue('1000.00');
+  });
+
+  it('ignores a ?bill= that is not payable', async () => {
+    installApiStub([
+      ...referenceRoutes(),
+      billsRoute([payableBill({ availableToPay: '0', committed: '100000' })]),
+      noDiscountRoute(),
+    ]);
+    renderWithQueryClient(<PayBillsScreen />, `/pay-bills?bill=${BILL_ID}`);
+
+    expect(await screen.findByRole('checkbox', { name: /Select Acme Supplies/ })).not.toBeChecked();
+  });
+
+  it('points an empty list at Bills', async () => {
+    installApiStub([...referenceRoutes(), billsRoute([])]);
+    renderWithQueryClient(<PayBillsScreen />);
+
+    expect(await screen.findByRole('heading', { name: 'No bills to pay' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Bills' })).toHaveAttribute('href', '/purchases');
+  });
+
+  it('shows the payment date as an editable date input', async () => {
+    installApiStub([...referenceRoutes(), billsRoute([payableBill()]), noDiscountRoute()]);
+    renderWithQueryClient(<PayBillsScreen />);
+
+    expect(await screen.findByLabelText('Payment date')).toHaveAttribute('type', 'date');
   });
 });

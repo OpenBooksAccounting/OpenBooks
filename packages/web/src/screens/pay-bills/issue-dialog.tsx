@@ -11,10 +11,18 @@ import {
   Field,
   FieldLabel,
   TextInput,
+  formatMoney,
+  useToast,
 } from '../../components';
-import { todayCalendarDate } from './amounts';
-import type { IssueOutcome, PendingPayment } from './queries';
-import { useIntentKey, useIssuePendingPayment } from './queries';
+import { todayLocal } from '../../lib/dates';
+import type { BankAccount, IssueOutcome, PendingPayment } from './queries';
+import {
+  bankAccountName,
+  issueFailureMessage,
+  railLabel,
+  useIntentKey,
+  useIssuePendingPayment,
+} from './queries';
 
 /**
  * Issuing one pending payment (D-65, D-109, D-110).
@@ -27,14 +35,25 @@ import { useIntentKey, useIssuePendingPayment } from './queries';
  */
 export interface IssueDialogProps {
   readonly payment: PendingPayment | null;
+  /** Active bank accounts, to name the one the money leaves from (P-7). */
+  readonly bankAccounts: readonly BankAccount[];
   readonly onOpenChange: (open: boolean) => void;
 }
 
-export function IssueDialog({ payment, onOpenChange }: IssueDialogProps): ReactElement {
+export function IssueDialog({
+  payment,
+  bankAccounts,
+  onOpenChange,
+}: IssueDialogProps): ReactElement {
   return (
     <Dialog open={payment !== null} onOpenChange={onOpenChange}>
       {payment !== null && (
-        <IssueDialogContent key={payment.id} payment={payment} onOpenChange={onOpenChange} />
+        <IssueDialogContent
+          key={payment.id}
+          payment={payment}
+          bankAccounts={bankAccounts}
+          onOpenChange={onOpenChange}
+        />
       )}
     </Dialog>
   );
@@ -42,24 +61,27 @@ export function IssueDialog({ payment, onOpenChange }: IssueDialogProps): ReactE
 
 function IssueDialogContent({
   payment,
+  bankAccounts,
   onOpenChange,
 }: {
   readonly payment: PendingPayment;
+  readonly bankAccounts: readonly BankAccount[];
   readonly onOpenChange: (open: boolean) => void;
 }): ReactElement {
   const formId = useId();
-  const [date, setDate] = useState(() => todayCalendarDate());
+  const [date, setDate] = useState(() => todayLocal());
   const [reference, setReference] = useState('');
   const [outcome, setOutcome] = useState<IssueOutcome | null>(null);
 
   const issue = useIssuePendingPayment();
   const intentKey = useIntentKey();
+  const toast = useToast();
   const fieldErrors = presentApiError(issue.error).fieldErrors;
 
   if (outcome !== null) {
     return (
       <DialogContent
-        title={outcome.status === 'issued' ? 'Payment issued' : 'The payment was not issued'}
+        title={outcome.status === 'issued' ? 'Payment issued' : "The payment wasn't issued"}
         footer={
           outcome.status === 'issued' ? (
             <Button
@@ -92,16 +114,15 @@ function IssueDialogContent({
             {payment.vendorName} —{' '}
             {outcome.checkNumber !== null ? (
               <>
-                check number{' '}
-                <span className="font-mono font-semibold text-text">{outcome.checkNumber}</span>
+                check number <span className="font-semibold text-text">{outcome.checkNumber}</span>
               </>
             ) : (
-              'the disbursement was handed off to the rail.'
+              `sent for payment by ${railLabel(payment.rail)}.`
             )}
           </p>
         ) : (
-          <p className="text-danger-text">
-            Refused: <span className="font-mono">{outcome.error ?? 'unknown reason'}</span>
+          <p role="alert" className="text-danger-text">
+            {issueFailureMessage(outcome.error)}
           </p>
         )}
       </DialogContent>
@@ -111,14 +132,14 @@ function IssueDialogContent({
   return (
     <DialogContent
       title={`Issue the payment to ${payment.vendorName}`}
-      description={`Materialises it into a real Payment for ${payment.rail === 'check' ? 'a check drawn from the register' : `an external ${payment.rail} handoff`}.`}
+      description={`Pay ${formatMoney(payment.totalAmount)} to ${payment.vendorName} from ${bankAccountName(bankAccounts, payment.bankAccountId) ?? 'the bank account'} by ${payment.rail === 'check' ? 'check' : railLabel(payment.rail)}. This settles ${payment.intents.length} ${payment.intents.length === 1 ? 'bill' : 'bills'}.`}
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={issue.isPending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={issue.isPending}>
-            {issue.isPending ? 'Issuing…' : 'Issue'}
+          <Button type="submit" form={formId} variant="primary" loading={issue.isPending}>
+            Issue payment
           </Button>
         </>
       }
@@ -139,14 +160,25 @@ function IssueDialogContent({
               body,
               idempotencyKey: intentKey(`issue:${payment.id}:${JSON.stringify(body)}`),
             },
-            { onSuccess: setOutcome },
+            {
+              onSuccess: (result) => {
+                if (result.status === 'issued') {
+                  toast.success(
+                    result.checkNumber !== null
+                      ? `Payment issued (check #${result.checkNumber})`
+                      : 'Payment issued',
+                  );
+                }
+                setOutcome(result);
+              },
+            },
           );
         }}
       >
         {issue.isError && <ErrorBanner error={issue.error} />}
 
-        <Field error={fieldErrors['date']} hint="Must fall in an open fiscal period.">
-          <FieldLabel>Date</FieldLabel>
+        <Field required error={fieldErrors['date']} hint="Must be in an open period.">
+          <FieldLabel>Payment date</FieldLabel>
           <TextInput
             type="date"
             value={date}
@@ -158,10 +190,7 @@ function IssueDialogContent({
         </Field>
 
         {payment.rail !== 'check' && (
-          <Field
-            error={fieldErrors['reference']}
-            hint="The rail's own trace or confirmation, once the external system returns one. Left blank, this posts with no reference yet."
-          >
+          <Field error={fieldErrors['reference']} hint="Confirmation number, if you have one.">
             <FieldLabel>Reference</FieldLabel>
             <TextInput
               value={reference}

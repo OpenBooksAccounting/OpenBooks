@@ -1,11 +1,20 @@
 import type { ReactElement } from 'react';
 import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
 
-import { Button, Combobox, MoneyInput, ResponsiveTable, formatMoney } from '../../components';
+import {
+  Button,
+  Combobox,
+  EmptyState,
+  MoneyInput,
+  ResponsiveTable,
+  formatMoney,
+} from '../../components';
 import type { ComboboxOption } from '../../components';
 import { cx } from '../../lib/cx';
+import { daysBetween, formatDate, todayLocal } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import { subtractMinorUnits, sumMinorUnits } from './amounts';
 import type { BillDraft } from './draft';
 import type { PayableBill } from './queries';
@@ -69,6 +78,10 @@ export function PayableBillsTable({
     );
   }
 
+  if (sorted.length === 0) {
+    return <NoBills loading={loading} />;
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
@@ -102,11 +115,6 @@ export function PayableBillsTable({
           </tr>
         </thead>
         <tbody>
-          {sorted.length === 0 && (
-            <EmptyRow columns={8}>
-              {loading ? 'Loading…' : 'Nothing is payable right now.'}
-            </EmptyRow>
-          )}
           {sorted.map((bill) => (
             <BillRow
               key={bill.billId}
@@ -123,6 +131,34 @@ export function PayableBillsTable({
       </table>
     </ResponsiveTable>
   );
+}
+
+/** DS-P5, P-20: an empty list names its next step. */
+function NoBills({ loading }: { readonly loading: boolean }): ReactElement {
+  if (loading) {
+    return <p className="p-4 text-center text-text-muted">Loading…</p>;
+  }
+  return (
+    <EmptyState
+      title="No bills to pay"
+      body="Approved bills with an amount due appear here."
+      action={
+        <Link to="/purchases" className="font-medium text-accent-text hover:underline">
+          Go to Bills
+        </Link>
+      }
+    />
+  );
+}
+
+/** DS-D3: how far the due date is from today, in words. */
+function dueNote(dueDate: string | null): string | null {
+  if (dueDate === null) return null;
+  const days = daysBetween(todayLocal(), dueDate);
+  if (Number.isNaN(days)) return null;
+  if (days === 0) return 'Due today';
+  if (days > 0) return `Due in ${days} ${days === 1 ? 'day' : 'days'}`;
+  return `Overdue ${-days} ${-days === 1 ? 'day' : 'days'}`;
 }
 
 const NONE = '';
@@ -199,25 +235,32 @@ function BillRow({
   const { suggestion, creditOptions } = useBillPaymentEditor(bill, selected, paymentDate);
 
   return (
-    <tr className={cx('align-top', !payable && 'opacity-60')}>
+    <tr id={`payable-bill-${bill.billId}`} className={cx('align-top', !payable && 'opacity-60')}>
       <td className={TD_CLASSES}>
-        <input
-          type="checkbox"
-          checked={selected}
-          disabled={disabled || !payable}
-          aria-label={`Select ${bill.vendorName}${bill.reference !== null ? ` — ${bill.reference}` : ''}`}
-          className="size-4 rounded-sm border border-border accent-accent"
-          onChange={(event) => {
-            toggleBillSelection(bill, event.target.checked, onChange);
-          }}
-        />
+        <label className="flex size-6 items-center justify-center">
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={disabled || !payable}
+            aria-label={`Select ${bill.vendorName}${bill.reference !== null ? ` — ${bill.reference}` : ''}`}
+            className="size-4 rounded-sm border border-control accent-accent"
+            onChange={(event) => {
+              toggleBillSelection(bill, event.target.checked, onChange);
+            }}
+          />
+        </label>
       </td>
       <td className={TD_CLASSES}>{bill.vendorName}</td>
       <td className={TD_CLASSES}>
-        <span className="font-mono text-sm">{bill.reference ?? '—'}</span>
-        <span className="block text-xs text-text-subtle">Issued {bill.issueDate}</span>
+        <span className="text-sm">{bill.reference ?? '—'}</span>
+        <span className="block text-sm text-text-subtle">Issued {formatDate(bill.issueDate)}</span>
       </td>
-      <td className={cx(TD_CLASSES, 'font-mono')}>{bill.dueDate ?? '—'}</td>
+      <td className={TD_CLASSES}>
+        {formatDate(bill.dueDate)}
+        {dueNote(bill.dueDate) !== null && (
+          <span className="block text-sm text-text-subtle">{dueNote(bill.dueDate)}</span>
+        )}
+      </td>
       <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
         {formatMoney(bill.outstanding)}
       </td>
@@ -336,11 +379,7 @@ function BillCards({
   readonly onChange: (billId: string, patch: Partial<BillDraft>) => void;
 }): ReactElement {
   if (bills.length === 0) {
-    return (
-      <p className="rounded-lg border border-border bg-surface p-4 text-center text-text-muted">
-        {loading ? 'Loading…' : 'Nothing is payable right now.'}
-      </p>
-    );
+    return <NoBills loading={loading} />;
   }
 
   return (
@@ -380,6 +419,7 @@ function BillCard({
 
   return (
     <li
+      id={`payable-bill-${bill.billId}`}
       className={cx(
         'flex flex-col gap-3 rounded-lg border border-border bg-surface p-3',
         !payable && 'opacity-60',
@@ -391,7 +431,7 @@ function BillCard({
           checked={selected}
           disabled={disabled || !payable}
           aria-label={`Select ${bill.vendorName}${bill.reference !== null ? ` — ${bill.reference}` : ''}`}
-          className="size-4 shrink-0 rounded-sm border border-border accent-accent"
+          className="size-4 shrink-0 rounded-sm border border-control accent-accent"
           onChange={(event) => {
             toggleBillSelection(bill, event.target.checked, onChange);
           }}
@@ -401,30 +441,33 @@ function BillCard({
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
         <div>
-          <dt className="text-xs text-text-subtle">Bill</dt>
-          <dd className="font-mono text-text">{bill.reference ?? '—'}</dd>
-          <dd className="text-xs text-text-subtle">Issued {bill.issueDate}</dd>
+          <dt className="text-sm text-text-subtle">Bill</dt>
+          <dd className="text-text">{bill.reference ?? '—'}</dd>
+          <dd className="text-sm text-text-subtle">Issued {formatDate(bill.issueDate)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-text-subtle">Due</dt>
-          <dd className="font-mono text-text">{bill.dueDate ?? '—'}</dd>
+          <dt className="text-sm text-text-subtle">Due</dt>
+          <dd className="text-text">{formatDate(bill.dueDate)}</dd>
+          {dueNote(bill.dueDate) !== null && (
+            <dd className="text-sm text-text-subtle">{dueNote(bill.dueDate)}</dd>
+          )}
         </div>
         <div>
-          <dt className="text-xs text-text-subtle">Outstanding</dt>
+          <dt className="text-sm text-text-subtle">Outstanding</dt>
           <dd className="font-mono tabular-nums text-text">{formatMoney(bill.outstanding)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-text-subtle">Committed</dt>
+          <dt className="text-sm text-text-subtle">Committed</dt>
           <dd className="font-mono tabular-nums text-text-muted">{formatMoney(bill.committed)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-text-subtle">Available</dt>
+          <dt className="text-sm text-text-subtle">Available</dt>
           <dd className="font-mono tabular-nums text-text">{formatMoney(bill.availableToPay)}</dd>
         </div>
       </dl>
 
       <div>
-        <p className="pb-1 text-xs text-text-subtle">Pay amount</p>
+        <p className="pb-1 text-sm font-medium text-text-muted">Pay amount</p>
         <BillPayFields
           bill={bill}
           draft={draft}
@@ -472,9 +515,9 @@ function DiscountAffordance({
   const buttonClassName = cx(touchTarget && 'min-h-[44px]');
 
   return (
-    <p className="text-right text-xs text-accent">
+    <p className="text-right text-sm text-accent-text">
       Eligible for {formatMoney(suggestion.discountAmountMinor)} off if paid by{' '}
-      {suggestion.deadline}.{' '}
+      {formatDate(suggestion.deadline)}.{' '}
       {applied ? (
         <Button
           size="sm"
