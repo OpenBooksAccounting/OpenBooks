@@ -45,8 +45,8 @@ describe('AccountTable', () => {
       />,
     );
 
-    expect(within(row('Cash')).getByText('Rolls up into 1000')).toBeInTheDocument();
-    expect(within(row('Assets')).queryByText(/Rolls up into/)).toBeNull();
+    expect(within(row('Cash')).getByText('Under Assets')).toBeInTheDocument();
+    expect(within(row('^1000')).queryByText(/Under /)).toBeNull();
   });
 
   it('says so when a parent is on a page that has not been fetched', () => {
@@ -78,13 +78,15 @@ describe('AccountTable', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Deactivate' }));
-    // Deactivation is reversible and idempotent, so it commits from the row; deletion is
-    // not, so its control only opens the dialog that explains the difference.
+    // Both live in the row's menu, Edit keeps the inline slot (DS-A3).
+    expect(screen.queryByRole('menuitem', { name: 'Deactivate' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'More actions for Assets' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Deactivate' }));
     expect(onSetActive).toHaveBeenCalledWith(ASSETS, false);
     expect(onRemove).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Delete…' }));
+    await user.click(screen.getByRole('button', { name: 'More actions for Assets' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
     expect(onRemove).toHaveBeenCalledWith(ASSETS);
   });
 
@@ -104,9 +106,10 @@ describe('AccountTable', () => {
     );
 
     expect(within(row('Suspense')).getByText('Inactive')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Deactivate' })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Reactivate' }));
+    await user.click(screen.getByRole('button', { name: 'More actions for Suspense' }));
+    expect(screen.queryByRole('menuitem', { name: 'Deactivate' })).toBeNull();
+    await user.click(screen.getByRole('menuitem', { name: 'Reactivate' }));
     expect(onSetActive).toHaveBeenCalledWith(inactive, true);
   });
 
@@ -125,6 +128,8 @@ describe('AccountTable', () => {
     );
 
     expect(within(row('Bank')).getByText('Cash or cash equivalent')).toBeInTheDocument();
-    expect(within(row('Prepaid rent')).getByText('Unclassified')).toBeInTheDocument();
+    // A dash rather than a warning on every unclassified row; the nudge asks once.
+    expect(within(row('Prepaid rent')).queryByText('Unclassified')).toBeNull();
+    expect(within(row('Prepaid rent')).getByText('—')).toBeInTheDocument();
   });
 });

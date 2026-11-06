@@ -36,10 +36,25 @@ describe('CashBasisNudge', () => {
 
     render(<CashBasisNudge accounts={[unclassified]} onClassify={onClassify} />);
 
-    expect(screen.getByText(/1 account is not yet classified/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 account not yet marked for cash-basis reports/i),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '2100 — Deposits held' }));
     expect(onClassify).toHaveBeenCalledWith(unclassified);
+  });
+
+  it('ignores a null-role revenue account but nudges a null-role asset account', () => {
+    const { container, rerender } = render(
+      <CashBasisNudge
+        accounts={[account({ type: 'revenue', normalBalance: 'credit' })]}
+        onClassify={noop}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+
+    rerender(<CashBasisNudge accounts={[account({ type: 'asset' })]} onClassify={noop} />);
+    expect(screen.getByText(/1 account not yet marked/i)).toBeInTheDocument();
   });
 
   it('can be dismissed', async () => {
@@ -52,7 +67,7 @@ describe('CashBasisNudge', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('names accounts up to a limit and counts the rest', () => {
+  it('lists a small set of accounts straight away', () => {
     const accounts = Array.from({ length: 8 }, (_, index) =>
       account({
         id: `acc-${String(index)}`,
@@ -63,7 +78,27 @@ describe('CashBasisNudge', () => {
 
     render(<CashBasisNudge accounts={accounts} onClassify={noop} />);
 
-    expect(screen.getByText(/8 accounts are not yet classified/i)).toBeInTheDocument();
-    expect(screen.getByText(/and 2 more/i)).toBeInTheDocument();
+    expect(screen.getByText(/8 accounts not yet marked/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1007 — Account 7' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+  });
+
+  it('collapses a large set to a count and a Review button (W-5)', async () => {
+    const user = userEvent.setup();
+    const accounts = Array.from({ length: 65 }, (_, index) =>
+      account({
+        id: `acc-${String(index)}`,
+        code: String(1000 + index),
+        name: `Account ${String(index)}`,
+      }),
+    );
+
+    render(<CashBasisNudge accounts={accounts} onClassify={noop} />);
+
+    expect(screen.getByText(/65 accounts not yet marked/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '1000 — Account 0' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(screen.getByRole('button', { name: '1000 — Account 0' })).toBeInTheDocument();
   });
 });

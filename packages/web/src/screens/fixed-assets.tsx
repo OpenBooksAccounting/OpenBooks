@@ -1,7 +1,16 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner, Field, FieldLabel, Select } from '../components';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+} from '../components';
 import { AssetFormDialog } from './fixed-assets/asset-form';
 import { DepreciationAccountsPanel } from './fixed-assets/depreciation-accounts-panel';
 import { DisposeAssetDialog } from './fixed-assets/dispose-dialog';
@@ -66,31 +75,26 @@ export function FixedAssetsScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Fixed assets</h1>
-          <p className="max-w-form text-text-muted">
-            The register the daily depreciation sweep posts against — cost, salvage, method and life
-            compute the whole schedule once, at registration.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          // Gated on the depreciation-account defaults too, not just the chart — the
-          // register form seeds both account pickers from them (`blankFormState`), and
-          // opening before they arrive would show an empty picker for an org that has in
-          // fact nominated a default.
-          disabled={reference.data === null || depreciationAccounts.data === undefined}
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          Register asset
-        </Button>
-      </div>
+      <PageHeader
+        title="Fixed assets"
+        subtitle="Track equipment and vehicles. Depreciation is posted for you."
+        actions={
+          <Button
+            variant="primary"
+            // Gated on the depreciation-account defaults too: the form seeds both account
+            // pickers from them, and opening early would show an empty picker.
+            loading={reference.data === null || depreciationAccounts.data === undefined}
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            Register asset
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
+      <FilterPanel activeCount={filter === 'active' ? 0 : 1}>
         <Field className="w-48">
           <FieldLabel>Status</FieldLabel>
           <Select
@@ -103,7 +107,7 @@ export function FixedAssetsScreen(): ReactElement {
             }}
           />
         </Field>
-      </div>
+      </FilterPanel>
 
       {reference.error != null && (
         <ErrorBanner error={reference.error} onRetry={reference.refetch} />
@@ -126,11 +130,33 @@ export function FixedAssetsScreen(): ReactElement {
             assets={assets}
             reference={reference.data}
             loading={list.isPending}
-            emptyMessage={
-              filter === 'active'
-                ? 'No active fixed assets. Registering one computes its whole depreciation ' +
-                  'schedule immediately.'
-                : 'No fixed assets yet.'
+            emptyState={
+              filter === 'active' ? (
+                <EmptyState
+                  title="No fixed assets yet"
+                  body="Register equipment, vehicles and other long-lived purchases to depreciate them over time."
+                  action={
+                    <Button
+                      variant="primary"
+                      onClick={() => {
+                        setEditing(null);
+                        setFormOpen(true);
+                      }}
+                    >
+                      Register asset
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  title="No fixed assets here"
+                  filtered={{
+                    onClear: () => {
+                      setFilter('active');
+                    },
+                  }}
+                />
+              )
             }
             selectedId={selectedId}
             onSelect={(asset) => {
@@ -148,12 +174,12 @@ export function FixedAssetsScreen(): ReactElement {
           {list.hasNextPage && (
             <div>
               <Button
-                disabled={list.isFetchingNextPage}
+                loading={list.isFetchingNextPage}
                 onClick={() => {
                   void list.fetchNextPage();
                 }}
               >
-                {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                Load more
               </Button>
             </div>
           )}

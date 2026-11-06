@@ -2,7 +2,16 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner, Select } from '../components';
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  FilterPanel,
+  PageHeader,
+  Select,
+  useToast,
+} from '../components';
 import type { SelectOption } from '../components';
 import { AccountTable } from './accounts/account-table';
 import { CashBasisNudge } from './accounts/classification-nudge';
@@ -54,8 +63,9 @@ import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, isAccountType } from './accounts/vo
  * - **Deletion and deactivation are two operations.** Both are offered together and
  *   described separately, because only one of them is ever available to a posted account
  *   and the difference is what happens to the entries it carries.
- * - **`normalBalance` is not derived from `type`.** Neither select preselects the other,
- *   and the contra combination is confirmed in neutral prose rather than flagged.
+ * - **`normalBalance` is stored, not derived (D-UX-12).** Choosing a type pre-selects its
+ *   conventional side, but the side stays editable and is sent explicitly, and the contra
+ *   combination is confirmed in neutral prose rather than flagged.
  *
  * ## Paging and the tree
  *
@@ -66,6 +76,7 @@ import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, isAccountType } from './accounts/vo
  */
 export function AccountsScreen(): ReactElement {
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const [typeFilter, setTypeFilter] = useState<AccountType | null>(null);
   const [activeFilter, setActiveFilter] = useState<boolean | null>(null);
@@ -74,6 +85,7 @@ export function AccountsScreen(): ReactElement {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Account | null>(null);
   const [removing, setRemoving] = useState<Account | null>(null);
+  const [deactivating, setDeactivating] = useState<Account | null>(null);
   const [applying, setApplying] = useState(false);
 
   const rowIntentKey = useIntentKey();
@@ -110,8 +122,9 @@ export function AccountsScreen(): ReactElement {
   const create = useMutation({
     mutationFn: ({ body, idempotencyKey }: { body: CreateAccountBody; idempotencyKey: string }) =>
       createAccount(body, idempotencyKey),
-    onSuccess: async () => {
+    onSuccess: async (_created, { body }) => {
       setCreating(false);
+      toast.success(`Created ${body.code} ${body.name}`);
       await refreshChart();
     },
   });
@@ -127,6 +140,7 @@ export function AccountsScreen(): ReactElement {
       idempotencyKey: string;
     }) => updateAccount(accountId, body, idempotencyKey),
     onSuccess: async () => {
+      toast.success(`Saved ${editing?.code ?? 'account'}`);
       setEditing(null);
       await refreshChart();
     },
@@ -141,9 +155,27 @@ export function AccountsScreen(): ReactElement {
       accountId: string;
       isActive: boolean;
       idempotencyKey: string;
+      label: string;
     }) => setAccountActive(accountId, isActive, idempotencyKey),
-    onSuccess: async () => {
+    onSuccess: async (_result, { accountId, isActive, label }) => {
       setRemoving(null);
+      toast.success(
+        isActive ? `Reactivated ${label}` : `Deactivated ${label}`,
+        isActive
+          ? undefined
+          : {
+              undo: {
+                run: async () => {
+                  await activation.mutateAsync({
+                    accountId,
+                    isActive: true,
+                    idempotencyKey: rowIntentKey(`undo:${accountId}`),
+                    label,
+                  });
+                },
+              },
+            },
+      );
       await refreshChart();
     },
   });
@@ -152,6 +184,7 @@ export function AccountsScreen(): ReactElement {
     mutationFn: ({ accountId, idempotencyKey }: { accountId: string; idempotencyKey: string }) =>
       deleteAccount(accountId, idempotencyKey),
     onSuccess: async () => {
+      toast.success(`Deleted ${removing?.code ?? 'account'}`);
       setRemoving(null);
       await refreshChart();
     },
@@ -167,6 +200,7 @@ export function AccountsScreen(): ReactElement {
     }) => applyChartTemplate(templateId, idempotencyKey),
     onSuccess: async () => {
       setApplying(false);
+      toast.success('Added the starter chart');
       await refreshChart();
     },
   });
@@ -180,22 +214,10 @@ export function AccountsScreen(): ReactElement {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold">Chart of accounts</h1>
-          <p className="text-sm text-text-muted">
-            Ordered by code, with each account nested under the one it rolls up into.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            onClick={() => {
-              applyTemplate.reset();
-              setApplying(true);
-            }}
-          >
-            Apply a starter chart
-          </Button>
+      <PageHeader
+        title="Chart of accounts"
+        subtitle="Ordered by code, with each account nested under the one it rolls up into."
+        actions={
           <Button
             variant="primary"
             onClick={() => {
@@ -205,8 +227,8 @@ export function AccountsScreen(): ReactElement {
           >
             New account
           </Button>
-        </div>
-      </header>
+        }
+      />
 
       <CashBasisNudge
         accounts={accounts}
@@ -216,7 +238,7 @@ export function AccountsScreen(): ReactElement {
         }}
       />
 
-      <div className="flex flex-wrap items-center gap-2">
+      <FilterPanel activeCount={(typeFilter === null ? 0 : 1) + (activeFilter === null ? 0 : 1)}>
         <Select
           aria-label="Filter by type"
           className="w-48"
@@ -235,7 +257,7 @@ export function AccountsScreen(): ReactElement {
             setActiveFilter(value === ALL ? null : value === 'active');
           }}
         />
-      </div>
+      </FilterPanel>
 
       {list.isError && (
         <ErrorBanner
@@ -247,25 +269,50 @@ export function AccountsScreen(): ReactElement {
       )}
 
       {/* A row-level deactivation has no dialog of its own to report into. */}
-      {activation.error !== null && removing === null && <Refusal error={activation.error} />}
+      {activation.error !== null && removing === null && deactivating === null && (
+        <Refusal error={activation.error} />
+      )}
 
-      {list.isPending && <p className="text-text-subtle">Loading the chart of accounts…</p>}
+      {list.isPending && <p className="text-text-subtle">Loading…</p>}
 
       {!list.isPending && !list.isError && rows.length === 0 && (
-        <div className="flex flex-col items-start gap-2 rounded-lg border border-border bg-surface p-6">
-          <p className="text-base font-medium text-text">
-            {typeFilter === null && activeFilter === null
-              ? 'This organization has no accounts yet.'
-              : 'No accounts match these filters.'}
-          </p>
-          {typeFilter === null && activeFilter === null && (
-            <p className="text-sm text-text-muted">
-              Start from a shipped starter chart, or add accounts one at a time. A starter chart is
-              copied in: the accounts become ordinary accounts with no further relationship to the
-              template, and none of it arrives unless it is asked for.
-            </p>
-          )}
-        </div>
+        <EmptyState
+          title="No accounts yet"
+          body="Start with a ready-made chart, or add accounts one at a time."
+          {...(typeFilter !== null || activeFilter !== null
+            ? {
+                filtered: {
+                  onClear: () => {
+                    setTypeFilter(null);
+                    setActiveFilter(null);
+                  },
+                },
+              }
+            : {
+                // The starter chart is only offered while there is nothing to collide with.
+                action: (
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button
+                      onClick={() => {
+                        applyTemplate.reset();
+                        setApplying(true);
+                      }}
+                    >
+                      Apply a starter chart
+                    </Button>
+                    <Button
+                      variant="primary"
+                      onClick={() => {
+                        create.reset();
+                        setCreating(true);
+                      }}
+                    >
+                      New account
+                    </Button>
+                  </div>
+                ),
+              })}
+        />
       )}
 
       {rows.length > 0 && (
@@ -283,32 +330,32 @@ export function AccountsScreen(): ReactElement {
               setRemoving(account);
             }}
             onSetActive={(account, isActive) => {
-              activation.mutate({
-                accountId: account.id,
-                isActive,
-                idempotencyKey: rowIntentKey(
-                  `${isActive ? 'reactivate' : 'deactivate'}:${account.id}`,
-                ),
-              });
+              if (isActive) {
+                activation.mutate({
+                  accountId: account.id,
+                  isActive,
+                  idempotencyKey: rowIntentKey(`reactivate:${account.id}`),
+                  label: `${account.code} ${account.name}`,
+                });
+              } else {
+                activation.reset();
+                setDeactivating(account);
+              }
             }}
           />
 
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-text-subtle">
-              {accounts.length} account{accounts.length === 1 ? '' : 's'} loaded
-              {list.hasNextPage ? '.' : ' — that is the whole chart.'}
-            </p>
-            {list.hasNextPage && (
+          {list.hasNextPage && (
+            <div>
               <Button
-                disabled={list.isFetchingNextPage}
+                loading={list.isFetchingNextPage}
                 onClick={() => {
                   void list.fetchNextPage();
                 }}
               >
-                {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                Load more
               </Button>
-            )}
-          </div>
+            </div>
+          )}
         </>
       )}
 
@@ -354,7 +401,33 @@ export function AccountsScreen(): ReactElement {
           }}
           onDeactivate={(idempotencyKey) => {
             remove.reset();
-            activation.mutate({ accountId: removing.id, isActive: false, idempotencyKey });
+            activation.mutate({
+              accountId: removing.id,
+              isActive: false,
+              idempotencyKey,
+              label: `${removing.code} ${removing.name}`,
+            });
+          }}
+        />
+      )}
+
+      {deactivating !== null && (
+        <ConfirmDialog
+          open
+          onOpenChange={() => {
+            setDeactivating(null);
+          }}
+          tone="danger"
+          title={`Deactivate ${deactivating.code}?`}
+          consequence={`${deactivating.code} ${deactivating.name} will no longer be offered for new entries. Its history stays, and you can reactivate it later.`}
+          confirmLabel="Deactivate"
+          onConfirm={async () => {
+            await activation.mutateAsync({
+              accountId: deactivating.id,
+              isActive: false,
+              idempotencyKey: rowIntentKey(`deactivate:${deactivating.id}`),
+              label: `${deactivating.code} ${deactivating.name}`,
+            });
           }}
         />
       )}

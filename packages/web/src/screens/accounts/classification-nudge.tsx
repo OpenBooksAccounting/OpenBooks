@@ -43,65 +43,75 @@ export interface CashBasisNudgeProps {
   readonly onClassify: (account: Account) => void;
 }
 
-/** How many accounts to name before falling back to a count. */
-const NAMED_LIMIT = 6;
+/**
+ * Up to this many are listed straight away; a larger set (a freshly applied starter chart
+ * leaves dozens) collapses to a count and a Review button so the banner stays one line (W-5).
+ */
+const NAMED_LIMIT = 10;
 
 export function CashBasisNudge({ accounts, onClassify }: CashBasisNudgeProps): ReactElement | null {
   const [dismissed, setDismissed] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const unclassified = accounts.filter(needsCashBasisClassification);
 
   if (dismissed || unclassified.length === 0) return null;
 
-  const named = unclassified.slice(0, NAMED_LIMIT);
-  const remaining = unclassified.length - named.length;
+  const collapsed = unclassified.length > NAMED_LIMIT && !reviewing;
 
   return (
     <div
       role="status"
-      className="flex flex-col gap-3 rounded-lg border border-warning-border bg-warning-soft p-4"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-sunken p-3"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-semibold text-warning-text">
-            {unclassified.length} account{unclassified.length === 1 ? ' is' : 's are'} not yet
-            classified for cash-basis reporting
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <p className="text-sm font-medium text-text">
+            {unclassified.length} account{unclassified.length === 1 ? '' : 's'} not yet marked for
+            cash-basis reports
           </p>
-          <p className="max-w-prose text-sm text-warning-text">
-            A cash-basis report needs to know which accounts are cash or a cash equivalent and which
-            are pure-accrual holding accounts (prepaid, accrued, deferred, deposits). An
-            unclassified account is simply left out of that recognition until it is set.
+          <p className="max-w-prose text-sm text-text-muted">
+            Mark which accounts hold cash so cash-basis reports are right.
           </p>
         </div>
-        <Button
-          size="sm"
-          onClick={() => {
-            setDismissed(true);
-          }}
-        >
-          Dismiss
-        </Button>
-      </div>
-
-      <ul className="flex flex-wrap gap-2">
-        {named.map((account) => (
-          <li key={account.id}>
+        <div className="flex gap-2">
+          {collapsed && (
             <Button
               size="sm"
-              variant="ghost"
               onClick={() => {
-                onClassify(account);
+                setReviewing(true);
               }}
             >
-              {account.code} — {account.name}
+              Review
             </Button>
-          </li>
-        ))}
-      </ul>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setDismissed(true);
+            }}
+          >
+            Dismiss
+          </Button>
+        </div>
+      </div>
 
-      {remaining > 0 && (
-        <p className="text-xs text-warning-text">
-          and {remaining} more — visible further down the chart below.
-        </p>
+      {!collapsed && (
+        <ul className="flex flex-wrap gap-2">
+          {unclassified.map((account) => (
+            <li key={account.id}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  onClassify(account);
+                }}
+              >
+                {account.code} — {account.name}
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

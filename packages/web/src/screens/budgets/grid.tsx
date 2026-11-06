@@ -148,7 +148,7 @@ function AccountRow({
   return (
     <tr>
       <td className={TD_CLASSES}>
-        <span className="font-mono text-xs text-text-subtle">{account.code}</span> {account.name}
+        <span className="text-sm tabular-nums text-text-subtle">{account.code}</span> {account.name}
       </td>
       <td className={cx(TD_CLASSES, 'text-right')}>
         <MoneyInput

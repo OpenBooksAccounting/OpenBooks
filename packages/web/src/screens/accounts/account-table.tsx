@@ -1,15 +1,10 @@
 import type { ReactElement } from 'react';
 
-import { Button, ResponsiveTable } from '../../components';
+import { ActionMenu, Button, Pill, ResponsiveTable } from '../../components';
 import { cx } from '../../lib/cx';
 import type { Account } from './accounts-api';
 import type { AccountTreeRow } from './tree';
-import {
-  ACCOUNT_TYPE_LABELS,
-  CASH_BASIS_ROLE_LABELS,
-  NORMAL_BALANCE_LABELS,
-  needsCashBasisClassification,
-} from './vocabulary';
+import { ACCOUNT_TYPE_LABELS, CASH_BASIS_ROLE_LABELS, NORMAL_BALANCE_LABELS } from './vocabulary';
 
 /**
  * The chart, as a tree, in code order.
@@ -22,7 +17,7 @@ import {
 const INDENT_CLASSES: readonly string[] = ['', 'pl-4', 'pl-8', 'pl-12', 'pl-16', 'pl-20'];
 
 const CELL = 'px-3 py-2 align-top';
-const HEADER_CELL = 'px-3 py-2 text-left text-xs font-medium text-text-muted';
+const HEADER_CELL = 'px-3 py-2 text-left text-sm font-medium text-text-muted';
 
 export interface AccountTableProps {
   readonly rows: readonly AccountTreeRow[];
@@ -74,7 +69,7 @@ export function AccountTable({
         <tbody>
           {rows.map(({ account, depth, parent, detached }) => (
             <tr key={account.id} className="border-b border-border last:border-b-0">
-              <td className={cx(CELL, 'font-mono whitespace-nowrap')}>{account.code}</td>
+              <td className={cx(CELL, 'tabular-nums whitespace-nowrap')}>{account.code}</td>
 
               <td className={CELL}>
                 <div className={INDENT_CLASSES[Math.min(depth, INDENT_CLASSES.length - 1)] ?? ''}>
@@ -82,15 +77,15 @@ export function AccountTable({
                     {account.name}
                   </span>
                   {parent !== null && (
-                    <p className="text-xs text-text-subtle">Rolls up into {parent.code}</p>
+                    <p className="text-sm text-text-subtle">Under {parent.name}</p>
                   )}
                   {detached && (
-                    <p className="text-xs text-text-subtle">
+                    <p className="text-sm text-text-subtle">
                       Rolls up into an account that is not on the pages loaded yet.
                     </p>
                   )}
                   {account.description !== null && (
-                    <p className="text-xs text-text-subtle">{account.description}</p>
+                    <p className="text-sm text-text-subtle">{account.description}</p>
                   )}
                 </div>
               </td>
@@ -105,15 +100,9 @@ export function AccountTable({
 
               <td className={cx(CELL, 'whitespace-nowrap')}>
                 {account.cashBasisRole === null ? (
-                  <span
-                    className={cx(
-                      needsCashBasisClassification(account)
-                        ? 'text-warning-text'
-                        : 'text-text-subtle',
-                    )}
-                  >
-                    Unclassified
-                  </span>
+                  // A dash, not a warning: the single nudge above the table is the call to
+                  // action, and a warning colour on every row reads as an error (DS-C3).
+                  <span className="text-text-subtle">—</span>
                 ) : (
                   <span className="text-text-muted">
                     {CASH_BASIS_ROLE_LABELS[account.cashBasisRole]}
@@ -122,13 +111,13 @@ export function AccountTable({
               </td>
 
               <td className={cx(CELL, 'whitespace-nowrap')}>
-                <span className={account.isActive ? 'text-text-muted' : 'text-warning-text'}>
+                <Pill tone={account.isActive ? 'positive' : 'muted'}>
                   {account.isActive ? 'Active' : 'Inactive'}
-                </span>
+                </Pill>
               </td>
 
               <td className={cx(CELL, 'whitespace-nowrap text-right')}>
-                <div className="flex justify-end gap-1">
+                <div className="flex items-center justify-end gap-1">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -139,33 +128,31 @@ export function AccountTable({
                     Edit
                   </Button>
                   {/*
-                    Deactivation and deletion stay two controls here as well as in the
-                    dialog: one takes an account out of circulation and keeps its history,
-                    the other removes a row that has no history to keep. Collapsing them
-                    into "Remove" would make the reversible one look like the destructive
-                    one and hide the fact that only one of them is ever available for a
-                    posted account.
+                    Deactivation and deletion stay two entries, not one "Remove": one takes
+                    an account out of circulation and keeps its history, the other removes a
+                    row that has no history to keep, and only one is ever available for a
+                    posted account. Both leave the row's primary slot to Edit (DS-A3).
                   */}
-                  <Button
+                  <ActionMenu
                     size="sm"
-                    variant="ghost"
-                    disabled={busyAccountId === account.id}
-                    onClick={() => {
-                      onSetActive(account, !account.isActive);
-                    }}
-                  >
-                    {account.isActive ? 'Deactivate' : 'Reactivate'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-danger-text"
-                    onClick={() => {
-                      onRemove(account);
-                    }}
-                  >
-                    Delete…
-                  </Button>
+                    aria-label={`More actions for ${account.name}`}
+                    items={[
+                      {
+                        label: account.isActive ? 'Deactivate' : 'Reactivate',
+                        disabled: busyAccountId === account.id,
+                        onSelect: () => {
+                          onSetActive(account, !account.isActive);
+                        },
+                      },
+                      {
+                        label: 'Delete…',
+                        tone: 'danger',
+                        onSelect: () => {
+                          onRemove(account);
+                        },
+                      },
+                    ]}
+                  />
                 </div>
               </td>
             </tr>

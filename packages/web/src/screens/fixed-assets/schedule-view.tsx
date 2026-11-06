@@ -1,6 +1,17 @@
 import type { ReactElement } from 'react';
 
-import { Button, ErrorBanner, formatMoney, Pill, ResponsiveTable } from '../../components';
+import { Link } from 'react-router-dom';
+
+import {
+  ActionMenu,
+  Button,
+  ErrorBanner,
+  formatMoney,
+  Pill,
+  ResponsiveTable,
+} from '../../components';
+import { formatDate } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import { cx } from '../../lib/cx';
 import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { FixedAsset, FixedAssetReferenceData, FixedAssetScheduleRow } from './queries';
@@ -61,7 +72,7 @@ export function AssetDetail({
           <h2 className="text-lg font-semibold text-text">{data.name}</h2>
           <p className="text-sm text-text-subtle">
             {reference.accountsById.get(data.assetAccountId)?.name ?? 'Unknown account'} &middot;{' '}
-            {METHOD_LABELS[data.method]} &middot; in service {data.inServiceDate}
+            {METHOD_LABELS[data.method]} &middot; in service {formatDate(data.inServiceDate)}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -78,15 +89,19 @@ export function AssetDetail({
               >
                 Edit
               </Button>
-              <Button
+              <ActionMenu
                 size="sm"
-                variant="danger"
-                onClick={() => {
-                  onDispose(data);
-                }}
-              >
-                Dispose
-              </Button>
+                aria-label={`More actions for ${data.name}`}
+                items={[
+                  {
+                    label: 'Dispose…',
+                    tone: 'danger',
+                    onSelect: () => {
+                      onDispose(data);
+                    },
+                  },
+                ]}
+              />
             </>
           )}
         </div>
@@ -106,8 +121,15 @@ export function AssetDetail({
 
       {data.status === 'disposed' && (
         <div className="rounded-md border border-border bg-surface-sunken p-3 text-sm text-text-muted">
-          Disposed {data.disposedDate}. Disposal journal{' '}
-          <span className="font-mono">{data.disposalJournalId}</span>.
+          Disposed {formatDate(data.disposedDate)}.{' '}
+          {data.disposalJournalId !== null && (
+            <Link
+              to={documentRoute('journal', data.disposalJournalId)}
+              className="text-accent-text hover:underline"
+            >
+              View entry
+            </Link>
+          )}
         </div>
       )}
 
@@ -126,7 +148,7 @@ export function AssetDetail({
 function Fact({ label, value }: { readonly label: string; readonly value: string }): ReactElement {
   return (
     <div className="flex flex-col">
-      <dt className="text-xs text-text-subtle">{label}</dt>
+      <dt className="text-sm text-text-subtle">{label}</dt>
       <dd className="font-mono tabular-nums text-text">{value}</dd>
     </div>
   );
@@ -179,7 +201,7 @@ function ScheduleTable({
             {rows.map((row) => (
               <tr key={row.periodIndex}>
                 <td className={TD_CLASSES}>{row.periodIndex}</td>
-                <td className={cx(TD_CLASSES, 'font-mono')}>{row.periodDate}</td>
+                <td className={cx(TD_CLASSES, 'tabular-nums')}>{formatDate(row.periodDate)}</td>
                 <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
                   {formatMoney(row.depreciationAmountMinor)}
                 </td>
@@ -188,8 +210,17 @@ function ScheduleTable({
                     {row.postedJournalId === null ? 'Pending' : 'Posted'}
                   </Pill>
                 </td>
-                <td className={cx(TD_CLASSES, 'font-mono text-xs text-text-subtle')}>
-                  {row.postedJournalId ?? '—'}
+                <td className={TD_CLASSES}>
+                  {row.postedJournalId === null ? (
+                    <span className="text-text-subtle">—</span>
+                  ) : (
+                    <Link
+                      to={documentRoute('journal', row.postedJournalId)}
+                      className="text-accent-text hover:underline"
+                    >
+                      View entry
+                    </Link>
+                  )}
                 </td>
               </tr>
             ))}

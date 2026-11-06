@@ -35,12 +35,12 @@ describe('EditAccountDialog', () => {
     expect(screen.queryByRole('combobox', { name: /code/i })).toBeNull();
 
     // …and the query above is capable of finding a field, which the mutable one proves.
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Sales');
+    expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('Sales');
 
     // The value is still on screen, with the reason it cannot change and the way out.
     expect(screen.getByText('4000')).toBeInTheDocument();
-    expect(screen.getByText(/cannot be changed once the account exists/i)).toBeInTheDocument();
-    expect(screen.getByText(/delete this account and create it again/i)).toBeInTheDocument();
+    expect(screen.getByText(/Can’t be changed/i)).toBeInTheDocument();
+    expect(screen.getByText(/delete the account and create it again/i)).toBeInTheDocument();
   });
 
   it('starts with nothing to save, and enables saving once a label changes', async () => {
@@ -61,7 +61,7 @@ describe('EditAccountDialog', () => {
     // here would spend a round trip to learn that.
     expect(save).toBeDisabled();
 
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), ' (main)');
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), ' (main)');
     expect(save).toBeEnabled();
   });
 
@@ -80,7 +80,7 @@ describe('EditAccountDialog', () => {
       />,
     );
 
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'ing');
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'ing');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
@@ -130,12 +130,12 @@ describe('EditAccountDialog', () => {
     // Nothing to revert while the two fields still hold what the account holds.
     expect(screen.queryByRole('button', { name: revert })).toBeNull();
 
-    await user.click(screen.getByRole('combobox', { name: 'Type' }));
+    await user.click(screen.getByRole('combobox', { name: /^Type/ }));
     await user.click(screen.getByRole('option', { name: 'Expense' }));
     expect(screen.getByRole('button', { name: revert })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: revert }));
-    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent('Asset');
+    expect(screen.getByRole('combobox', { name: /^Type/ })).toHaveTextContent('Asset');
     expect(screen.queryByRole('button', { name: revert })).toBeNull();
   });
 
@@ -154,7 +154,7 @@ describe('EditAccountDialog', () => {
 
     expect(screen.queryByText(/contra account/i)).toBeNull();
 
-    await user.click(screen.getByRole('combobox', { name: 'Normal balance' }));
+    await user.click(screen.getByRole('combobox', { name: /^Normal balance/ }));
     await user.click(screen.getByRole('option', { name: 'Credit' }));
 
     const note = screen.getByText(/contra account/i);
@@ -242,10 +242,8 @@ describe('DeleteAccountDialog', () => {
     expect(screen.getByRole('button', { name: 'Delete permanently' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Deactivate' })).toBeEnabled();
 
-    expect(screen.getByText(/Permitted only while nothing has been posted/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/only removal available to an account that has been posted to/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Only possible before anything is posted/i)).toBeInTheDocument();
+    expect(screen.getByText(/Keeps every entry/i)).toBeInTheDocument();
   });
 
   it('gives the two operations different keys, and one key per operation across attempts', async () => {
@@ -337,5 +335,32 @@ describe('DeleteAccountDialog', () => {
 
     expect(screen.queryByRole('button', { name: 'Deactivate' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Delete permanently' })).toBeEnabled();
+  });
+});
+
+describe('normal balance pre-selection (D-UX-12)', () => {
+  it('pre-selects the conventional side from the type, and keeps a side the user chose', async () => {
+    const user = userEvent.setup();
+    render(
+      <CreateAccountDialog
+        open
+        onOpenChange={noop}
+        accounts={[]}
+        pending={false}
+        error={null}
+        onSubmit={noop}
+      />,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: /Type/ }));
+    await user.click(screen.getByRole('option', { name: 'Liability' }));
+    expect(screen.getByRole('combobox', { name: /Normal balance/ })).toHaveTextContent('Credit');
+
+    // The user takes the other side (a contra account); a later type change leaves it alone.
+    await user.click(screen.getByRole('combobox', { name: /Normal balance/ }));
+    await user.click(screen.getByRole('option', { name: 'Debit' }));
+    await user.click(screen.getByRole('combobox', { name: /Type/ }));
+    await user.click(screen.getByRole('option', { name: 'Revenue' }));
+    expect(screen.getByRole('combobox', { name: /Normal balance/ })).toHaveTextContent('Debit');
   });
 });

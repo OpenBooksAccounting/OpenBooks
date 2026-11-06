@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -106,11 +106,7 @@ function budgetsRoute(items: readonly Record<string, unknown>[]): StubRoute {
 describe('BudgetsScreen', () => {
   it('never offers an asset account in the grid — only revenue and expense are budgeted', async () => {
     installApiStub([...referenceRoutes(), budgetsRoute([])]);
-    const user = userEvent.setup();
     renderWithQueryClient(<BudgetsScreen />);
-
-    await user.click(screen.getByRole('combobox', { name: 'Fiscal period' }));
-    await user.click(await screen.findByRole('option', { name: '2026-03' }));
 
     expect(await screen.findByLabelText('Consulting revenue budgeted amount')).toBeInTheDocument();
     expect(screen.getByLabelText('Office supplies budgeted amount')).toBeInTheDocument();
@@ -148,9 +144,6 @@ describe('BudgetsScreen', () => {
       const user = userEvent.setup();
       renderWithQueryClient(<BudgetsScreen />);
 
-      await user.click(screen.getByRole('combobox', { name: 'Fiscal period' }));
-      await user.click(await screen.findByRole('option', { name: '2026-03' }));
-
       const revenueInput = await screen.findByLabelText('Consulting revenue budgeted amount');
       await user.type(revenueInput, '1000');
 
@@ -168,6 +161,8 @@ describe('BudgetsScreen', () => {
         entries: [{ accountId: REVENUE_ACCOUNT_ID, periodId: PERIOD_ID, amount: '100000' }],
       });
       expect(posted?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+      // Saving says so (DS-F1).
+      expect(await screen.findByText('Saved 1 budget')).toBeInTheDocument();
     },
   );
 
@@ -186,15 +181,87 @@ describe('BudgetsScreen', () => {
         },
       ]),
     ]);
-    const user = userEvent.setup();
     renderWithQueryClient(<BudgetsScreen />);
-
-    await user.click(screen.getByRole('combobox', { name: 'Fiscal period' }));
-    await user.click(await screen.findByRole('option', { name: '2026-03' }));
 
     const expenseInput = await screen.findByLabelText('Office supplies budgeted amount');
     await waitFor(() => {
       expect(expenseInput).toHaveValue('2500.00');
     });
+  });
+
+  it('opens on a sensible default period instead of asking the user to choose', async () => {
+    installApiStub([...referenceRoutes(), budgetsRoute([])]);
+    renderWithQueryClient(<BudgetsScreen />);
+
+    expect(await screen.findByLabelText('Consulting revenue budgeted amount')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /Fiscal period/ })).toHaveTextContent('2026-03');
+  });
+
+  it('asks before a period switch discards typed amounts, and keeps them on cancel (B-18)', async () => {
+    const april = {
+      ...PERIOD,
+      id: '99999999-9999-4999-8999-999999999999',
+      name: '2026-04',
+      startDate: '2026-04-01',
+      endDate: '2026-04-30',
+    };
+    installApiStub([
+      {
+        method: 'GET',
+        path: '/v1/fiscal-periods',
+        reply: () => ({ status: 200, body: { periods: [PERIOD, april] } }),
+      },
+      ...referenceRoutes().slice(1),
+      budgetsRoute([]),
+    ]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<BudgetsScreen />);
+
+    const input = await screen.findByLabelText('Consulting revenue budgeted amount');
+    await user.type(input, '1000');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save budgets' })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole('combobox', { name: /Fiscal period/ }));
+    await user.click(await screen.findByRole('option', { name: '2026-03' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Discard unsaved amounts?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.getByLabelText('Consulting revenue budgeted amount')).toHaveValue('1000.00');
+    expect(screen.getByRole('combobox', { name: /Fiscal period/ })).toHaveTextContent('2026-04');
+
+    await user.click(screen.getByRole('combobox', { name: /Fiscal period/ }));
+    await user.click(await screen.findByRole('option', { name: '2026-03' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Discard unsaved amounts?' })).getByRole(
+        'button',
+        { name: 'Discard and switch' },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: /Fiscal period/ })).toHaveTextContent('2026-03');
+    });
+  });
+
+  it('points to fiscal periods when none exist (B-19)', async () => {
+    installApiStub([
+      {
+        method: 'GET',
+        path: '/v1/fiscal-periods',
+        reply: () => ({ status: 200, body: { periods: [] } }),
+      },
+      ...referenceRoutes().slice(1),
+      budgetsRoute([]),
+    ]);
+    renderWithQueryClient(<BudgetsScreen />);
+
+    expect(await screen.findByText('Set up your fiscal year first')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to fiscal periods' })).toHaveAttribute(
+      'href',
+      '/settings#fiscal-periods',
+    );
   });
 });

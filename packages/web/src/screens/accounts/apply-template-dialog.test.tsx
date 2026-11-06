@@ -64,7 +64,7 @@ describe('ApplyTemplateDialog', () => {
     );
 
     expect(screen.getByText('65 accounts')).toBeInTheDocument();
-    expect(screen.getByText(/no link back to the template/i)).toBeInTheDocument();
+    expect(screen.getByText(/ordinary accounts you can edit/i)).toBeInTheDocument();
   });
 
   it('names every colliding code, and says nothing was created', () => {
@@ -93,7 +93,6 @@ describe('ApplyTemplateDialog', () => {
     ).toStrictEqual(['1000', '1100', '4000']);
 
     expect(refusal).toHaveTextContent(/Nothing was created/i);
-    expect(refusal).toHaveTextContent(/copied whole or not at all/i);
   });
 
   it('renders a collision with one code without pluralising it', () => {

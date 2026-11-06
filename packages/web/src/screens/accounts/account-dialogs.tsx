@@ -32,6 +32,7 @@ import {
   NORMAL_BALANCE_LABELS,
   cashBasisRoleHint,
   contraNote,
+  conventionalBalance,
   isAccountType,
   isCashBasisRole,
   isContra,
@@ -63,10 +64,7 @@ const TOP_LEVEL = 'top-level';
  * restatement of `ACCOUNT_MAX_DEPTH`, which lives in `@openbooks/shared-types` where this
  * package cannot reach it.
  */
-const PARENT_HINT =
-  'A parent must have the same type as this account, cannot be one of its own descendants, ' +
-  'and the chart may be at most six generations deep. Only the accounts loaded so far are ' +
-  'offered.';
+const PARENT_HINT = 'Optional. Must be the same type.';
 
 const TYPE_OPTIONS: readonly SelectOption[] = ACCOUNT_TYPES.map((type) => ({
   value: type,
@@ -155,7 +153,7 @@ function ContraNote({
   if (!isContra(type, normalBalance)) return null;
 
   return (
-    <p className="rounded-md border border-border bg-surface-sunken p-2 text-xs text-text-muted">
+    <p className="rounded-md border border-border bg-surface-sunken p-2 text-sm text-text-muted">
       {contraNote(type, normalBalance)}
     </p>
   );
@@ -185,12 +183,13 @@ export function CreateAccountDialog({
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   /**
-   * Both `null` at the start, and `type` does not preselect `normalBalance` when it
-   * changes. See `CONVENTIONAL_BALANCE` in `vocabulary.ts`: a guessed normal balance is
-   * wrong precisely for the accounts where the field decides the sign of a report.
+   * Choosing a type pre-selects its conventional side (D-UX-12) until the user picks a side
+   * themselves; either way the side is stored explicitly and stays editable, because contra
+   * accounts are real. See `conventionalBalance` in `vocabulary.ts`.
    */
   const [type, setType] = useState<AccountType | null>(null);
   const [normalBalance, setNormalBalance] = useState<NormalBalance | null>(null);
+  const [balanceChosen, setBalanceChosen] = useState(false);
   const [parentAccountId, setParentAccountId] = useState<string | null>(null);
   const [description, setDescription] = useState('');
 
@@ -216,14 +215,19 @@ export function CreateAccountDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="New account"
-        description="A code cannot be changed afterwards, so it is worth reading twice. Everything else on this form can."
         footer={
           <>
             <DialogClose asChild>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button type="submit" form={formId} variant="primary" disabled={!complete || pending}>
-              {pending ? 'Creating…' : 'Create account'}
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              loading={pending}
+              disabled={!complete}
+            >
+              Create account
             </Button>
           </>
         }
@@ -238,19 +242,19 @@ export function CreateAccountDialog({
         >
           {error !== null && error !== undefined && <Refusal error={error} />}
 
-          <Field hint="Unique within the organization, compared case-insensitively. It cannot be changed once the account exists.">
+          <Field required hint="Must be unique. Can’t be changed later.">
             <FieldLabel>Code</FieldLabel>
             <TextInput
               value={code}
               autoComplete="off"
-              className="font-mono"
+              className="tabular-nums"
               onChange={(event) => {
                 setCode(event.target.value);
               }}
             />
           </Field>
 
-          <Field>
+          <Field required>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={name}
@@ -261,26 +265,30 @@ export function CreateAccountDialog({
             />
           </Field>
 
-          <Field hint="Which statement the account appears on. It does not decide the normal balance.">
+          <Field required hint="Which report the account appears on.">
             <FieldLabel>Type</FieldLabel>
             <Select
               value={type}
               options={TYPE_OPTIONS}
               placeholder="Choose a type…"
               onValueChange={(value) => {
-                if (isAccountType(value)) setType(value);
+                if (!isAccountType(value)) return;
+                setType(value);
+                if (!balanceChosen) setNormalBalance(conventionalBalance(value));
               }}
             />
           </Field>
 
-          <Field hint="The side that increases this account. Stored, never derived from the type.">
+          <Field required hint="Debit or credit. Most asset and expense accounts are debit.">
             <FieldLabel>Normal balance</FieldLabel>
             <Select
               value={normalBalance}
               options={NORMAL_BALANCE_OPTIONS}
               placeholder="Choose a side…"
               onValueChange={(value) => {
-                if (isNormalBalance(value)) setNormalBalance(value);
+                if (!isNormalBalance(value)) return;
+                setNormalBalance(value);
+                setBalanceChosen(true);
               }}
             />
           </Field>
@@ -300,7 +308,7 @@ export function CreateAccountDialog({
             />
           </Field>
 
-          <Field hint="Optional.">
+          <Field>
             <FieldLabel>Description</FieldLabel>
             <TextInput
               value={description}
@@ -339,6 +347,7 @@ export function EditAccountDialog({
   const [name, setName] = useState(account.name);
   const [type, setType] = useState<AccountType>(account.type);
   const [normalBalance, setNormalBalance] = useState<NormalBalance>(account.normalBalance);
+  const [balanceChosen, setBalanceChosen] = useState(false);
   const [parentAccountId, setParentAccountId] = useState<string | null>(account.parentAccountId);
   const [description, setDescription] = useState(account.description ?? '');
   const [cashBasisRole, setCashBasisRole] = useState<CashBasisRole | null>(account.cashBasisRole);
@@ -381,7 +390,7 @@ export function EditAccountDialog({
     >
       <DialogContent
         title={`Edit ${account.code}`}
-        description="Name and description are labels and change freely. Type and normal balance decide what every report means, so the server refuses them once the account has been posted to."
+        description="Type and normal balance can’t change once the account has activity."
         footer={
           <>
             <DialogClose asChild>
@@ -391,9 +400,10 @@ export function EditAccountDialog({
               type="submit"
               form={formId}
               variant="primary"
-              disabled={!changed || pending || name.trim() === ''}
+              loading={pending}
+              disabled={!changed || name.trim() === ''}
             >
-              {pending ? 'Saving…' : 'Save changes'}
+              Save changes
             </Button>
           </>
         }
@@ -425,17 +435,14 @@ export function EditAccountDialog({
           */}
           <div className="flex flex-col gap-1">
             <p className="text-sm font-medium text-text">Code</p>
-            <p className="font-mono text-base text-text">{account.code}</p>
-            <p className="text-xs text-text-subtle">
-              A code cannot be changed once the account exists. It is the reference other things
-              cite — a journal, an export, a filed schedule — so renumbering an account is a
-              different account wearing the old one’s history, and it is also the column this list
-              is ordered and paged by. To fix a typo, delete this account and create it again; that
-              stays possible for as long as nothing has been posted to it.
+            <p className="text-base tabular-nums text-text">{account.code}</p>
+            <p className="text-sm text-text-subtle">
+              Can’t be changed. To fix a typo, delete the account and create it again (only possible
+              before anything is posted).
             </p>
           </div>
 
-          <Field>
+          <Field required>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={name}
@@ -446,24 +453,28 @@ export function EditAccountDialog({
             />
           </Field>
 
-          <Field hint="Which statement the account appears on. It does not decide the normal balance.">
+          <Field required hint="Which report the account appears on.">
             <FieldLabel>Type</FieldLabel>
             <Select
               value={type}
               options={TYPE_OPTIONS}
               onValueChange={(value) => {
-                if (isAccountType(value)) setType(value);
+                if (!isAccountType(value)) return;
+                setType(value);
+                if (!balanceChosen) setNormalBalance(conventionalBalance(value));
               }}
             />
           </Field>
 
-          <Field hint="The side that increases this account. Stored, never derived from the type.">
+          <Field required hint="Debit or credit. Most asset and expense accounts are debit.">
             <FieldLabel>Normal balance</FieldLabel>
             <Select
               value={normalBalance}
               options={NORMAL_BALANCE_OPTIONS}
               onValueChange={(value) => {
-                if (isNormalBalance(value)) setNormalBalance(value);
+                if (!isNormalBalance(value)) return;
+                setNormalBalance(value);
+                setBalanceChosen(true);
               }}
             />
           </Field>
@@ -542,7 +553,7 @@ export function DeleteAccountDialog({
     >
       <DialogContent
         title={`Remove ${account.code} — ${account.name}`}
-        description="Two different operations, with two different meanings."
+        description="Delete permanently, or deactivate to keep history."
         footer={
           <>
             <DialogClose asChild>
@@ -550,7 +561,7 @@ export function DeleteAccountDialog({
             </DialogClose>
             {account.isActive && (
               <Button
-                disabled={pending}
+                loading={pending}
                 onClick={() => {
                   onDeactivate(intentKey(`deactivate:${account.id}`));
                 }}
@@ -560,7 +571,8 @@ export function DeleteAccountDialog({
             )}
             <Button
               variant="danger"
-              disabled={pending || deletionRefused}
+              loading={pending}
+              disabled={deletionRefused}
               onClick={() => {
                 onDelete(intentKey(`delete:${account.id}`));
               }}
@@ -590,18 +602,16 @@ export function DeleteAccountDialog({
           <div className="flex flex-col gap-1">
             <p className="text-sm font-semibold text-text">Delete</p>
             <p className="text-sm text-text-muted">
-              Permitted only while nothing has been posted to the account. It has then never
-              appeared in the books, so removing it restates no report — and it releases the code,
-              which stays reserved otherwise. This cannot be undone.
+              Only possible before anything is posted to the account. Frees the code. Can’t be
+              undone.
             </p>
           </div>
 
           <div className="flex flex-col gap-1">
             <p className="text-sm font-semibold text-text">Deactivate</p>
             <p className="text-sm text-text-muted">
-              The only removal available to an account that has been posted to. It keeps every entry
-              it carries and keeps its code; it simply cannot be chosen for new postings.
-              Reactivating it later is one click, so this is not a one-way door.
+              Keeps every entry and the code; the account just can’t be chosen for new entries. You
+              can reactivate it later.
             </p>
           </div>
         </div>

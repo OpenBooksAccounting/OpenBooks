@@ -23,12 +23,8 @@ export const METHOD_OPTIONS: ReadonlyArray<{ value: FixedAssetMethod; label: str
  * `MATERIALIZATION_MODE_EXPLANATIONS` says its pair.
  */
 export const METHOD_EXPLANATIONS: Readonly<Record<FixedAssetMethod, string>> = {
-  straight_line:
-    '(acquisition cost − salvage value) ÷ useful life, charged in equal installments every ' +
-    'period.',
-  declining_balance:
-    'A fixed rate of the remaining book value each period, floored at the salvage value — ' +
-    'never depreciates below it.',
+  straight_line: 'The same amount every month.',
+  declining_balance: 'Bigger deductions early, smaller later.',
 };
 
 export function isMethod(value: string): value is FixedAssetMethod {

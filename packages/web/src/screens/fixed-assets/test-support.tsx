@@ -1,5 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+import { Toaster, ToastProvider } from '../../components';
 import type { ReactElement } from 'react';
 
 /**
@@ -173,5 +176,14 @@ export function renderWithQueryClient(ui: ReactElement): void {
     },
   });
 
-  render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ToastProvider>
+          {ui}
+          <Toaster />
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
 }

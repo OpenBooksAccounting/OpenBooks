@@ -381,11 +381,7 @@ function SetupChecklist({ can }: { readonly can: ReadonlySet<string> }): ReactEl
                   {item.label}
                 </Link>
               )}
-              {item.done !== true && (
-                <p className="text-base text-text-muted">
-                  {item.hint}
-                </p>
-              )}
+              {item.done !== true && <p className="text-base text-text-muted">{item.hint}</p>}
             </div>
           </li>
         ))}

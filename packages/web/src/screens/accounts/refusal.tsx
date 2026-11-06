@@ -40,7 +40,7 @@ export function Refusal({ error, children }: RefusalProps): ReactElement {
           {codes.map((code) => (
             <li
               key={code}
-              className="rounded-sm border border-danger-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text"
+              className="rounded-sm border border-danger-border bg-surface px-1.5 py-0.5 tabular-nums text-sm text-text"
             >
               {code}
             </li>

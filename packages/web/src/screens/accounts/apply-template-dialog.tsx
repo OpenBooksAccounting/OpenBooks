@@ -53,7 +53,7 @@ export function ApplyTemplateDialog({
     >
       <DialogContent
         title="Apply a starter chart"
-        description="The accounts are copied into this organization and are ordinary accounts from that moment on — there is no link back to the template and nothing to upgrade later."
+        description="The accounts are copied in as ordinary accounts you can edit."
         footer={
           <>
             <DialogClose asChild>
@@ -61,12 +61,13 @@ export function ApplyTemplateDialog({
             </DialogClose>
             <Button
               variant="primary"
-              disabled={selected === null || pending}
+              loading={pending}
+              disabled={selected === null}
               onClick={() => {
                 if (selected !== null) onApply(selected, intentKey(`apply:${selected}`));
               }}
             >
-              {pending ? 'Applying…' : 'Apply'}
+              Apply
             </Button>
           </>
         }
@@ -78,8 +79,7 @@ export function ApplyTemplateDialog({
                 <p className="text-sm text-text-muted">
                   Nothing was created. Delete or renumber the {collisions.length} account
                   {collisions.length === 1 ? '' : 's'} above and apply again, or add the rest by
-                  hand — a template is copied whole or not at all, because a half-applied chart is
-                  neither yours nor the template’s.
+                  hand.
                 </p>
               )}
             </Refusal>
@@ -108,7 +108,7 @@ export function ApplyTemplateDialog({
                 <span className="flex flex-col gap-0.5">
                   <span className="text-base font-medium text-text">{template.name}</span>
                   <span className="text-sm text-text-muted">{template.description}</span>
-                  <span className="text-xs text-text-subtle">{template.accountCount} accounts</span>
+                  <span className="text-sm text-text-subtle">{template.accountCount} accounts</span>
                 </span>
               </label>
             ))}

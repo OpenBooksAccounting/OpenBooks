@@ -68,7 +68,13 @@ export function isCashBasisRole(value: string): value is CashBasisRole {
  * report it could ever change.
  */
 export function needsCashBasisClassification(account: Account): boolean {
-  return account.cashBasisRole === null && account.isActive;
+  // Only balance-sheet holding accounts can be cash or pure-accrual; the role means nothing
+  // for equity, revenue or expense, which the starter chart leaves null on purpose.
+  return (
+    account.cashBasisRole === null &&
+    account.isActive &&
+    (account.type === 'asset' || account.type === 'liability')
+  );
 }
 
 /** The line under the classification control, naming what each choice does to a cash-basis P&L. */
@@ -94,19 +100,18 @@ export function cashBasisRoleHint(role: CashBasisRole | null): string {
 }
 
 /**
- * The side that increases most accounts of a type — and this table is **not** a default.
+ * The side that increases most accounts of a type — a suggestion, never the stored value
+ * on its own (D-UX-12).
  *
- * `normalBalance` is stored and never derived (`createAccountRequestSchema`): contra
- * accounts are real, and accumulated depreciation is an `asset` whose normal balance is
- * `credit`. Defaulting from `type` would be right most of the time and silently wrong
- * exactly where the field matters, because a contra account created on the wrong side is
- * not visibly broken — it reports with an inverted sign, which reads as a data problem
- * rather than a setup problem.
+ * `normalBalance` is stored explicitly and stays editable: contra accounts are real, and
+ * accumulated depreciation is an `asset` whose normal balance is `credit`. The forms
+ * pre-select this side when the type changes (so the common case is one click fewer) but
+ * the user can still pick the other side, and a side they picked by hand is not overwritten
+ * by a later type change. The server never derives it.
  *
- * So this is used for one thing: recognising the contra case *after* the user has chosen
- * both, in order to say "this is a contra account, which is a real thing" in neutral
- * prose. A user who means it gets confirmation instead of a warning, and a user who
- * mis-clicked gets the one sentence that tells them.
+ * It is also how the contra case is recognised *after* both are chosen, so a user who means
+ * it gets neutral confirmation instead of a warning, and a mis-click gets the one sentence
+ * that tells them.
  */
 const CONVENTIONAL_BALANCE: Readonly<Record<AccountType, NormalBalance>> = {
   asset: 'debit',
@@ -115,6 +120,10 @@ const CONVENTIONAL_BALANCE: Readonly<Record<AccountType, NormalBalance>> = {
   revenue: 'credit',
   expense: 'debit',
 };
+
+export function conventionalBalance(type: AccountType): NormalBalance {
+  return CONVENTIONAL_BALANCE[type];
+}
 
 export function isContra(type: AccountType, normalBalance: NormalBalance): boolean {
   return CONVENTIONAL_BALANCE[type] !== normalBalance;

@@ -2,8 +2,8 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { newIdempotencyKey } from '../../api';
-import { Button, Combobox, ErrorBanner, Field, FieldLabel } from '../../components';
-import { Notice, SettingsSection } from '../settings/section';
+import { Button, Combobox, ErrorBanner, Field, FieldLabel, useToast } from '../../components';
+import { SettingsSection } from '../settings/section';
 import type { DepreciationAccounts, FixedAssetReferenceData } from './queries';
 import { useDepreciationAccounts, useUpdateDepreciationAccounts } from './queries';
 
@@ -28,6 +28,7 @@ export function DepreciationAccountsPanel({
 }: DepreciationAccountsPanelProps): ReactElement {
   const depreciationAccounts = useDepreciationAccounts();
   const update = useUpdateDepreciationAccounts();
+  const toast = useToast();
 
   // Seeded from the fetched nominations the first time they arrive, then edited freely —
   // `discount-accounts.tsx`'s own seeding pattern, applied for the same reason: a settings
@@ -53,9 +54,8 @@ export function DepreciationAccountsPanel({
       title="Depreciation account defaults"
       description={
         <>
-          Which of the organization&rsquo;s accounts a newly registered asset uses when it does not
-          nominate its own (D-115). Either may be left unset — registering an asset with neither
-          named, and no default here, is refused.
+          Used for new assets that don&rsquo;t name their own accounts. Changing these doesn&rsquo;t
+          affect assets you&rsquo;ve already registered.
         </>
       }
     >
@@ -68,18 +68,9 @@ export function DepreciationAccountsPanel({
         />
       )}
       {update.isError && <ErrorBanner error={update.error} />}
-      {update.isSuccess && !dirty && (
-        <Notice tone="success">
-          Saved. This reaches assets registered from now on — nothing already registered is
-          restated.
-        </Notice>
-      )}
 
       <div className="flex flex-wrap gap-4">
-        <Field
-          className="w-72"
-          hint="Credited period after period. An ordinary asset/credit account (D-115)."
-        >
+        <Field className="w-72" hint="Account that collects depreciation over time.">
           <FieldLabel>Accumulated depreciation</FieldLabel>
           <Combobox
             value={accumulated}
@@ -94,7 +85,7 @@ export function DepreciationAccountsPanel({
             onValueChange={setAccumulated}
           />
         </Field>
-        <Field className="w-72" hint="Debited each posted period. An expense account.">
+        <Field className="w-72" hint="Account that records each month&rsquo;s depreciation cost.">
           <FieldLabel>Depreciation expense</FieldLabel>
           <Combobox
             value={expense}
@@ -114,16 +105,24 @@ export function DepreciationAccountsPanel({
       <div>
         <Button
           variant="primary"
-          disabled={!dirty || update.isPending}
+          loading={update.isPending}
+          disabled={!dirty}
           onClick={() => {
-            update.mutate({
-              accumulatedDepreciationAccountId: accumulated,
-              depreciationExpenseAccountId: expense,
-              idempotencyKey: newIdempotencyKey(),
-            });
+            update.mutate(
+              {
+                accumulatedDepreciationAccountId: accumulated,
+                depreciationExpenseAccountId: expense,
+                idempotencyKey: newIdempotencyKey(),
+              },
+              {
+                onSuccess: () => {
+                  toast.success('Saved depreciation defaults');
+                },
+              },
+            );
           }}
         >
-          {update.isPending ? 'Saving…' : 'Save'}
+          Save
         </Button>
       </div>
     </SettingsSection>

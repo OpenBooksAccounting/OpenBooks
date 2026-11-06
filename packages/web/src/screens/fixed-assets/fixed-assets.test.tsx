@@ -139,7 +139,7 @@ describe('FixedAssetsScreen', () => {
     expect(await screen.findByText('Delivery van')).toBeInTheDocument();
     expect(screen.getByText('Vehicles')).toBeInTheDocument();
     expect(screen.getByText('Straight-line')).toBeInTheDocument();
-    expect(screen.getByText('2026-01-01')).toBeInTheDocument();
+    expect(screen.getByText('Jan 1, 2026')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
   });
 
@@ -149,7 +149,9 @@ describe('FixedAssetsScreen', () => {
 
     expect(await screen.findByText('Delivery van')).toBeInTheDocument();
     expect(screen.getByText('Disposed')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Dispose Delivery van/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /More actions for Delivery van/ }),
+    ).not.toBeInTheDocument();
   });
 
   it(
@@ -186,21 +188,21 @@ describe('FixedAssetsScreen', () => {
 
       const dialog = await screen.findByRole('dialog', { name: 'Register fixed asset' });
 
-      await user.type(within(dialog).getByLabelText('Name'), 'Delivery van');
+      await user.type(within(dialog).getByLabelText(/^Name/), 'Delivery van');
 
       // Option lists open in their own Radix popover portal, appended alongside the
       // dialog's rather than nested inside it — `recurring-invoices.test.tsx`'s own reason
       // for picking an option off the unscoped `screen`.
-      await user.click(within(dialog).getByRole('combobox', { name: 'Asset account' }));
+      await user.click(within(dialog).getByRole('combobox', { name: /^Asset account/ }));
       await user.click(await screen.findByText('Vehicles'));
 
-      await user.type(within(dialog).getByLabelText('Acquisition cost'), '5000');
+      await user.type(within(dialog).getByLabelText(/^Acquisition cost/), '5000');
 
-      fireEvent.change(within(dialog).getByLabelText('In-service date'), {
+      fireEvent.change(within(dialog).getByLabelText(/^In-service date/), {
         target: { value: '2026-01-01' },
       });
 
-      await user.type(within(dialog).getByLabelText('Useful life (months)'), '60');
+      await user.type(within(dialog).getByLabelText(/^Useful life \(months\)/), '60');
 
       await user.click(within(dialog).getByRole('button', { name: 'Register' }));
 
@@ -248,11 +250,12 @@ describe('FixedAssetsScreen', () => {
     const user = userEvent.setup();
     renderWithQueryClient(<FixedAssetsScreen />);
 
-    await user.click(await screen.findByRole('button', { name: 'Dispose Delivery van' }));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Delivery van' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Dispose…' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Dispose of Delivery van?' });
 
-    fireEvent.change(within(dialog).getByLabelText('Disposal date'), {
+    fireEvent.change(within(dialog).getByLabelText(/^Disposal date/), {
       target: { value: '2026-06-30' },
     });
 
@@ -260,10 +263,15 @@ describe('FixedAssetsScreen', () => {
     // shown at all while that holds — the server's own pairing rule, mirrored client-side.
     expect(within(dialog).queryByLabelText('Proceeds account')).not.toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('combobox', { name: 'Gain / loss account' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /^Gain \/ loss account/ }));
     await user.click(await screen.findByText('Gain/loss on disposal'));
 
-    await user.click(within(dialog).getByRole('button', { name: 'Dispose' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+
+    // Nothing is posted until the confirmation is accepted (DS-F3).
+    const confirm = await screen.findByRole('dialog', { name: 'Dispose of Delivery van?' });
+    expect(stub.keysFor('POST', '/v1/fixed-assets/:fixedAssetId/dispose')).toHaveLength(0);
+    await user.click(within(confirm).getByRole('button', { name: 'Dispose' }));
 
     await waitFor(() => {
       expect(stub.keysFor('POST', '/v1/fixed-assets/:fixedAssetId/dispose')).toHaveLength(1);

@@ -1,7 +1,20 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { Button, ErrorBanner, Field, FieldLabel, Select } from '../components';
+import { Link } from 'react-router-dom';
+
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+  useToast,
+} from '../components';
 import { BudgetGrid } from './budgets/grid';
 import {
   budgetsForSlice,
@@ -14,6 +27,7 @@ import {
   useSetBudgets,
 } from './budgets/queries';
 import type { SetBudgetsRequest } from './budgets/queries';
+import { defaultPeriodId } from './reports/budget-vs-actual';
 
 /**
  * Budgets (OB-180…184; ROADMAP D-N1…D-N6) — entering and editing the figures the
@@ -49,7 +63,13 @@ export function BudgetsScreen(): ReactElement {
   const accounts = usePlAccounts();
   const dimensions = useDimensions();
 
-  const [periodId, setPeriodId] = useState<string | null>(null);
+  const toast = useToast();
+  const [selectedPeriodId, setPeriodId] = useState<string | null>(null);
+  // B-18: open on the current fiscal period rather than an empty "choose one" screen.
+  const periodId = selectedPeriodId ?? defaultPeriodId(periods.data?.periods ?? []);
+  // B-18: a period/dimension switch with typed amounts waits here for the user's answer
+  // instead of silently dropping them.
+  const [switchTo, setSwitchTo] = useState<(() => void) | null>(null);
   const [dimensionId, setDimensionId] = useState<string | null>(null);
   const [dimensionValueId, setDimensionValueId] = useState<string | null>(null);
   const [saveVersion, setSaveVersion] = useState(0);
@@ -76,7 +96,7 @@ export function BudgetsScreen(): ReactElement {
 
   const dimensionOptions = useMemo(
     () => [
-      { value: NO_DIMENSION, label: 'Account total (no dimension)' },
+      { value: NO_DIMENSION, label: 'Whole company' },
       ...dimensions.map((dimension) => ({ value: dimension.id, label: dimension.name })),
     ],
     [dimensions],
@@ -89,6 +109,14 @@ export function BudgetsScreen(): ReactElement {
 
   const gridReady = periodId !== null && (dimensionId === null || dimensionValueId !== null);
   const canSave = gridReady && pendingEntries.size > 0 && !setBudgets.isPending;
+
+  function guardedSwitch(apply: () => void): void {
+    if (pendingEntries.size === 0) {
+      apply();
+      return;
+    }
+    setSwitchTo(() => apply);
+  }
 
   function submit(): void {
     if (!gridReady || periodId === null) return;
@@ -112,6 +140,7 @@ export function BudgetsScreen(): ReactElement {
       },
       {
         onSuccess: () => {
+          toast.success(`Saved ${String(entries.length)} budget${entries.length === 1 ? '' : 's'}`);
           setPendingEntries(new Map());
           setSaveVersion((version) => version + 1);
         },
@@ -119,16 +148,24 @@ export function BudgetsScreen(): ReactElement {
     );
   }
 
+  const noPeriods = periods.data !== undefined && periods.data.periods.length === 0;
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text">Budgets</h1>
-        <p className="max-w-form text-text-muted">
-          Targets for one fiscal period's revenue and expense accounts, optionally scoped to one
-          dimension value. Posts no journal — the budget-vs-actual report compares these figures to
-          what actually posted.
-        </p>
-      </div>
+      <PageHeader
+        title="Budgets"
+        subtitle="Set revenue and expense targets for a period. Compare them to actuals under Reports."
+        actions={
+          <Button
+            variant="primary"
+            loading={setBudgets.isPending}
+            disabled={!canSave}
+            onClick={submit}
+          >
+            Save budgets
+          </Button>
+        }
+      />
 
       {periods.isError && (
         <ErrorBanner
@@ -149,63 +186,91 @@ export function BudgetsScreen(): ReactElement {
       )}
       {setBudgets.isError && <ErrorBanner error={setBudgets.error} />}
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
-        <Field className="w-64">
-          <FieldLabel>Fiscal period</FieldLabel>
-          <Select
-            value={periodId}
-            options={periodOptions}
-            placeholder="Choose a period…"
-            onValueChange={(value) => {
-              // `BudgetGrid`'s key includes `periodId`, so this alone remounts it with a
-              // fresh seed; `pendingEntries` is reset here because it belongs to the screen,
-              // not the grid, and would otherwise describe amounts for a period the user has
-              // already left.
-              setPeriodId(value);
-              setPendingEntries(new Map());
-            }}
-          />
-        </Field>
-
-        <Field className="w-64">
-          <FieldLabel>Dimension</FieldLabel>
-          <Select
-            value={dimensionId ?? NO_DIMENSION}
-            options={dimensionOptions}
-            onValueChange={(value) => {
-              const nextDimensionId = value === NO_DIMENSION ? null : value;
-              setDimensionId(nextDimensionId);
-              setDimensionValueId(null);
-              setPendingEntries(new Map());
-            }}
-          />
-        </Field>
-
-        {dimensionId !== null && (
-          <Field className="w-64">
-            <FieldLabel>Value</FieldLabel>
+      {noPeriods ? (
+        // B-19: say what is missing and where to fix it, instead of an empty select.
+        <EmptyState
+          title="Set up your fiscal year first"
+          body="Budgets are set per fiscal period, and you don’t have any yet."
+          action={
+            <Link to="/settings#fiscal-periods" className="text-accent-text hover:underline">
+              Go to fiscal periods
+            </Link>
+          }
+        />
+      ) : (
+        <FilterPanel activeCount={dimensionId === null ? 0 : 1}>
+          <Field required className="w-64">
+            <FieldLabel>Fiscal period</FieldLabel>
             <Select
-              value={dimensionValueId}
-              options={dimensionValueOptions}
-              placeholder="Choose a value…"
+              value={periodId}
+              options={periodOptions}
+              placeholder="Choose a period…"
               onValueChange={(value) => {
-                setDimensionValueId(value);
-                setPendingEntries(new Map());
+                guardedSwitch(() => {
+                  // `BudgetGrid`'s key includes `periodId`, so this alone remounts it with a
+                  // fresh seed; `pendingEntries` is reset because it belongs to the screen.
+                  setPeriodId(value);
+                  setPendingEntries(new Map());
+                });
               }}
             />
           </Field>
-        )}
 
-        <Button variant="primary" className="ml-auto" disabled={!canSave} onClick={submit}>
-          {setBudgets.isPending ? 'Saving…' : 'Save budgets'}
-        </Button>
-      </div>
+          <Field className="w-64">
+            <FieldLabel>Break down by</FieldLabel>
+            <Select
+              value={dimensionId ?? NO_DIMENSION}
+              options={dimensionOptions}
+              onValueChange={(value) => {
+                guardedSwitch(() => {
+                  setDimensionId(value === NO_DIMENSION ? null : value);
+                  setDimensionValueId(null);
+                  setPendingEntries(new Map());
+                });
+              }}
+            />
+          </Field>
+
+          {dimensionId !== null && (
+            <Field required className="w-64">
+              <FieldLabel>Value</FieldLabel>
+              <Select
+                value={dimensionValueId}
+                options={dimensionValueOptions}
+                placeholder="Choose a value…"
+                onValueChange={(value) => {
+                  guardedSwitch(() => {
+                    setDimensionValueId(value);
+                    setPendingEntries(new Map());
+                  });
+                }}
+              />
+            </Field>
+          )}
+        </FilterPanel>
+      )}
 
       {!gridReady && periodId !== null && dimensionId !== null && (
         <p className="text-text-subtle">Choose a value to budget for that dimension.</p>
       )}
 
-      {periodId === null && <p className="text-text-subtle">Choose a fiscal period to begin.</p>}
+      {periodId === null && !noPeriods && !periods.isError && (
+        <p className="text-text-subtle">Loading…</p>
+      )}
+
+      <ConfirmDialog
+        open={switchTo !== null}
+        onOpenChange={(open) => {
+          if (!open) setSwitchTo(null);
+        }}
+        tone="danger"
+        title="Discard unsaved amounts?"
+        consequence={`You have ${String(pendingEntries.size)} unsaved budget amount${pendingEntries.size === 1 ? '' : 's'}. Switching now discards ${pendingEntries.size === 1 ? 'it' : 'them'}.`}
+        confirmLabel="Discard and switch"
+        onConfirm={() => {
+          switchTo?.();
+        }}
+      />
 
       {gridReady && (accounts.data === null || list.data === undefined) && !list.isError && (
         <p className="text-text-subtle">Loading…</p>

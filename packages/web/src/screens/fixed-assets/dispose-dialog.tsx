@@ -5,14 +5,16 @@ import { presentApiError } from '../../api';
 import {
   Button,
   Combobox,
+  ConfirmDialog,
   Dialog,
   DialogClose,
   DialogContent,
-  ErrorBanner,
   Field,
   FieldLabel,
+  formatMoney,
   MoneyInput,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import type { DisposeFixedAssetRequest, FixedAsset, FixedAssetReferenceData } from './queries';
@@ -93,6 +95,8 @@ function DisposeAssetForm({
 }): ReactElement {
   const formId = useId();
   const [values, setValues] = useState<FormValues>(blankValues);
+  const [confirming, setConfirming] = useState(false);
+  const toast = useToast();
 
   const dispose = useDisposeFixedAsset();
   const intentKey = useIntentKey();
@@ -137,110 +141,117 @@ function DisposeAssetForm({
     };
   }
 
-  function submit(): void {
+  /** The form only collects; disposal itself waits for the ConfirmDialog (DS-F3). */
+  function review(): void {
+    if (body() !== null) setConfirming(true);
+  }
+
+  async function dispose_(): Promise<void> {
     const request = body();
     if (request === null) return;
-    dispose.mutate(
-      {
-        fixedAssetId: asset.id,
-        request,
-        idempotencyKey: intentKey(`dispose:${asset.id}:${JSON.stringify(request)}`),
-      },
-      { onSuccess: onDone },
-    );
+    await dispose.mutateAsync({
+      fixedAssetId: asset.id,
+      request,
+      idempotencyKey: intentKey(`dispose:${asset.id}:${JSON.stringify(request)}`),
+    });
+    toast.success(`Disposed of ${asset.name}`);
+    onDone();
   }
 
   return (
-    <DialogContent
-      title={`Dispose of ${asset.name}?`}
-      description="Recognises the gain or loss against proceeds and moves the asset to disposed. There is no path back from here — a full disposal only."
-      footer={
-        <>
-          <DialogClose asChild>
-            <Button disabled={dispose.isPending}>Cancel</Button>
-          </DialogClose>
-          <Button
-            type="submit"
-            form={formId}
-            variant="danger"
-            disabled={dispose.isPending || !complete}
-          >
-            {dispose.isPending ? 'Disposing…' : 'Dispose'}
-          </Button>
-        </>
-      }
-    >
-      <form
-        id={formId}
-        noValidate
-        className="flex flex-col gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
+    <>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        tone="danger"
+        title={`Dispose of ${asset.name}?`}
+        consequence={`${asset.name} will be marked disposed and the gain or loss on ${formatMoney(values.proceedsMinor ?? '0')} of proceeds will be posted. This can’t be undone.`}
+        confirmLabel="Dispose"
+        onConfirm={dispose_}
+      />
+      <DialogContent
+        title={`Dispose of ${asset.name}?`}
+        description="Disposing can’t be undone. A gain or loss is posted."
+        footer={
+          <>
+            <DialogClose asChild>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button type="submit" form={formId} variant="primary" disabled={!complete}>
+              Continue
+            </Button>
+          </>
+        }
       >
-        {dispose.isError && <ErrorBanner error={dispose.error} />}
-
-        <Field error={fieldErrors['date']} hint="The date the disposal journal posts on.">
-          <FieldLabel>Disposal date</FieldLabel>
-          <TextInput
-            type="date"
-            value={values.date}
-            disabled={dispose.isPending}
-            onChange={(event) => {
-              set('date', event.target.value);
-            }}
-          />
-        </Field>
-
-        <Field
-          error={fieldErrors['proceedsMinor']}
-          hint={'What was received for the asset, if anything. "0" for a scrapped asset.'}
+        <form
+          id={formId}
+          noValidate
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            review();
+          }}
         >
-          <FieldLabel>Proceeds</FieldLabel>
-          <MoneyInput
-            value={values.proceedsMinor}
-            disabled={dispose.isPending}
-            onValueChange={(value) => {
-              set('proceedsMinor', value);
-            }}
-          />
-        </Field>
-
-        {proceedsPositive && (
-          <Field
-            error={fieldErrors['proceedsAccountId']}
-            hint="Debited for the proceeds received — cash, or a receivable."
-          >
-            <FieldLabel>Proceeds account</FieldLabel>
-            <Combobox
-              options={accountOptions}
-              value={values.proceedsAccountId}
-              disabled={dispose.isPending}
-              placeholder="Search accounts…"
-              onValueChange={(value) => {
-                set('proceedsAccountId', value);
+          <Field required error={fieldErrors['date']} hint="The date it was sold or scrapped.">
+            <FieldLabel>Disposal date</FieldLabel>
+            <TextInput
+              type="date"
+              value={values.date}
+              onChange={(event) => {
+                set('date', event.target.value);
               }}
             />
           </Field>
-        )}
 
-        <Field
-          error={fieldErrors['gainLossAccountId']}
-          hint="Where the gain or loss on disposal posts. A disposal that breaks exactly even simply posts no line to it."
-        >
-          <FieldLabel>Gain / loss account</FieldLabel>
-          <Combobox
-            options={accountOptions}
-            value={values.gainLossAccountId}
-            disabled={dispose.isPending}
-            placeholder="Search accounts…"
-            onValueChange={(value) => {
-              set('gainLossAccountId', value);
-            }}
-          />
-        </Field>
-      </form>
-    </DialogContent>
+          <Field
+            required
+            error={fieldErrors['proceedsMinor']}
+            hint="What you received for it. Enter 0 if it was scrapped."
+          >
+            <FieldLabel>Proceeds</FieldLabel>
+            <MoneyInput
+              value={values.proceedsMinor}
+              onValueChange={(value) => {
+                set('proceedsMinor', value);
+              }}
+            />
+          </Field>
+
+          {proceedsPositive && (
+            <Field
+              required
+              error={fieldErrors['proceedsAccountId']}
+              hint="Where the money went, such as a bank account."
+            >
+              <FieldLabel>Proceeds account</FieldLabel>
+              <Combobox
+                options={accountOptions}
+                value={values.proceedsAccountId}
+                placeholder="Search accounts…"
+                onValueChange={(value) => {
+                  set('proceedsAccountId', value);
+                }}
+              />
+            </Field>
+          )}
+
+          <Field
+            required
+            error={fieldErrors['gainLossAccountId']}
+            hint="Where any gain or loss is recorded."
+          >
+            <FieldLabel>Gain / loss account</FieldLabel>
+            <Combobox
+              options={accountOptions}
+              value={values.gainLossAccountId}
+              placeholder="Search accounts…"
+              onValueChange={(value) => {
+                set('gainLossAccountId', value);
+              }}
+            />
+          </Field>
+        </form>
+      </DialogContent>
+    </>
   );
 }

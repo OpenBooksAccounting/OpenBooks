@@ -14,6 +14,7 @@ import {
   MoneyInput,
   Select,
   TextInput,
+  useToast,
 } from '../../components';
 import type { ComboboxOption } from '../../components';
 import {
@@ -104,6 +105,14 @@ function AssetFormContent({
   const create = useCreateFixedAsset();
   const update = useUpdateFixedAsset();
   const intentKey = useIntentKey();
+  const toast = useToast();
+  // B-27: the two depreciation accounts have org defaults, so they hide until they are needed
+  // (a default is missing) or asked for.
+  const [showAccounts, setShowAccounts] = useState(
+    () =>
+      state.accumulatedDepreciationAccountId === null ||
+      state.depreciationExpenseAccountId === null,
+  );
 
   const pending = create.isPending || update.isPending;
   const error: unknown = create.error ?? update.error;
@@ -155,7 +164,12 @@ function AssetFormContent({
       const body = toCreateRequest(state);
       create.mutate(
         { ...body, idempotencyKey: intentKey(`create:${JSON.stringify(body)}`) },
-        { onSuccess: onDone },
+        {
+          onSuccess: () => {
+            toast.success(`Registered ${state.name.trim()}`);
+            onDone();
+          },
+        },
       );
       return;
     }
@@ -167,22 +181,32 @@ function AssetFormContent({
         patch,
         idempotencyKey: intentKey(`update:${asset.id}:${JSON.stringify(patch)}`),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          toast.success(`Saved ${state.name.trim()}`);
+          onDone();
+        },
+      },
     );
   }
 
   return (
     <DialogContent
       title={asset === null ? 'Register fixed asset' : 'Edit fixed asset'}
-      description="Cost, salvage, method, life and in-service date — the whole depreciation schedule is computed from these and nothing else."
-      className="max-w-2xl"
+      description="Enter what you paid and how long it lasts."
       footer={
         <>
           <DialogClose asChild>
             <Button disabled={pending}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={pending || !complete}>
-            {pending ? 'Saving…' : asset === null ? 'Register' : 'Save'}
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            loading={pending}
+            disabled={!complete}
+          >
+            {asset === null ? 'Register' : 'Save'}
           </Button>
         </>
       }
@@ -199,11 +223,7 @@ function AssetFormContent({
         {error !== undefined && error !== null && <ErrorBanner error={error} />}
 
         <div className="flex flex-wrap gap-4">
-          <Field
-            className="min-w-64 flex-1"
-            error={fieldErrors['name']}
-            hint="What this asset is called in the register — a label, not an accounting code."
-          >
+          <Field className="min-w-64 flex-1" required error={fieldErrors['name']}>
             <FieldLabel>Name</FieldLabel>
             <TextInput
               value={state.name}
@@ -215,7 +235,7 @@ function AssetFormContent({
             />
           </Field>
 
-          <Field className="min-w-64 flex-1" error={fieldErrors['description']} hint="Optional.">
+          <Field className="min-w-64 flex-1" error={fieldErrors['description']}>
             <FieldLabel>Description</FieldLabel>
             <TextInput
               value={state.description}
@@ -228,8 +248,9 @@ function AssetFormContent({
         </div>
 
         <Field
+          required
           error={fieldErrors['assetAccountId']}
-          hint="The ledger account this asset's cost sits on."
+          hint="Where the asset’s cost is recorded."
         >
           <FieldLabel>Asset account</FieldLabel>
           <Combobox
@@ -243,49 +264,68 @@ function AssetFormContent({
           />
         </Field>
 
-        <div className="flex flex-wrap gap-4">
-          <Field
-            className="min-w-64 flex-1"
-            error={fieldErrors['accumulatedDepreciationAccountId']}
-            hint="Credited period after period. Left unset, falls back to the org default; unset with no default is refused."
-          >
-            <FieldLabel>Accumulated depreciation account</FieldLabel>
-            <Combobox
-              options={accumulatedOptions}
-              value={state.accumulatedDepreciationAccountId}
-              disabled={pending}
-              placeholder="Search asset accounts…"
-              emptyMessage="No active asset accounts."
-              onValueChange={(value) => {
-                edit({ accumulatedDepreciationAccountId: value });
+        <div className="flex flex-col gap-3">
+          <div>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={showAccounts}
+              onClick={() => {
+                setShowAccounts((open) => !open);
               }}
-            />
-          </Field>
+            >
+              {showAccounts
+                ? 'Hide depreciation accounts'
+                : 'Depreciation accounts (defaults filled in)'}
+            </Button>
+          </div>
+          {showAccounts && (
+            <div className="flex flex-wrap gap-4">
+              <Field
+                className="min-w-64 flex-1"
+                error={fieldErrors['accumulatedDepreciationAccountId']}
+                hint="Uses your default if blank."
+              >
+                <FieldLabel>Accumulated depreciation account</FieldLabel>
+                <Combobox
+                  options={accumulatedOptions}
+                  value={state.accumulatedDepreciationAccountId}
+                  disabled={pending}
+                  placeholder="Search asset accounts…"
+                  emptyMessage="No active asset accounts."
+                  onValueChange={(value) => {
+                    edit({ accumulatedDepreciationAccountId: value });
+                  }}
+                />
+              </Field>
 
-          <Field
-            className="min-w-64 flex-1"
-            error={fieldErrors['depreciationExpenseAccountId']}
-            hint="Debited each posted period. Left unset, falls back to the org default."
-          >
-            <FieldLabel>Depreciation expense account</FieldLabel>
-            <Combobox
-              options={expenseOptions}
-              value={state.depreciationExpenseAccountId}
-              disabled={pending}
-              placeholder="Search expense accounts…"
-              emptyMessage="No active expense accounts."
-              onValueChange={(value) => {
-                edit({ depreciationExpenseAccountId: value });
-              }}
-            />
-          </Field>
+              <Field
+                className="min-w-64 flex-1"
+                error={fieldErrors['depreciationExpenseAccountId']}
+                hint="Uses your default if blank."
+              >
+                <FieldLabel>Depreciation expense account</FieldLabel>
+                <Combobox
+                  options={expenseOptions}
+                  value={state.depreciationExpenseAccountId}
+                  disabled={pending}
+                  placeholder="Search expense accounts…"
+                  emptyMessage="No active expense accounts."
+                  onValueChange={(value) => {
+                    edit({ depreciationExpenseAccountId: value });
+                  }}
+                />
+              </Field>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-4">
           <Field
             className="w-48"
+            required
             error={fieldErrors['acquisitionCostMinor']}
-            hint="What the asset cost. Must exceed the salvage value."
+            hint="What you paid. Must be more than the salvage value."
           >
             <FieldLabel>Acquisition cost</FieldLabel>
             <MoneyInput
@@ -300,7 +340,7 @@ function AssetFormContent({
           <Field
             className="w-48"
             error={fieldErrors['salvageValueMinor']}
-            hint="The residual value the schedule never depreciates below."
+            hint="What it’s worth at the end of its life."
           >
             <FieldLabel>Salvage value</FieldLabel>
             <MoneyInput
@@ -314,8 +354,9 @@ function AssetFormContent({
 
           <Field
             className="w-48"
+            required
             error={fieldErrors['inServiceDate']}
-            hint="Depreciation begins here — period 0 of the schedule is dated to it."
+            hint="The date you started using it."
           >
             <FieldLabel>In-service date</FieldLabel>
             <TextInput
@@ -330,7 +371,7 @@ function AssetFormContent({
         </div>
 
         <div className="flex flex-wrap items-end gap-4">
-          <Field className="w-56" hint={METHOD_EXPLANATIONS[state.method]}>
+          <Field required className="w-56" hint={METHOD_EXPLANATIONS[state.method]}>
             <FieldLabel>Method</FieldLabel>
             <Select
               options={METHOD_OPTIONS}
@@ -344,8 +385,9 @@ function AssetFormContent({
 
           <Field
             className="w-40"
+            required
             error={fieldErrors['usefulLifeMonths']}
-            hint="Monthly periods the schedule runs."
+            hint="How many months to spread the cost over."
           >
             <FieldLabel>Useful life (months)</FieldLabel>
             <TextInput
@@ -364,7 +406,7 @@ function AssetFormContent({
             <Field
               className="w-40"
               error={fieldErrors['decliningRatePpm']}
-              hint="Of remaining book value, each period."
+              hint="Of the remaining value, each month."
             >
               <FieldLabel>Declining rate (%)</FieldLabel>
               <TextInput

@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react';
 
-import { Button, formatMoney, Pill, ResponsiveTable } from '../../components';
+import { ActionMenu, Button, formatMoney, Pill, ResponsiveTable } from '../../components';
+import { formatDate } from '../../lib/dates';
 import { cx } from '../../lib/cx';
-import { EmptyRow, TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
+import { TABLE_CLASSES, TD_CLASSES, TH_CLASSES } from '../settings/section';
 import type { FixedAsset, FixedAssetReferenceData } from './queries';
 import { METHOD_LABELS } from './vocabulary';
 
@@ -18,7 +19,8 @@ export interface FixedAssetListProps {
   readonly assets: readonly FixedAsset[];
   readonly reference: FixedAssetReferenceData;
   readonly loading: boolean;
-  readonly emptyMessage: string;
+  /** Shown in place of the table once loading has finished with nothing to list (DS-P5). */
+  readonly emptyState: ReactElement;
   readonly selectedId: string | null;
   readonly onSelect: (asset: FixedAsset) => void;
   readonly onEdit: (asset: FixedAsset) => void;
@@ -29,12 +31,16 @@ export function FixedAssetList({
   assets,
   reference,
   loading,
-  emptyMessage,
+  emptyState,
   selectedId,
   onSelect,
   onEdit,
   onDispose,
 }: FixedAssetListProps): ReactElement {
+  if (assets.length === 0) {
+    return loading ? <p className="text-text-subtle">Loading…</p> : emptyState;
+  }
+
   return (
     <ResponsiveTable>
       <table className={TABLE_CLASSES}>
@@ -65,9 +71,6 @@ export function FixedAssetList({
           </tr>
         </thead>
         <tbody>
-          {assets.length === 0 && (
-            <EmptyRow columns={7}>{loading ? 'Loading…' : emptyMessage}</EmptyRow>
-          )}
           {assets.map((asset) => (
             <tr key={asset.id} aria-selected={selectedId === asset.id}>
               <td className={TD_CLASSES}>
@@ -81,7 +84,7 @@ export function FixedAssetList({
                   {asset.name}
                 </button>
                 {asset.description !== null && asset.description !== '' && (
-                  <span className="block text-xs text-text-subtle">{asset.description}</span>
+                  <span className="block text-sm text-text-subtle">{asset.description}</span>
                 )}
               </td>
               <td className={TD_CLASSES}>
@@ -91,42 +94,38 @@ export function FixedAssetList({
               <td className={cx(TD_CLASSES, 'text-right font-mono tabular-nums')}>
                 {formatMoney(asset.acquisitionCostMinor)}
               </td>
-              <td className={cx(TD_CLASSES, 'font-mono')}>{asset.inServiceDate}</td>
+              <td className={cx(TD_CLASSES, 'tabular-nums')}>{formatDate(asset.inServiceDate)}</td>
               <td className={TD_CLASSES}>
                 <Pill tone={asset.status === 'active' ? 'positive' : 'muted'}>
                   {asset.status === 'active' ? 'Active' : 'Disposed'}
                 </Pill>
               </td>
               <td className={cx(TD_CLASSES, 'text-right')}>
-                <div className="flex justify-end gap-1">
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      onSelect(asset);
-                    }}
-                  >
-                    View
-                  </Button>
+                <div className="flex items-center justify-end gap-1">
                   {asset.status === 'active' && (
                     <>
                       <Button
                         size="sm"
+                        variant="ghost"
                         onClick={() => {
                           onEdit(asset);
                         }}
                       >
                         Edit
                       </Button>
-                      <Button
+                      <ActionMenu
                         size="sm"
-                        variant="danger"
-                        aria-label={`Dispose ${asset.name}`}
-                        onClick={() => {
-                          onDispose(asset);
-                        }}
-                      >
-                        Dispose
-                      </Button>
+                        aria-label={`More actions for ${asset.name}`}
+                        items={[
+                          {
+                            label: 'Dispose…',
+                            tone: 'danger',
+                            onSelect: () => {
+                              onDispose(asset);
+                            },
+                          },
+                        ]}
+                      />
                     </>
                   )}
                 </div>
