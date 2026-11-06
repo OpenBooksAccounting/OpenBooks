@@ -17,6 +17,7 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
+import { Toaster, ToastProvider } from '../../components';
 import { createQueryClient } from '../../query/client';
 import { MatchingScreen } from './index';
 import type { BankMatchProposal, BankStatementLine } from './queries';
@@ -241,7 +242,10 @@ function clearing(lineId: string, entryType: string): unknown {
 function renderScreen(): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <MatchingScreen />
+      <ToastProvider>
+        <MatchingScreen />
+        <Toaster />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -252,12 +256,16 @@ function requestsTo(method: string, pathname: string): Request[] {
     .filter((request) => request.method === method && new URL(request.url).pathname === pathname);
 }
 
-async function pickBankAccount(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(await screen.findByRole('combobox', { name: 'Bank account' }));
-  await user.click(await screen.findByRole('option', { name: /Barclays Current/ }));
+/**
+ * The screen reads the banking section's shared selection (`useSelectedBankAccount`), which
+ * auto-selects a lone account - so there is nothing to pick; wait for the account's tabs.
+ */
+async function pickBankAccount(_user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await screen.findByRole('tab', { name: 'To match' });
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   routes.clear();
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (request) => {
@@ -331,7 +339,7 @@ describe('MatchingScreen', () => {
 
     async function acceptTopOf(lineId: string, description: string): Promise<unknown> {
       const group = screen.getByRole('group', { name: new RegExp(description) });
-      await user.click(within(group).getByRole('button', { name: /^Accept:/ }));
+      await user.click(within(group).getByRole('button', { name: /^Match:/ }));
       const [posted] = requestsTo('POST', `/v1/statement-lines/${lineId}/clearing`);
       expect(posted).toBeDefined();
       expect(posted?.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
@@ -368,12 +376,12 @@ describe('MatchingScreen', () => {
     await screen.findByText('matched a rule');
 
     const group = screen.getByRole('group', { name: /FASTER PAYMENT IN/ });
-    await user.click(within(group).getByRole('button', { name: 'Correct' }));
+    await user.click(within(group).getByRole('button', { name: 'Categorize…' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Correct this line' });
-    await user.click(within(dialog).getByRole('combobox', { name: 'Code to account' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Categorize this line' });
+    await user.click(within(dialog).getByRole('combobox', { name: /^Account/ }));
     await user.click(await screen.findByRole('option', { name: /Bank charges/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Code line' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Categorize' }));
 
     const [posted] = requestsTo('POST', `/v1/statement-lines/${LINE_LINK}/clearing`);
     expect(posted).toBeDefined();
@@ -431,10 +439,169 @@ describe('MatchingScreen', () => {
     await screen.findByText('matched a rule');
 
     const group = screen.getByRole('group', { name: /MONTHLY ACCOUNT FEE/ });
-    await user.click(within(group).getByRole('button', { name: /^Accept:/ }));
+    await user.click(within(group).getByRole('button', { name: /^Match:/ }));
 
     const refusal = await screen.findByRole('alert');
     expect(refusal).toHaveTextContent('closed accounting period');
+  });
+});
+
+/**
+ * OB-282 (audit B-4, B-28, W-12): confirmations, undo, honest skipping, first-run states.
+ */
+describe('MatchingScreen — feedback, skipping and empty states', () => {
+  it('toasts what was done on accept, with an Undo that reverses the clearing', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubUncleared();
+    stubProposals();
+    stub('POST', `/v1/statement-lines/${LINE_ALLOCATE}/clearing`, () =>
+      json(201, clearing(LINE_ALLOCATE, 'allocate_document')),
+    );
+    stub(
+      'DELETE',
+      `/v1/statement-lines/${LINE_ALLOCATE}/clearing`,
+      () => new Response(null, { status: 204 }),
+    );
+
+    renderScreen();
+    await pickBankAccount(user);
+    await screen.findByText('matched a rule');
+
+    const group = screen.getByRole('group', { name: /BACS CREDIT ACME/ });
+    await user.click(within(group).getByRole('button', { name: /^Match:/ }));
+
+    const toast = await screen.findByText('Matched to invoice INV-1004');
+    expect(toast).toBeInTheDocument();
+    // The row says what happened before it leaves, rather than vanishing.
+    expect(screen.getByRole('group', { name: /BACS CREDIT ACME/ })).toHaveTextContent(
+      '✓ Matched to invoice INV-1004',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(requestsTo('DELETE', `/v1/statement-lines/${LINE_ALLOCATE}/clearing`)).toHaveLength(1);
+    });
+    const [undone] = requestsTo('DELETE', `/v1/statement-lines/${LINE_ALLOCATE}/clearing`);
+    expect(await undone?.clone().json()).toMatchObject({ date: '2026-03-03' });
+    expect(await screen.findByText('Match undone')).toBeInTheDocument();
+  });
+
+  it('labels what each proposal does and marks the recommended one', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubUncleared([UNCLEARED[1] as BankStatementLine]);
+    stub('POST', '/v1/bank-match-proposals', () =>
+      json(200, {
+        lines: [
+          {
+            lineId: LINE_LINK,
+            proposals: [
+              ...(PROPOSALS[LINE_LINK] ?? []),
+              { ...(PROPOSALS[LINE_ALLOCATE]?.[0] as BankMatchProposal), lineId: LINE_LINK },
+            ],
+          },
+        ],
+      }),
+    );
+
+    renderScreen();
+    await pickBankAccount(user);
+
+    expect(await screen.findByText('Link to the entry already recorded:')).toBeInTheDocument();
+    expect(screen.getByText('Record a payment against')).toBeInTheDocument();
+    expect(screen.getAllByText('Recommended')).toHaveLength(1);
+  });
+
+  it('remembers skipped lines per account and says so', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubUncleared();
+    stubProposals();
+
+    const first = render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MatchingScreen />
+      </QueryClientProvider>,
+    );
+    await pickBankAccount(user);
+    await screen.findByText('matched a rule');
+
+    const group = screen.getByRole('group', { name: /MONTHLY ACCOUNT FEE/ });
+    await user.click(within(group).getByRole('button', { name: 'Skip for now' }));
+    expect(screen.queryByRole('group', { name: /MONTHLY ACCOUNT FEE/ })).toBeNull();
+    expect(screen.getByText(/stay hidden on this device/)).toBeInTheDocument();
+
+    // A reload (fresh mount) keeps it skipped, and the way back is one click.
+    first.unmount();
+    renderScreen();
+    await pickBankAccount(user);
+    await screen.findByRole('group', { name: /FASTER PAYMENT IN/ });
+    expect(screen.queryByRole('group', { name: /MONTHLY ACCOUNT FEE/ })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Bring back' }));
+    expect(await screen.findByRole('group', { name: /MONTHLY ACCOUNT FEE/ })).toBeInTheDocument();
+  });
+
+  it('says "All caught up" and links to Reconcile when nothing is left', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubUncleared([]);
+    stubProposals();
+
+    renderScreen();
+    await pickBankAccount(user);
+
+    expect(await screen.findByText('All caught up')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Reconcile' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/banking/reconcile'),
+    );
+  });
+
+  it('shows a keyboard hint once and stays dismissed', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubUncleared();
+    stubProposals();
+
+    renderScreen();
+    await pickBankAccount(user);
+    expect(await screen.findByText(/Enter match top/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss keyboard hint' }));
+    expect(screen.queryByText(/Enter match top/)).toBeNull();
+    expect(window.localStorage.getItem('openbooks.banking.match.hintDismissed')).toBe('1');
+  });
+
+  it('uses the shared bank-account selection instead of its own picker state', async () => {
+    const user = userEvent.setup();
+    const OTHER = '99999999-aaaa-4aaa-8aaa-999999999999';
+    stub('GET', '/v1/bank-accounts', () =>
+      json(200, {
+        items: [bankAccount(), { ...(bankAccount() as object), id: OTHER, name: 'Savings' }],
+        nextCursor: null,
+      }),
+    );
+    stubDirectories();
+    stub('GET', '/v1/bank-accounts', () =>
+      json(200, {
+        items: [bankAccount(), { ...(bankAccount() as object), id: OTHER, name: 'Savings' }],
+        nextCursor: null,
+      }),
+    );
+    stubUncleared([]);
+    stubProposals();
+    // The last account the person chose anywhere in the banking section.
+    window.localStorage.setItem('openbooks.banking.selectedAccount', OTHER);
+
+    renderScreen();
+    await pickBankAccount(user);
+    await screen.findByText('All caught up');
+    const asked = requestsTo('GET', '/v1/statement-lines').map((request) =>
+      new URL(request.url).searchParams.get('bankAccountId'),
+    );
+    expect(asked).toContain(OTHER);
+    expect(asked).not.toContain(BANK);
   });
 });
 
@@ -472,17 +639,20 @@ describe('MatchingScreen — in-flight clears and matched paging', () => {
 
     // Still pending: the pressed button says so and its row's buttons are disabled.
     const group = screen.getByRole('group', { name: /MONTHLY ACCOUNT FEE/ });
-    expect(within(group).getByRole('button', { name: /^Accept:/ })).toHaveTextContent('Matching…');
-    expect(within(group).getByRole('button', { name: /^Accept:/ })).toBeDisabled();
-    expect(within(group).getByRole('button', { name: 'Correct' })).toBeDisabled();
+    expect(within(group).getByRole('button', { name: /^Match:/ })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+    expect(within(group).getByRole('button', { name: /^Match:/ })).toBeDisabled();
+    expect(within(group).getByRole('button', { name: 'Categorize…' })).toBeDisabled();
 
     await user.keyboard('{Enter}');
-    await user.click(within(group).getByRole('button', { name: /^Accept:/ }));
+    await user.click(within(group).getByRole('button', { name: /^Match:/ }));
     expect(requestsTo('POST', `/v1/statement-lines/${LINE_POST}/clearing`)).toHaveLength(1);
 
     release(json(201, clearing(LINE_POST, 'post_entry')));
     await waitFor(() => {
-      expect(within(group).getByRole('button', { name: /^Accept:/ })).toBeEnabled();
+      expect(within(group).getByRole('button', { name: /^Match:/ })).toBeEnabled();
     });
   });
 
@@ -628,35 +798,35 @@ describe('MatchingScreen — multi-entry clearing', () => {
     await screen.findByText('LOCKBOX DEPOSIT');
 
     const lineGroup = screen.getByRole('group', { name: /LOCKBOX DEPOSIT/ });
-    await user.click(within(lineGroup).getByRole('button', { name: 'Multiple entries' }));
+    await user.click(within(lineGroup).getByRole('button', { name: 'Split…' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Multiple entries' });
+    const dialog = await screen.findByRole('dialog', { name: 'Split this line' });
 
     // Entry 1: settle Acme's invoice — the amount fills in from what it has outstanding.
     const entry1 = within(dialog).getByRole('group', { name: 'Entry 1: Settle a document' });
-    await user.click(within(entry1).getByRole('combobox', { name: 'Contact' }));
+    await user.click(within(entry1).getByRole('combobox', { name: /^Contact/ }));
     await user.click(await screen.findByRole('option', { name: /Acme Supplies/ }));
-    await user.click(within(entry1).getByRole('combobox', { name: 'Invoice' }));
+    await user.click(within(entry1).getByRole('combobox', { name: /^Invoice/ }));
     await user.click(await screen.findByRole('option', { name: /INV-3001/ }));
 
     // Entry 2: add a second target — a different contact's invoice (the lockbox, I3).
     await user.click(within(dialog).getByRole('button', { name: 'Add: settle a document' }));
     const entry2 = within(dialog).getByRole('group', { name: 'Entry 2: Settle a document' });
-    await user.click(within(entry2).getByRole('combobox', { name: 'Contact' }));
+    await user.click(within(entry2).getByRole('combobox', { name: /^Contact/ }));
     await user.click(await screen.findByRole('option', { name: /Beta Traders/ }));
-    await user.click(within(entry2).getByRole('combobox', { name: 'Invoice' }));
+    await user.click(within(entry2).getByRole('combobox', { name: /^Invoice/ }));
     await user.click(await screen.findByRole('option', { name: /INV-3002/ }));
 
     // Entry 3: the remaining 50.00 coded to an account — the split-coding case (I7).
-    await user.click(within(dialog).getByRole('button', { name: 'Add: code to an account' }));
-    const entry3 = within(dialog).getByRole('group', { name: 'Entry 3: Code to an account' });
-    await user.click(within(entry3).getByRole('combobox', { name: 'Account' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add: categorize to an account' }));
+    const entry3 = within(dialog).getByRole('group', { name: 'Entry 3: Categorize to an account' });
+    await user.click(within(entry3).getByRole('combobox', { name: /^Account/ }));
     await user.click(await screen.findByRole('option', { name: /Bank charges/ }));
-    await user.type(within(entry3).getByRole('textbox', { name: 'Amount' }), '50');
+    await user.type(within(entry3).getByRole('textbox', { name: /^Amount/ }), '50');
 
     expect(await within(dialog).findByText(/Balanced/)).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: 'Clear line' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Match line' }));
 
     const [posted] = requestsTo('POST', `/v1/statement-lines/${LOCKBOX_LINE}/clearing`);
     expect(posted).toBeDefined();
@@ -717,19 +887,19 @@ describe('MatchingScreen — multi-entry clearing', () => {
     await screen.findByText('LOCKBOX DEPOSIT');
 
     const lineGroup = screen.getByRole('group', { name: /LOCKBOX DEPOSIT/ });
-    await user.click(within(lineGroup).getByRole('button', { name: 'Multiple entries' }));
+    await user.click(within(lineGroup).getByRole('button', { name: 'Split…' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Multiple entries' });
+    const dialog = await screen.findByRole('dialog', { name: 'Split this line' });
     const entry1 = within(dialog).getByRole('group', { name: 'Entry 1: Settle a document' });
-    await user.click(within(entry1).getByRole('combobox', { name: 'Contact' }));
+    await user.click(within(entry1).getByRole('combobox', { name: /^Contact/ }));
     await user.click(await screen.findByRole('option', { name: /Acme Supplies/ }));
-    await user.click(within(entry1).getByRole('combobox', { name: 'Invoice' }));
+    await user.click(within(entry1).getByRole('combobox', { name: /^Invoice/ }));
     await user.click(await screen.findByRole('option', { name: /INV-3001/ }));
 
     // Never auto-added: the suggestion is offered, not applied, until this click.
     const hint = await within(dialog).findByText(/Eligible for an early-pay discount/);
     expect(hint).toHaveTextContent('$30.00');
-    expect(hint).toHaveTextContent('2026-03-10');
+    expect(hint).toHaveTextContent('Mar 10, 2026');
     expect(await within(dialog).findByText(/Balanced/)).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Add suggested discount' }));
@@ -741,7 +911,7 @@ describe('MatchingScreen — multi-entry clearing', () => {
     ).toBeInTheDocument();
     expect(await within(dialog).findByText(/Balanced/)).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: 'Clear line' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Match line' }));
 
     const [posted] = requestsTo('POST', `/v1/statement-lines/${LOCKBOX_LINE}/clearing`);
     expect(posted).toBeDefined();

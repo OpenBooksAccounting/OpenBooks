@@ -1,7 +1,9 @@
 import type { ReactElement } from 'react';
 
-import { Button, formatMoney } from '../../components';
+import { Button, Pill, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate } from '../../lib/dates';
+import { useIsCompact } from '../../lib/use-viewport';
 import type { BankMatchProposal, BankStatementLine } from './queries';
 import { ReasonChips, proposalTarget, proposalVerb } from './reasons';
 
@@ -16,19 +18,20 @@ import { ReasonChips, proposalTarget, proposalVerb } from './reasons';
  *
  * ## The sign is the bank's, shown as the bank meant it
  *
- * `amount` is signed — positive into the account, negative out of it — because E4 is an
+ * `amount` is signed - positive into the account, negative out of it - because E4 is an
  * equation over amounts and a term whose sign must be looked up is where a sign error goes.
- * So the figure is coloured by its own sign (`amount-positive`/`amount-negative`, the money
- * roles, never `danger` — money leaving a current account is not an error) and the sign is
- * kept in the number rather than turned into a "debit/credit" label the bank never used.
+ * The sign stays in the number (a leading minus) rather than becoming a "debit/credit" label
+ * the bank never used, and the figure is neutral text, not red/green by sign (DS-C3): money
+ * leaving a current account is not an error.
+ *
+ * ## Dense on purpose (W-12)
+ *
+ * Date, description and amount share one line; each proposal is one line (what it does, its
+ * reason chips, its button); the secondary actions sit in one row. A person clearing a few
+ * hundred lines sees several on a screen instead of one and a half. On compact the buttons
+ * grow to the 44px touch target (DS-K) rather than the row growing around them.
  */
 
-function isNegative(signedMinor: string): boolean {
-  return signedMinor.startsWith('-') && signedMinor !== '-0';
-}
-
-/** The wire form carries a leading `-` on outflows; `formatMoney` renders it, so the
- *  displayed string already carries the sign. */
 function signedAmount(signedMinor: string): string {
   return formatMoney(signedMinor);
 }
@@ -40,13 +43,16 @@ export interface LineRowProps {
   readonly focused: boolean;
   /** The intent (proposal id, 'correct' or 'split') whose clear is in flight, if any. */
   readonly pendingIntent: string | null;
+  /** Set for a moment after a clear lands: what was done, shown instead of the controls so the
+   *  row leaves with a hand-off rather than vanishing. */
+  readonly handoff: string | null;
   readonly accountName: (accountId: string) => string;
   readonly rowRef?: (node: HTMLLIElement | null) => void;
   readonly onFocus: () => void;
   readonly onAccept: (proposal: BankMatchProposal) => void;
   readonly onCorrect: () => void;
   readonly onSplit: () => void;
-  readonly onDefer: () => void;
+  readonly onSkip: () => void;
 }
 
 export function LineRow({
@@ -55,100 +61,123 @@ export function LineRow({
   proposalsLoading,
   focused,
   pendingIntent,
+  handoff,
   accountName,
   rowRef,
   onFocus,
   onAccept,
   onCorrect,
   onSplit,
-  onDefer,
+  onSkip,
 }: LineRowProps): ReactElement {
-  const negative = isNegative(line.amount);
+  const compact = useIsCompact();
   const pending = pendingIntent !== null;
+  const touch = compact ? 'min-h-11' : '';
+  const hasProposals = proposals !== undefined && proposals.length > 0;
+  const loadingProposals = proposalsLoading && proposals === undefined;
 
   return (
     <li
       ref={rowRef}
-      // A group rather than a listbox option: the row owns several controls (an Accept per
-      // proposal, Correct, Defer), and the roving focus is the screen's, tracked in state and
-      // reflected here — not the browser's tab order, which would make Enter ambiguous.
+      // A group rather than a listbox option: the row owns several controls (a Match per
+      // proposal, Categorize, Skip), and the roving focus is the screen's, tracked in state and
+      // reflected here - not the browser's tab order, which would make Enter ambiguous.
       role="group"
-      aria-label={`Statement line ${line.postedDate}, ${line.description}`}
+      aria-label={`Statement line ${formatDate(line.postedDate)}, ${line.description}`}
       aria-current={focused ? 'true' : undefined}
       onMouseDown={onFocus}
       className={cx(
-        'flex flex-col gap-2 rounded-lg border p-3',
+        'flex flex-col gap-1.5 rounded-lg border p-2 transition-opacity duration-500',
         focused ? 'border-accent bg-surface-hover' : 'border-border bg-surface',
+        handoff !== null && 'opacity-60',
       )}
     >
       <div className="flex items-baseline justify-between gap-3">
-        <div className="flex min-w-0 flex-col">
-          <span className="font-mono text-xs text-text-subtle">{line.postedDate}</span>
-          <span className="truncate text-sm text-text">{line.description}</span>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="shrink-0 text-sm text-text-muted">{formatDate(line.postedDate)}</span>
+          <span className="truncate text-base text-text">{line.description}</span>
           {line.counterparty !== null && (
-            <span className="truncate text-xs text-text-muted">{line.counterparty}</span>
+            <span className="truncate text-sm text-text-muted">{line.counterparty}</span>
           )}
         </div>
-        <span
-          className={cx(
-            'shrink-0 font-mono text-base tabular-nums',
-            negative ? 'text-amount-negative' : 'text-amount-positive',
-          )}
-        >
+        <span className="shrink-0 font-mono text-base tabular-nums text-text">
           {signedAmount(line.amount)}
         </span>
       </div>
 
-      {proposalsLoading && proposals === undefined ? (
-        <p className="text-xs text-text-subtle">Looking for matches…</p>
-      ) : proposals !== undefined && proposals.length > 0 ? (
-        <ul className="flex flex-col gap-1">
-          {proposals.map((proposal, index) => (
-            <li
-              key={proposal.id}
-              className={cx(
-                'flex items-center justify-between gap-3 rounded-md px-2 py-1.5',
-                index === 0 && 'bg-surface-sunken',
-              )}
-            >
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="text-sm text-text">
-                  <span className="text-text-muted">{proposalVerb(proposal.kind)}</span>{' '}
-                  {proposalTarget(proposal, accountName)}
-                </span>
-                <ReasonChips reasons={proposal.reasons} />
-              </div>
-              <Button
-                size="sm"
-                variant={index === 0 ? 'primary' : 'secondary'}
-                disabled={pending}
-                onClick={() => {
-                  onAccept(proposal);
-                }}
-                aria-label={`Accept: ${proposalVerb(proposal.kind)} ${proposalTarget(proposal, accountName)}`}
-              >
-                {pendingIntent === proposal.id ? 'Matching…' : 'Accept'}
-              </Button>
-            </li>
-          ))}
-        </ul>
+      {handoff !== null ? (
+        // Not a live region: the toast announces the same words, and two announcements of
+        // one event is noise.
+        <p className="text-sm font-medium text-success-text">{`✓ ${handoff}`}</p>
       ) : (
-        <p className="text-xs text-text-subtle">
-          Nothing in the books resembles this line. Code it to an account, or leave it for now.
-        </p>
-      )}
+        <>
+          {loadingProposals ? (
+            <p className="text-sm text-text-muted">Looking for matches…</p>
+          ) : hasProposals ? (
+            <ul className="flex flex-col gap-1">
+              {proposals.map((proposal, index) => (
+                <li
+                  key={proposal.id}
+                  className={cx(
+                    'flex items-center justify-between gap-3 rounded-md px-2 py-1',
+                    index === 0 && 'bg-surface-sunken',
+                  )}
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-sm text-text">
+                      <span className="text-text-muted">{proposalVerb(proposal.kind)}</span>{' '}
+                      {proposalTarget(proposal, accountName)}
+                    </span>
+                    {index === 0 && proposals.length > 1 && <Pill tone="accent">Recommended</Pill>}
+                    <ReasonChips reasons={proposal.reasons} />
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={index === 0 ? 'primary' : 'secondary'}
+                    className={touch}
+                    disabled={pending && pendingIntent !== proposal.id}
+                    loading={pendingIntent === proposal.id}
+                    onClick={() => {
+                      onAccept(proposal);
+                    }}
+                    aria-label={`Match: ${proposalVerb(proposal.kind)} ${proposalTarget(proposal, accountName)}`}
+                  >
+                    Match
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-text-muted">
+              No suggested match. Categorize it or skip for now.
+            </p>
+          )}
 
-      <div className="flex gap-2">
-        <Button size="sm" variant="secondary" disabled={pending} onClick={onCorrect}>
-          Correct
-        </Button>
-        <Button size="sm" variant="secondary" disabled={pending} onClick={onSplit}>
-          Multiple entries
-        </Button>
-        <Button size="sm" variant="ghost" disabled={pending} onClick={onDefer}>
-          Defer
-        </Button>
-      </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              size="sm"
+              variant={hasProposals || loadingProposals ? 'secondary' : 'primary'}
+              className={touch}
+              disabled={pending}
+              onClick={onCorrect}
+            >
+              Categorize…
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className={touch}
+              disabled={pending}
+              onClick={onSplit}
+            >
+              Split…
+            </Button>
+            <Button size="sm" variant="ghost" className={touch} disabled={pending} onClick={onSkip}>
+              Skip for now
+            </Button>
+          </div>
+        </>
+      )}
     </li>
   );
 }

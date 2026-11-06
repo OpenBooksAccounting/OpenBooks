@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 
 import { formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate } from '../../lib/dates';
 import type { BankMatchProposal, BankMatchReason, ProposalKind } from './queries';
 
 /**
@@ -72,9 +73,11 @@ export function reasonLabel(reason: BankMatchReason): string {
  * link it to an entry already posted, or settle a document with it.
  */
 const KIND_VERB: Readonly<Record<ProposalKind, string>> = {
-  post_entry: 'Code to',
-  link_entry: 'Link to entry',
-  allocate_document: 'Settle',
+  post_entry: 'Categorize as',
+  // The two ways a customer or vendor line can be explained differ in whether the books
+  // already hold the payment (W-12): say which, in words, so the choice is not a guess.
+  link_entry: 'Link to the entry already recorded:',
+  allocate_document: 'Record a payment against',
 };
 
 export function proposalVerb(kind: ProposalKind): string {
@@ -98,10 +101,30 @@ export function proposalTarget(
     case 'post_entry':
       return accountName(proposal.accountId);
     case 'link_entry':
-      return proposal.journalMemo ?? `Journal dated ${proposal.journalDate}`;
+      return `${proposal.journalMemo ?? 'Journal entry'} (${formatDate(proposal.journalDate)})`;
     case 'allocate_document': {
-      const number = proposal.documentNumber ?? proposal.targetType;
-      return `${number} · ${proposal.contactName}`;
+      const number = proposal.documentNumber === null ? '' : ` ${proposal.documentNumber}`;
+      return `${proposal.targetType}${number} · ${proposal.contactName}`;
+    }
+  }
+}
+
+/**
+ * What was done, once a proposal is accepted - the success toast's words ("Matched to
+ * invoice INV-1004"), so the confirmation names the thing the books now say.
+ */
+export function proposalDone(
+  proposal: BankMatchProposal,
+  accountName: (accountId: string) => string,
+): string {
+  switch (proposal.kind) {
+    case 'post_entry':
+      return `Categorized as ${accountName(proposal.accountId)}`;
+    case 'link_entry':
+      return `Linked to ${proposal.journalMemo ?? 'an entry already recorded'}`;
+    case 'allocate_document': {
+      const number = proposal.documentNumber === null ? '' : ` ${proposal.documentNumber}`;
+      return `Matched to ${proposal.targetType}${number}`;
     }
   }
 }
@@ -118,7 +141,7 @@ export function ReasonChips({
           key={`${reason.code}-${String(index)}`}
           className={cx(
             'inline-flex items-center rounded-full border border-border bg-surface-sunken',
-            'px-2 py-0.5 text-xs text-text-muted',
+            'px-2 py-0.5 text-sm text-text-muted',
           )}
         >
           {reasonLabel(reason)}

@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 
 import { Button, Field, FieldLabel, TextInput, formatMoney } from '../../components';
+import { formatDate } from '../../lib/dates';
 import type { BankStatementLine } from './queries';
 import { MatchRefusal } from './refusal';
 
@@ -38,11 +39,11 @@ export function UndoDialog({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-text-muted">
-        {line.postedDate} · {line.description} ·{' '}
+        {formatDate(line.postedDate)} · {line.description} ·{' '}
         <span className="font-mono tabular-nums">{formatMoney(line.amount)}</span>
       </p>
 
-      <Field hint="The reversal's own entry date. It must fall in an open period — a closed one is refused.">
+      <Field required hint="Date for the reversing entry. Must be in an open period.">
         <FieldLabel>Reversal date</FieldLabel>
         <TextInput
           type="date"
@@ -53,8 +54,8 @@ export function UndoDialog({
         />
       </Field>
 
-      <Field hint="Optional. A note kept on the reversal.">
-        <FieldLabel>Memo</FieldLabel>
+      <Field>
+        <FieldLabel>Memo (optional)</FieldLabel>
         <TextInput
           value={memo}
           onChange={(event) => {
@@ -71,7 +72,8 @@ export function UndoDialog({
         </Button>
         <Button
           variant="danger"
-          disabled={date === '' || pending}
+          disabled={date === ''}
+          loading={pending}
           onClick={() => {
             onSubmit(date, memo === '' ? null : memo);
           }}

@@ -17,6 +17,7 @@ import {
   useFieldControl,
 } from '../../components';
 import { cx } from '../../lib/cx';
+import { todayLocal } from '../../lib/dates';
 
 import { useCreateManualStatementLine } from './queries';
 
@@ -48,10 +49,6 @@ export function NewTransactionDialog({
   );
 }
 
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function NewTransactionForm({
   bankAccountId,
   onDone,
@@ -60,7 +57,7 @@ function NewTransactionForm({
   readonly onDone: () => void;
 }): ReactElement {
   const formId = useId();
-  const [postedDate, setPostedDate] = useState<string>(todayIso);
+  const [postedDate, setPostedDate] = useState<string>(() => todayLocal());
   const [description, setDescription] = useState('');
   const [direction, setDirection] = useState<'in' | 'out'>('in');
   const [amount, setAmount] = useState<string | null>(null);
@@ -101,7 +98,7 @@ function NewTransactionForm({
   return (
     <DialogContent
       title="New transaction"
-      description="A bank line entered by hand — a deposit or fee the bank shows before its file arrives. It joins the list to match, and dedupes against a later import."
+      description="Add a deposit or fee the bank shows before your statement is available."
       footer={
         <>
           <DialogClose asChild>
@@ -111,9 +108,10 @@ function NewTransactionForm({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={create.isPending || !complete}
+            disabled={!complete}
+            loading={create.isPending}
           >
-            {create.isPending ? 'Adding…' : 'Add transaction'}
+            Add transaction
           </Button>
         </>
       }
@@ -127,17 +125,14 @@ function NewTransactionForm({
           submit();
         }}
       >
-        {create.isError && <ErrorBanner error={create.error} />}
+        {create.isError && <ErrorBanner error={create.error} fieldsHighlighted />}
 
-        <Field
-          error={fieldErrors['postedDate']}
-          hint="The date it posted — a reconciliation counts it under this date."
-        >
+        <Field required error={fieldErrors['postedDate']} hint="The date the bank posted it.">
           <FieldLabel>Date</FieldLabel>
           <DateControl value={postedDate} onChange={setPostedDate} />
         </Field>
 
-        <Field error={fieldErrors['description']}>
+        <Field required error={fieldErrors['description']}>
           <FieldLabel>Description</FieldLabel>
           <TextInput
             value={description}
@@ -149,7 +144,7 @@ function NewTransactionForm({
         </Field>
 
         <div className="flex flex-wrap gap-3">
-          <Field className="w-40">
+          <Field required className="w-40">
             <FieldLabel>Direction</FieldLabel>
             <Select
               value={direction}
@@ -163,7 +158,7 @@ function NewTransactionForm({
             />
           </Field>
 
-          <Field className="min-w-40 flex-1" error={fieldErrors['amount']}>
+          <Field required className="min-w-40 flex-1" error={fieldErrors['amount']}>
             <FieldLabel>Amount</FieldLabel>
             <MoneyInput value={amount} onValueChange={setAmount} />
           </Field>
@@ -209,7 +204,7 @@ function DateControl({
       {...control}
       type="date"
       value={value}
-      className={cx(CONTROL_CLASSES, 'border-border font-mono tabular-nums')}
+      className={cx(CONTROL_CLASSES, 'tabular-nums')}
       onChange={(event) => {
         onChange(event.target.value);
       }}

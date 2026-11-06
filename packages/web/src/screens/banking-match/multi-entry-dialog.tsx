@@ -11,6 +11,7 @@ import {
   formatMoney,
 } from '../../components';
 import type { SelectOption } from '../../components';
+import { formatDate } from '../../lib/dates';
 import {
   blankAllocateDocument,
   blankDiscount,
@@ -62,13 +63,13 @@ import { MatchRefusal } from './refusal';
  */
 
 const METHOD_OPTIONS: readonly SelectOption[] = [
-  { value: 'post_entry', label: 'Code to an account' },
+  { value: 'post_entry', label: 'Categorize to an account' },
   { value: 'allocate_document', label: 'Settle a document' },
   { value: 'discount', label: 'Early-pay discount' },
 ];
 
 const METHOD_LABEL: Readonly<Record<EntryMethod, string>> = {
-  post_entry: 'Code to an account',
+  post_entry: 'Categorize to an account',
   allocate_document: 'Settle a document',
   discount: 'Early-pay discount',
 };
@@ -148,7 +149,7 @@ export function MultiEntryDialog({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-text-muted">
-        {line.postedDate} · {line.description} ·{' '}
+        {formatDate(line.postedDate)} · {line.description} ·{' '}
         <span className="font-mono tabular-nums">{formatMoney(line.amount)}</span>
       </p>
 
@@ -232,7 +233,7 @@ export function MultiEntryDialog({
           disabled={pending}
           onClick={() => addEntry('post_entry')}
         >
-          Add: code to an account
+          Add: categorize to an account
         </Button>
         <Button
           size="sm"
@@ -269,12 +270,13 @@ export function MultiEntryDialog({
         </Button>
         <Button
           variant="primary"
-          disabled={!ready || pending}
+          disabled={!ready}
+          loading={pending}
           onClick={() => {
             onSubmit(toClearRequest(entries, differenceAccountId));
           }}
         >
-          {pending ? 'Clearing…' : 'Clear line'}
+          Match line
         </Button>
       </div>
     </div>
@@ -296,7 +298,7 @@ function PostEntryFields({
 }): ReactElement {
   return (
     <div className="mt-2 flex flex-wrap items-end gap-3">
-      <Field className="w-64">
+      <Field required className="w-64">
         <FieldLabel>Account</FieldLabel>
         <Combobox
           value={entry.accountId}
@@ -310,7 +312,8 @@ function PostEntryFields({
       </Field>
       <Field
         className="w-40"
-        hint={isSole ? 'Defaults to the whole of the line if left blank.' : 'Required.'}
+        required={!isSole}
+        {...(isSole ? { hint: 'Leave blank for the whole line.' } : {})}
       >
         <FieldLabel>Amount</FieldLabel>
         <MoneyInput
@@ -367,7 +370,7 @@ function DocumentPicker({
 
   return (
     <div className="flex flex-wrap items-end gap-3">
-      <Field className="w-56">
+      <Field required className="w-56">
         <FieldLabel>Contact</FieldLabel>
         <Combobox
           value={contactId}
@@ -378,6 +381,7 @@ function DocumentPicker({
         />
       </Field>
       <Field
+        required
         className="w-56"
         hint={
           targetType === 'invoice'
@@ -448,7 +452,8 @@ function AllocateDocumentFields({
       <div className="flex flex-wrap items-end gap-3">
         <Field
           className="w-40"
-          hint={isSole ? 'Defaults to the whole of the line if left blank.' : 'Required.'}
+          required={!isSole}
+          {...(isSole ? { hint: 'Leave blank for the whole line.' } : {})}
         >
           <FieldLabel>Amount</FieldLabel>
           <MoneyInput
@@ -469,7 +474,7 @@ function AllocateDocumentFields({
             <span className="font-mono tabular-nums">
               {formatMoney(suggestion.data.discountAmountMinor)}
             </span>{' '}
-            if settled by {suggestion.data.deadline}.
+            if settled by {formatDate(suggestion.data.deadline)}.
           </span>
           <Button
             size="sm"
@@ -523,7 +528,7 @@ function DiscountFields({
         }}
       />
       <div className="flex flex-wrap items-end gap-3">
-        <Field className="w-64" hint="The discount-given/received account this posts to.">
+        <Field required className="w-64" hint="Where the discount is recorded.">
           <FieldLabel>Discount account</FieldLabel>
           <Combobox
             value={entry.accountId}
@@ -535,7 +540,7 @@ function DiscountFields({
             }}
           />
         </Field>
-        <Field className="w-40" hint="Never the whole of the line.">
+        <Field required className="w-40" hint="Less than the whole line.">
           <FieldLabel>Amount</FieldLabel>
           <MoneyInput
             value={entry.amount}
@@ -589,8 +594,9 @@ function RunningDifference({
 
       {!balanced && (
         <Field
+          required
           className="w-64"
-          hint="A bank charge or a short payment — E4 requires the difference to be posted."
+          hint="A bank charge or short payment. Choose where the difference goes."
         >
           <FieldLabel>Difference account</FieldLabel>
           <Combobox
