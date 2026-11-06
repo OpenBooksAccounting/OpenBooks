@@ -38,6 +38,8 @@ export interface LineRowProps {
   readonly proposals: readonly BankMatchProposal[] | undefined;
   readonly proposalsLoading: boolean;
   readonly focused: boolean;
+  /** The intent (proposal id, 'correct' or 'split') whose clear is in flight, if any. */
+  readonly pendingIntent: string | null;
   readonly accountName: (accountId: string) => string;
   readonly rowRef?: (node: HTMLLIElement | null) => void;
   readonly onFocus: () => void;
@@ -52,6 +54,7 @@ export function LineRow({
   proposals,
   proposalsLoading,
   focused,
+  pendingIntent,
   accountName,
   rowRef,
   onFocus,
@@ -61,6 +64,7 @@ export function LineRow({
   onDefer,
 }: LineRowProps): ReactElement {
   const negative = isNegative(line.amount);
+  const pending = pendingIntent !== null;
 
   return (
     <li
@@ -117,12 +121,13 @@ export function LineRow({
               <Button
                 size="sm"
                 variant={index === 0 ? 'primary' : 'secondary'}
+                disabled={pending}
                 onClick={() => {
                   onAccept(proposal);
                 }}
                 aria-label={`Accept: ${proposalVerb(proposal.kind)} ${proposalTarget(proposal, accountName)}`}
               >
-                Accept
+                {pendingIntent === proposal.id ? 'Matching…' : 'Accept'}
               </Button>
             </li>
           ))}
@@ -134,13 +139,13 @@ export function LineRow({
       )}
 
       <div className="flex gap-2">
-        <Button size="sm" variant="secondary" onClick={onCorrect}>
+        <Button size="sm" variant="secondary" disabled={pending} onClick={onCorrect}>
           Correct
         </Button>
-        <Button size="sm" variant="secondary" onClick={onSplit}>
+        <Button size="sm" variant="secondary" disabled={pending} onClick={onSplit}>
           Multiple entries
         </Button>
-        <Button size="sm" variant="ghost" onClick={onDefer}>
+        <Button size="sm" variant="ghost" disabled={pending} onClick={onDefer}>
           Defer
         </Button>
       </div>

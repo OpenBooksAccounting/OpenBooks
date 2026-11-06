@@ -221,57 +221,82 @@ function ToMatchView({ bankAccountId }: { readonly bankAccountId: string }): Rea
     });
   }, []);
 
-  const accept = useCallback(
-    (line: BankStatementLine, proposal: BankMatchProposal): void => {
-      setActionError(null);
-      // The key is minted here — at the keystroke that is the user's intent — so a React
-      // Query retry of the same accept carries the same key and does not post twice.
-      clear.mutate(
-        {
-          lineId: line.id,
-          body: proposalToClearRequest(proposal),
-          idempotencyKey: newIdempotencyKey(),
-        },
-        { onError: (error) => setActionError({ lineId: line.id, error }) },
-      );
+  // A line's clear is in flight from the keypress until the request settles. The ref is the
+  // guard (it updates synchronously, so two presses inside one render both see it); the state
+  // only mirrors it for rendering. The value is the intent (a proposal id, or 'correct'/'split')
+  // so the pressed button can say "Matching…" while its siblings merely disable.
+  const inFlight = useRef(new Map<string, string>());
+  // One idempotency key per (line, intent) while it is pending, so a retry of the same intent
+  // carries the key the server may already have seen instead of minting a second posting.
+  const intentKeys = useRef(new Map<string, string>());
+  const [pendingIntents, setPendingIntents] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+
+  const runClear = useCallback(
+    async (
+      lineId: string,
+      intent: string,
+      body: ClearRequest,
+      handlers: { readonly onSuccess?: () => void; readonly onError: (error: unknown) => void },
+    ): Promise<void> => {
+      if (inFlight.current.has(lineId)) return;
+      inFlight.current.set(lineId, intent);
+      setPendingIntents(new Map(inFlight.current));
+      const keyId = `${lineId}:${intent}`;
+      const idempotencyKey = intentKeys.current.get(keyId) ?? newIdempotencyKey();
+      intentKeys.current.set(keyId, idempotencyKey);
+      try {
+        await clear.mutateAsync({ lineId, body, idempotencyKey });
+        handlers.onSuccess?.();
+      } catch (error) {
+        handlers.onError(error);
+      } finally {
+        inFlight.current.delete(lineId);
+        intentKeys.current.delete(keyId);
+        setPendingIntents(new Map(inFlight.current));
+      }
     },
     [clear],
+  );
+
+  const accept = useCallback(
+    (line: BankStatementLine, proposal: BankMatchProposal): void => {
+      if (inFlight.current.has(line.id)) return;
+      setActionError(null);
+      void runClear(line.id, proposal.id, proposalToClearRequest(proposal), {
+        onError: (error) => setActionError({ lineId: line.id, error }),
+      });
+    },
+    [runClear],
   );
 
   const submitCorrection = useCallback(
     (accountId: string): void => {
       if (correctFor === null) return;
       const line = correctFor;
+      if (inFlight.current.has(line.id)) return;
       setCorrectError(null);
-      clear.mutate(
-        {
-          lineId: line.id,
-          body: postEntryToAccount(accountId),
-          idempotencyKey: newIdempotencyKey(),
-        },
-        {
-          onSuccess: () => setCorrectFor(null),
-          onError: (error) => setCorrectError(error),
-        },
-      );
+      void runClear(line.id, 'correct', postEntryToAccount(accountId), {
+        onSuccess: () => setCorrectFor(null),
+        onError: (error) => setCorrectError(error),
+      });
     },
-    [clear, correctFor],
+    [runClear, correctFor],
   );
 
   const submitSplit = useCallback(
     (body: ClearRequest): void => {
       if (splitFor === null) return;
       const line = splitFor;
+      if (inFlight.current.has(line.id)) return;
       setSplitError(null);
-      clear.mutate(
-        { lineId: line.id, body, idempotencyKey: newIdempotencyKey() },
-        {
-          onSuccess: () => setSplitFor(null),
-          onError: (error) => setSplitError(error),
-        },
-      );
+      void runClear(line.id, 'split', body, {
+        onSuccess: () => setSplitFor(null),
+        onError: (error) => setSplitError(error),
+      });
     },
-    [clear, splitFor],
+    [runClear, splitFor],
   );
 
   const onKeyDown = useCallback(
@@ -292,6 +317,11 @@ function ToMatchView({ bankAccountId }: { readonly bankAccountId: string }): Rea
           return;
         case 'Enter': {
           if (line === undefined) return;
+          // A held Enter or a double press must not reach a second clear (OB-260).
+          if (inFlight.current.has(line.id)) {
+            event.preventDefault();
+            return;
+          }
           const top = proposalsByLine?.get(line.id)?.[0];
           if (top === undefined) return;
           event.preventDefault();
@@ -300,14 +330,14 @@ function ToMatchView({ bankAccountId }: { readonly bankAccountId: string }): Rea
         }
         case 'c':
         case 'C':
-          if (line === undefined) return;
+          if (line === undefined || inFlight.current.has(line.id)) return;
           event.preventDefault();
           setCorrectError(null);
           setCorrectFor(line);
           return;
         case 'd':
         case 'D':
-          if (line === undefined) return;
+          if (line === undefined || inFlight.current.has(line.id)) return;
           event.preventDefault();
           defer(line.id);
           return;
@@ -378,6 +408,7 @@ function ToMatchView({ bankAccountId }: { readonly bankAccountId: string }): Rea
             proposals={proposalsByLine?.get(line.id)}
             proposalsLoading={proposalsQuery.isPending}
             focused={index === clampedFocus}
+            pendingIntent={pendingIntents.get(line.id) ?? null}
             accountName={accountName}
             rowRef={(node) => {
               if (node === null) rowRefs.current.delete(line.id);
@@ -446,7 +477,7 @@ function ToMatchView({ bankAccountId }: { readonly bankAccountId: string }): Rea
             <CorrectDialog
               line={correctFor}
               accounts={accounts}
-              pending={clear.isPending}
+              pending={correctFor !== null && pendingIntents.has(correctFor.id)}
               error={correctError}
               onSubmit={submitCorrection}
               onClose={() => setCorrectFor(null)}
@@ -469,7 +500,7 @@ function ToMatchView({ bankAccountId }: { readonly bankAccountId: string }): Rea
             <MultiEntryDialog
               line={splitFor}
               accounts={accounts}
-              pending={clear.isPending}
+              pending={splitFor !== null && pendingIntents.has(splitFor.id)}
               error={splitError}
               onSubmit={submitSplit}
               onClose={() => setSplitFor(null)}
@@ -564,6 +595,23 @@ function MatchedView({ bankAccountId }: { readonly bankAccountId: string }): Rea
           </li>
         ))}
       </ul>
+
+      {/* Without this the matched list stopped at page one: a line past it could never be
+          reviewed or unmatched (OB-260, audit B-2). */}
+      {linesQuery.hasNextPage && (
+        <div>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={linesQuery.isFetchingNextPage}
+            onClick={() => {
+              void linesQuery.fetchNextPage();
+            }}
+          >
+            Load more lines
+          </Button>
+        </div>
+      )}
 
       <Dialog
         open={undoFor !== null}

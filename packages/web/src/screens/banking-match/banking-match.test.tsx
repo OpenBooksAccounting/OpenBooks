@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -435,6 +435,86 @@ describe('MatchingScreen', () => {
 
     const refusal = await screen.findByRole('alert');
     expect(refusal).toHaveTextContent('closed accounting period');
+  });
+});
+
+/**
+ * OB-260 (audit B-2, B-3). A clear posts a journal, so a second press while the first is
+ * unsettled must send nothing; and the matched list must be able to page past its first page.
+ */
+describe('MatchingScreen — in-flight clears and matched paging', () => {
+  it('sends exactly one clear when Enter is pressed twice while the first is pending', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubUncleared();
+    stubProposals();
+    // Park the first request: it resolves only when the test says so, so the second Enter
+    // provably happens while the first is still unsettled.
+    let release: (response: Response) => void = () => undefined;
+    stub(
+      'POST',
+      `/v1/statement-lines/${LINE_POST}/clearing`,
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    renderScreen();
+    await pickBankAccount(user);
+    await screen.findByText('matched a rule');
+
+    screen.getByRole('list', { name: 'Uncleared statement lines' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(requestsTo('POST', `/v1/statement-lines/${LINE_POST}/clearing`)).toHaveLength(1);
+    });
+
+    // Still pending: the pressed button says so and its row's buttons are disabled.
+    const group = screen.getByRole('group', { name: /MONTHLY ACCOUNT FEE/ });
+    expect(within(group).getByRole('button', { name: /^Accept:/ })).toHaveTextContent('Matching…');
+    expect(within(group).getByRole('button', { name: /^Accept:/ })).toBeDisabled();
+    expect(within(group).getByRole('button', { name: 'Correct' })).toBeDisabled();
+
+    await user.keyboard('{Enter}');
+    await user.click(within(group).getByRole('button', { name: /^Accept:/ }));
+    expect(requestsTo('POST', `/v1/statement-lines/${LINE_POST}/clearing`)).toHaveLength(1);
+
+    release(json(201, clearing(LINE_POST, 'post_entry')));
+    await waitFor(() => {
+      expect(within(group).getByRole('button', { name: /^Accept:/ })).toBeEnabled();
+    });
+  });
+
+  it('lists matched lines past the first page behind Load more', async () => {
+    const user = userEvent.setup();
+    stubDirectories();
+    stubProposals();
+    const cleared = (id: string, description: string): BankStatementLine =>
+      line({
+        id,
+        description,
+        clearing: clearing(id, 'post_entry') as NonNullable<BankStatementLine['clearing']>,
+      });
+    stub('GET', '/v1/statement-lines', (_request, url) => {
+      if (url.searchParams.get('cleared') !== 'true')
+        return json(200, { items: [], nextCursor: null });
+      return url.searchParams.get('cursor') === 'page2'
+        ? json(200, { items: [cleared(LINE_ALLOCATE, 'SECOND PAGE LINE')], nextCursor: null })
+        : json(200, { items: [cleared(LINE_POST, 'FIRST PAGE LINE')], nextCursor: 'page2' });
+    });
+
+    renderScreen();
+    await pickBankAccount(user);
+    await user.click(await screen.findByRole('tab', { name: 'Matched' }));
+
+    expect(await screen.findByText('FIRST PAGE LINE')).toBeInTheDocument();
+    expect(screen.queryByText('SECOND PAGE LINE')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Load more lines' }));
+    expect(await screen.findByText('SECOND PAGE LINE')).toBeInTheDocument();
+    expect(screen.getByText('FIRST PAGE LINE')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more lines' })).toBeNull();
   });
 });
 
