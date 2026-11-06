@@ -404,6 +404,69 @@ describe('SalesScreen', () => {
   });
 
   /**
+   * OB-257. A row with a description and price but no account is left out of the PATCH
+   * (`completeLines`), and the editor used to adopt the response verbatim, erasing the row
+   * while the banner said "All changes saved".
+   */
+  it('keeps an account-less line on screen after Save draft and does not claim all saved', async () => {
+    const user = userEvent.setup();
+    const draft = invoice();
+
+    stubReferenceData();
+    stub('GET', '/v1/invoices', () => json(200, { items: [summaryOf(draft)], nextCursor: null }));
+    stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
+    stub('PATCH', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
+
+    await openTheInvoice(user);
+
+    await screen.findByLabelText('Notes / Terms');
+    await user.click(screen.getByRole('button', { name: 'Add another line' }));
+    await user.type(screen.getByLabelText('Unit price, line 2'), '50');
+    await user.type(screen.getByLabelText('Description, line 2'), 'Travel');
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+
+    await waitFor(() => {
+      expect(requestsTo('PATCH', `/v1/invoices/${INVOICE_ID}`)).toHaveLength(1);
+    });
+    const body = (await bodyOf(
+      requestsTo('PATCH', `/v1/invoices/${INVOICE_ID}`)[0] as Request,
+    )) as {
+      lines: unknown[];
+    };
+    expect(body.lines).toHaveLength(1);
+
+    expect(await screen.findByText(/Saved\. 1 line isn't saved yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/All changes saved/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Description, line 2')).toHaveValue('Travel');
+    expect(screen.getByLabelText('Unit price, line 2')).toHaveValue('50.00');
+    expect(screen.getByLabelText('Description, line 1')).toHaveValue('Consulting');
+  });
+
+  it('refuses to approve while a line is unfinished, so the line cannot be posted away', async () => {
+    const user = userEvent.setup();
+    const draft = invoice();
+
+    stubReferenceData();
+    stub('GET', '/v1/invoices', () => json(200, { items: [summaryOf(draft)], nextCursor: null }));
+    stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
+    stub('PATCH', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
+
+    await openTheInvoice(user);
+
+    await screen.findByLabelText('Notes / Terms');
+    await user.click(screen.getByRole('button', { name: 'Add another line' }));
+    await user.type(screen.getByLabelText('Description, line 2'), 'Travel');
+    await user.click(screen.getAllByRole('button', { name: /^Approve/ })[0] as HTMLElement);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('1 line is not finished');
+    const approve = within(dialog).getByRole('button', { name: 'Approve' });
+    expect(approve).toBeDisabled();
+    await user.click(approve);
+    expect(requestsTo('POST', `/v1/invoices/${INVOICE_ID}/approve`)).toHaveLength(0);
+  });
+
+  /**
    * The refusal that must not read as a dead end. The server's own message names the
    * count; the screen adds the reason and puts the un-apply control next to it, because
    * "remove the allocation first" is only actionable if the allocations are on screen.

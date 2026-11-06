@@ -21,7 +21,13 @@ import { ContactFormDialog } from '../contacts/contact-form';
 import { CatalogItemDialog } from '../settings/catalog-item-dialog';
 import { useCatalogItemChoices } from '../settings/catalog-queries';
 import { DocumentHeader } from './document-header';
-import { blankLine, patchFromState, stateFromDocument } from './document-state';
+import {
+  blankLine,
+  patchFromState,
+  stateAfterSave,
+  stateFromDocument,
+  unsavedLineCount,
+} from './document-state';
 import type { EditorLine, EditorState } from './document-state';
 import { APPROVE_DOCUMENT, idempotencyKeyFor, releaseIdempotencyKey } from './intent-keys';
 import { LineCard, LineRow, NO_TAX_RATE, applyCatalogItem } from './line-row';
@@ -197,6 +203,7 @@ export function DocumentEditor({
       documentApi.discard(document.id, variables.idempotencyKey),
   });
 
+  const unsavedLines = unsavedLineCount(state);
   const busy = save.isPending || approve.isPending || discard.isPending;
 
   const presented = failure === null ? null : presentApiError(failure);
@@ -249,8 +256,9 @@ export function DocumentEditor({
     });
     // Re-read from the response rather than keeping the local copy. This is where the
     // repricing arrives: the server settles what each line's net, tax and gross are, and
-    // the new lines carry the ids this table keys on.
-    setState(stateFromDocument(result));
+    // the new lines carry the ids this table keys on. Rows the request omitted for being
+    // incomplete are carried over rather than erased (OB-257).
+    setState(stateAfterSave(result, state));
     setSaved(result);
     setDirty(false);
     queryClient.setQueryData(salesKeys.document(kind, document.id), result);
@@ -268,6 +276,11 @@ export function DocumentEditor({
   }
 
   async function handleApprove(): Promise<void> {
+    // An incomplete row is never sent (`completeLines`), so approving now would post the
+    // server's copy without it — and an approved document can no longer be edited (D-38).
+    // That is the W-1 data loss again by another door; the dialog already disables the
+    // button, and this guards any other caller.
+    if (unsavedLines > 0) return;
     setFailure(null);
     setConfirming(null);
     try {
@@ -364,8 +377,12 @@ export function DocumentEditor({
       />
 
       <p className="text-sm text-text-muted">
-        {dirty ? 'Unsaved changes' : 'All changes saved'} —{' '}
-        {lifecycleSummary('draft', kind, words.outstandingLabel)}
+        {dirty
+          ? 'Unsaved changes'
+          : unsavedLines > 0
+            ? `Saved. ${String(unsavedLines)} ${unsavedLines === 1 ? "line isn't" : "lines aren't"} saved yet: add a description, price and account.`
+            : 'All changes saved'}{' '}
+        — {lifecycleSummary('draft', kind, words.outstandingLabel)}
       </p>
 
       {presented !== null && (
@@ -727,6 +744,7 @@ export function DocumentEditor({
               <Button onClick={() => setConfirming(null)}>Keep editing</Button>
               <Button
                 variant="primary"
+                disabled={unsavedLines > 0}
                 onClick={() => {
                   void handleApprove();
                 }}
@@ -736,6 +754,13 @@ export function DocumentEditor({
             </>
           }
         >
+          {unsavedLines > 0 && (
+            <p role="alert" className="text-sm text-danger-text">
+              {unsavedLines === 1 ? '1 line is' : `${String(unsavedLines)} lines are`} not finished.
+              Give {unsavedLines === 1 ? 'it' : 'each'} a description, price and account, or remove{' '}
+              {unsavedLines === 1 ? 'it' : 'them'}, before approving.
+            </p>
+          )}
           <p className="text-sm text-text-muted">
             After this it can no longer be edited or discarded. The corrections available are a{' '}
             {kind === 'invoice' ? 'credit note or a void' : 'void'} — both of which leave this

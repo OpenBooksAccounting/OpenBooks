@@ -174,6 +174,55 @@ export function incompleteLineCount(state: EditorState): number {
   return state.lines.filter((line) => toRequestLine(line) === null).length;
 }
 
+/** A row the user has put something into, as opposed to the blank row a fresh form opens with. */
+function isStarted(line: EditorLine): boolean {
+  return (
+    line.description.trim() !== '' ||
+    line.unitAmount !== null ||
+    line.accountId !== null ||
+    line.taxRateId !== null
+  );
+}
+
+/**
+ * Rows the user has typed into that the request omitted, so the server does not hold them.
+ * What the saved-state banner counts: a blank row is not unsaved work, but a described and
+ * priced row with no account is, and calling the form "All changes saved" over it is a lie
+ * the user finds out about when the invoice is approved without that line (OB-257).
+ */
+export function unsavedLineCount(state: EditorState): number {
+  return state.lines.filter((line) => toRequestLine(line) === null && isStarted(line)).length;
+}
+
+/**
+ * The state after a save: the server's lines (ids, settled amounts) with the started-but-
+ * incomplete local rows put back where they were.
+ *
+ * `completeLines` omits those rows from the PATCH, so the response has no counterpart for
+ * them, and adopting it verbatim (`stateFromDocument`) erased what the user had typed. Complete
+ * local rows are matched to the response's lines by order — the server returns the lines in
+ * the order they were sent — and incomplete rows keep their slot between them. Blank rows are
+ * not kept; they were never work.
+ */
+export function stateAfterSave(document: SalesDocument, local: EditorState): EditorState {
+  const fromServer = stateFromDocument(document);
+  const serverLines = document.lines.length === 0 ? [] : [...fromServer.lines];
+  const merged: EditorLine[] = [];
+
+  for (const line of local.lines) {
+    if (toRequestLine(line) !== null) {
+      const next = serverLines.shift();
+      if (next !== undefined) merged.push(next);
+    } else if (isStarted(line)) {
+      merged.push(line);
+    }
+  }
+  merged.push(...serverLines);
+  if (merged.length === 0) merged.push(blankLine());
+
+  return { ...fromServer, lines: merged };
+}
+
 /**
  * The whole document, every time — `lines` replaces the entire set.
  *
