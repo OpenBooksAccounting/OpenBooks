@@ -4228,6 +4228,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/statement-lines/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the statement lines still to match
+         * @description The unmatched (uncleared) line count, overall and per bank account — what the list with `cleared=false` would return if it carried a total. Takes `banking.read`.
+         */
+        get: operations["statementLinesSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/statement-lines/{lineId}": {
         parameters: {
             query?: never;
@@ -6433,6 +6453,28 @@ export interface components {
             items: components["schemas"]["BankStatementLineInput"][];
             /** @description The cursor for the next page, or `null` when this is the last one. Presence is the only signal that more exists — a full page does not imply another, and a short page never means a truncated answer. */
             nextCursor: components["schemas"]["PageCursorInput"] | null;
+        };
+        /** @description Counts of statement lines still waiting to be matched. */
+        BankStatementLinesSummary: {
+            /** @description The same count per bank account; accounts with none are omitted. */
+            byBankAccount: {
+                /** Format: uuid */
+                bankAccountId: string;
+                unmatchedCount: number;
+            }[];
+            /** @description Statement lines with no clearing, across every bank account. */
+            unmatchedCount: number;
+        };
+        /** @description Counts of statement lines still waiting to be matched. */
+        BankStatementLinesSummaryInput: {
+            /** @description The same count per bank account; accounts with none are omitted. */
+            byBankAccount: {
+                /** Format: uuid */
+                bankAccountId: string;
+                unmatchedCount: number;
+            }[];
+            /** @description Statement lines with no clearing, across every bank account. */
+            unmatchedCount: number;
         };
         /** @description A bill from a vendor, with its lines. `reference` is the vendor’s own invoice number (D-36) and a duplicate is refused at approval. `status` and `settlement` are computed on read (D-34, D-38). */
         Bill: {
@@ -24304,6 +24346,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankStatementLine"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    statementLinesSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementLinesSummary"];
                 };
             };
             /** @description Default Response */

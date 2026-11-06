@@ -152,4 +152,5 @@ export {
   createManualStatementLine,
   getStatementLine,
   listStatementLines,
+  statementLinesSummary,
 } from './statement-lines/service';

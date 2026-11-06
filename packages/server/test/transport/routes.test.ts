@@ -293,6 +293,7 @@ describe('the /v1 route table', () => {
         'previewQuickBooksImport',
         'importQuickBooks',
         'listStatementLines',
+        'statementLinesSummary',
         'getStatementLine',
         'createManualStatementLine',
         'proposeBankMatches',

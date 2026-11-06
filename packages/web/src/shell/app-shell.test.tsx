@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeProvider } from '../theme/theme';
 import { AppShell } from './app-shell';
@@ -40,17 +40,21 @@ const NAV: readonly NavSection[] = [
   },
 ];
 
-function renderShell(): void {
+function renderShell(nav: readonly NavSection[] = NAV, path = '/'): void {
   render(
     <ThemeProvider>
-      <MemoryRouter>
-        <AppShell nav={NAV}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppShell nav={nav}>
           <p>content</p>
         </AppShell>
       </MemoryRouter>
     </ThemeProvider>,
   );
 }
+
+beforeEach(() => {
+  localStorage.clear();
+});
 
 describe('AppShell nav drawer', () => {
   it('opens the drawer from the hamburger and closes it when a link is followed', async () => {
@@ -94,5 +98,82 @@ describe('AppShell nav drawer', () => {
     );
     expect(screen.queryByRole('button', { name: 'Open navigation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  });
+});
+
+describe('AppShell collapsible sections (D-UX-8)', () => {
+  const GROUPED: readonly NavSection[] = [
+    { label: 'Home', to: '/home', items: [] },
+    { label: 'Sales', items: [{ to: '/sales', label: 'Invoices' }] },
+    {
+      label: 'Settings',
+      items: [{ to: '/settings', label: 'Company settings' }],
+      groups: [{ label: 'Integrations', items: [{ to: '/api-keys', label: 'API keys' }] }],
+    },
+  ];
+
+  it('renders a standalone destination as a link and a section title as a toggle, not a link', () => {
+    renderShell(GROUPED);
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/home');
+    expect(screen.queryByRole('link', { name: 'Sales' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sales' })).toHaveAttribute('aria-expanded', 'true');
+    // A named subgroup renders its heading and its items.
+    expect(screen.getByText('Integrations')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'API keys' })).toBeInTheDocument();
+  });
+
+  it('collapses and re-expands a section, and remembers it', async () => {
+    const user = userEvent.setup();
+    renderShell(GROUPED);
+
+    await user.click(screen.getByRole('button', { name: 'Sales' }));
+    expect(screen.getByRole('button', { name: 'Sales' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Invoices' })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('openbooks.nav.collapsed') ?? '[]')).toEqual(['Sales']);
+
+    await user.click(screen.getByRole('button', { name: 'Sales' }));
+    expect(screen.getByRole('link', { name: 'Invoices' })).toBeInTheDocument();
+  });
+
+  it('starts collapsed from storage, but opens the section holding the current page', () => {
+    localStorage.setItem('openbooks.nav.collapsed', JSON.stringify(['Sales', 'Settings']));
+    renderShell(GROUPED, '/sales');
+
+    expect(screen.getByRole('button', { name: 'Sales' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: 'Invoices' })).toHaveAttribute('aria-current', 'page');
+    // An unrelated collapsed section stays collapsed.
+    expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('survives storage that throws', async () => {
+    const user = userEvent.setup();
+    const blocked = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    try {
+      renderShell(GROUPED);
+      await user.click(screen.getByRole('button', { name: 'Sales' }));
+      expect(screen.getByRole('button', { name: 'Sales' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
+  it('shares collapse state between the sidebar and the drawer', async () => {
+    const user = userEvent.setup();
+    renderShell(GROUPED);
+    await user.click(screen.getByRole('button', { name: 'Sales' }));
+    await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'OpenBooks' });
+    expect(within(drawer).getByRole('button', { name: 'Sales' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
   });
 });

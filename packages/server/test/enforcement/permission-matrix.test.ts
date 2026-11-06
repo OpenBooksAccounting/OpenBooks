@@ -199,6 +199,7 @@ import {
   listBankStatementImports,
   listReconciliationSessions,
   listStatementLines,
+  statementLinesSummary,
   previewImportWithParsers,
   proposeMatchesWithRules,
   reactivateBankAccount,
@@ -2593,6 +2594,12 @@ const OPERATIONS: readonly Operation[] = [
     operationId: 'listStatementLines',
     permission: 'banking.read',
     call: (s) => listStatementLines({}, s.ctx),
+  },
+  {
+    name: 'statementLinesSummary',
+    operationId: 'statementLinesSummary',
+    permission: 'banking.read',
+    call: (s) => statementLinesSummary(s.ctx),
   },
   {
     name: 'getStatementLine',

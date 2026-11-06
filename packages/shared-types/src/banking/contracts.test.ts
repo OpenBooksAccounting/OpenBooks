@@ -302,6 +302,10 @@ const SAMPLES: Readonly<Record<string, unknown>> = {
   },
   bankStatementLinePageSchema: page(LINE),
   listBankStatementLinesQuerySchema: { bankAccountId: UUID(5), cleared: false },
+  bankStatementLinesSummarySchema: {
+    unmatchedCount: 3,
+    byBankAccount: [{ bankAccountId: UUID(5), unmatchedCount: 3 }],
+  },
 
   bankRuleMatchModeSchema: 'contains',
   bankRuleConditionSchema: RULE_CONDITION,
@@ -390,6 +394,7 @@ describe('what M4 publishes as an OpenAPI component', () => {
         'BankStatementImportPreview',
         'BankStatementLineDraft',
         'BankStatementLine',
+        'BankStatementLinesSummary',
         'BankStatementLinePage',
         'BankRuleCondition',
         'BankRuleOutcome',

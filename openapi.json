@@ -6437,6 +6437,88 @@
         ],
         "type": "object"
       },
+      "BankStatementLinesSummary": {
+        "additionalProperties": false,
+        "description": "Counts of statement lines still waiting to be matched.",
+        "properties": {
+          "byBankAccount": {
+            "description": "The same count per bank account; accounts with none are omitted.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bankAccountId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "unmatchedCount": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bankAccountId",
+                "unmatchedCount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unmatchedCount": {
+            "description": "Statement lines with no clearing, across every bank account.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unmatchedCount",
+          "byBankAccount"
+        ],
+        "type": "object"
+      },
+      "BankStatementLinesSummaryInput": {
+        "additionalProperties": false,
+        "description": "Counts of statement lines still waiting to be matched.",
+        "properties": {
+          "byBankAccount": {
+            "description": "The same count per bank account; accounts with none are omitted.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bankAccountId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "unmatchedCount": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bankAccountId",
+                "unmatchedCount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unmatchedCount": {
+            "description": "Statement lines with no clearing, across every bank account.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unmatchedCount",
+          "byBankAccount"
+        ],
+        "type": "object"
+      },
       "Bill": {
         "additionalProperties": false,
         "description": "A bill from a vendor, with its lines. `reference` is the vendor’s own invoice number (D-36) and a duplicate is refused at approval. `status` and `settlement` are computed on read (D-34, D-38).",
@@ -53070,6 +53152,38 @@
           }
         },
         "summary": "Enter a statement line by hand",
+        "tags": [
+          "statement-lines"
+        ]
+      }
+    },
+    "/v1/statement-lines/summary": {
+      "get": {
+        "description": "The unmatched (uncleared) line count, overall and per bank account — what the list with `cleared=false` would return if it carried a total. Takes `banking.read`.",
+        "operationId": "statementLinesSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementLinesSummary"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Count the statement lines still to match",
         "tags": [
           "statement-lines"
         ]

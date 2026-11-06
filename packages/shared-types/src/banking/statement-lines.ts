@@ -287,3 +287,30 @@ export const bankStatementLinePageSchema = pageSchema(bankStatementLineSchema, {
 });
 
 export type BankStatementLinePage = z.infer<typeof bankStatementLinePageSchema>;
+
+/**
+ * How many statement lines still have nothing against them, overall and per bank account
+ * (OB-268, D-UX-9). The list endpoint is cursor-paged with no total, so Home's "lines to
+ * match" card could only say "N+" from it; this is the server counting once, over every line.
+ * Accounts with no unmatched line are omitted rather than listed as zero.
+ */
+export const bankStatementLinesSummarySchema = z
+  .strictObject({
+    unmatchedCount: z.int().nonnegative().meta({
+      description: 'Statement lines with no clearing, across every bank account.',
+    }),
+    byBankAccount: z
+      .array(
+        z.strictObject({
+          bankAccountId: z.uuid(),
+          unmatchedCount: z.int().nonnegative(),
+        }),
+      )
+      .meta({ description: 'The same count per bank account; accounts with none are omitted.' }),
+  })
+  .meta({
+    id: 'BankStatementLinesSummary',
+    description: 'Counts of statement lines still waiting to be matched.',
+  });
+
+export type BankStatementLinesSummary = z.infer<typeof bankStatementLinesSummarySchema>;

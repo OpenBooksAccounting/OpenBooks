@@ -88,7 +88,13 @@ function signedInAs(caller: CallerIdentity): void {
 
 /** Renders the path the guard settled on, so a redirect is asserted rather than inferred. */
 function LocationProbe(): ReactElement {
-  return <p data-testid="path">{useLocation().pathname}</p>;
+  const location = useLocation();
+  return (
+    <>
+      <p data-testid="path">{location.pathname}</p>
+      <p data-testid="search">{location.search}</p>
+    </>
+  );
 }
 
 function renderAt(path: string, queryClient: QueryClient = createQueryClient()): void {
@@ -135,16 +141,16 @@ describe('the route guard', () => {
     signedInAs(identity({ permissions: ['accounts.read'] }));
     renderAt('/auth');
 
-    expect(await screen.findByRole('link', { name: 'Accounts' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Chart of accounts' })).toBeInTheDocument();
     // Two hops, both `replace`: `/auth` is not a route for this caller, so the catch-all
     // sends them to `/`, which is where the landing choice is made.
     await waitFor(() => {
-      expect(screen.getByTestId('path').textContent).toBe('/accounts');
+      expect(screen.getByTestId('path').textContent).toBe('/home');
     });
     expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
   });
 
-  it('lands on the first destination the caller can use', async () => {
+  it('lands on Home, whatever the caller can otherwise reach', async () => {
     signedInAs(identity({ permissions: ['reports.read'] }));
     renderAt('/');
 
@@ -161,15 +167,26 @@ describe('the route guard', () => {
      * and has no second settlement to wait for.
      */
     await waitFor(() => {
-      expect(screen.getByTestId('path').textContent).toBe('/reports');
+      expect(screen.getByTestId('path').textContent).toBe('/home');
     });
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
+  });
+
+  it('sends Customers and Vendors to Contacts with the role preset', async () => {
+    signedInAs(identity({ permissions: ['contacts.read'] }));
+    renderAt('/customers');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('path').textContent).toBe('/contacts');
+    });
+    expect(screen.getByTestId('search').textContent).toBe('?role=customer');
   });
 
   it('hides what the caller may not do without making the route refuse them (D-25)', async () => {
     signedInAs(identity({ permissions: ['accounts.read'] }));
     renderAt('/reports');
 
-    expect(await screen.findByRole('link', { name: 'Accounts' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Chart of accounts' })).toBeInTheDocument();
     // Hidden in the navigation…
     expect(screen.queryByRole('link', { name: 'Reports' })).not.toBeInTheDocument();
     // …and still reachable, which is what keeps the service the only gate. The screen

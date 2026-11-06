@@ -1,4 +1,8 @@
-import type { BankStatementLine, BankStatementLinePage } from '@openbooks/shared-types';
+import type {
+  BankStatementLine,
+  BankStatementLinePage,
+  BankStatementLinesSummary,
+} from '@openbooks/shared-types';
 import {
   createManualStatementLineRequestSchema,
   listBankStatementLinesQuerySchema,
@@ -7,7 +11,7 @@ import type { ListBankStatementLinesQuery } from '@openbooks/shared-types';
 
 import type { RequestContext } from '../../../context';
 import { getContext } from '../../../context';
-import { newUuidBuffer, resolvePageLimit, tryUuidToBuffer } from '../../../db';
+import { bufferToUuid, newUuidBuffer, resolvePageLimit, tryUuidToBuffer } from '../../../db';
 import { InternalError, assertFound, parseInput } from '../../../errors';
 import { requirePermission } from '../../permissions';
 
@@ -30,6 +34,7 @@ import {
   selectClearingsForLines,
   selectStatementLineById,
   selectStatementLinesPage,
+  selectUnmatchedCountsByAccount,
   toBankLineClearing,
   toStatementLine,
 } from './repository';
@@ -185,4 +190,22 @@ export async function createManualStatementLine(
   }
 
   throw new InternalError('Could not assign an occurrence index for the statement line.');
+}
+
+/**
+ * How many lines still wait to be matched (OB-268, D-UX-9) — the count behind Home's "lines
+ * to match" card. `banking.read`, the permission the list it summarises takes.
+ */
+export async function statementLinesSummary(
+  ctx: RequestContext = getContext('statementLinesSummary()'),
+): Promise<BankStatementLinesSummary> {
+  await requirePermission(ctx, 'banking.read');
+  const rows = await selectUnmatchedCountsByAccount(orgScope(ctx));
+  return {
+    unmatchedCount: rows.reduce((sum, row) => sum + row.count, 0),
+    byBankAccount: rows.map((row) => ({
+      bankAccountId: bufferToUuid(row.bankAccountId),
+      unmatchedCount: row.count,
+    })),
+  };
 }

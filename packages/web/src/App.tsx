@@ -32,6 +32,7 @@ import { PublicInvoiceScreen } from './screens/public-invoice';
 import { PurchaseOrdersScreen } from './screens/purchase-orders';
 import { PurchasesScreen } from './screens/purchases';
 import { QuickBooksImportScreen } from './screens/quickbooks-import';
+import { HomeScreen } from './screens/home';
 import { FixedAssetsScreen } from './screens/fixed-assets';
 import { InventoryItemDetail } from './screens/inventory/item-detail';
 import { InventoryScreen } from './screens/inventory/inventory';
@@ -200,13 +201,18 @@ function SignedInRoutes({ identity }: { readonly identity: CallerIdentity }): Re
   const nav = visibleNavSections(permissionSet(identity));
 
   return (
-    <AppShell nav={nav} orgIndicator={<OrgControls identity={identity} />}>
+    <AppShell nav={nav} orgIndicator={<OrgControls identity={identity} />} themeToggle={false}>
       <Routes>
-        <Route path="/" element={<Navigate to={landingPath(nav)} replace />} />
+        <Route path="/" element={<Navigate to={landingPath()} replace />} />
+        <Route path="/home" element={<HomeScreen identity={identity} />} />
         <Route path="/accounts" element={<AccountsScreen />} />
         <Route path="/journal-entry" element={<JournalEntryScreen />} />
         <Route path="/journals/*" element={<JournalsScreen />} />
         <Route path="/contacts" element={<ContactsScreen />} />
+        {/* Role-preset entries for the sidebar's Customers and Vendors (D-UX-8). Redirects, not
+            second mounts, so there is one Contacts screen and one URL that names its state. */}
+        <Route path="/customers" element={<Navigate to="/contacts?role=customer" replace />} />
+        <Route path="/vendors" element={<Navigate to="/contacts?role=vendor" replace />} />
         <Route path="/sales/*" element={<SalesScreen />} />
         <Route path="/estimates/*" element={<EstimatesScreen />} />
         <Route path="/recurring-invoices" element={<RecurringInvoicesScreen />} />

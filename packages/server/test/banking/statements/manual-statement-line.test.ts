@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createManualStatementLine, listStatementLines } from '../../../src/modules/banking';
+import {
+  createManualStatementLine,
+  listStatementLines,
+  statementLinesSummary,
+} from '../../../src/modules/banking';
 import { computeFingerprint } from '../../../src/modules/banking/statements/fingerprint';
 import type { Scene } from '../support';
 import { linesOf, sceneIn, useServiceDatabase, withContext } from '../support';
@@ -84,5 +88,24 @@ describe('a statement line entered by hand', () => {
     await expect(
       create({ postedDate: '2026-02-13', amount: '0', description: 'Nothing' }),
     ).rejects.toThrow();
+  });
+});
+
+describe('the unmatched-line summary', () => {
+  it('counts uncleared lines overall and per bank account, agreeing with the list', async () => {
+    await create({ postedDate: '2026-02-14', amount: '-100', description: 'One' });
+    await create({ postedDate: '2026-02-14', amount: '-200', description: 'Two' });
+
+    const summary = await withContext(scene.ctx, () => statementLinesSummary(scene.ctx));
+    const listed = await withContext(scene.ctx, () =>
+      listStatementLines({ cleared: false, limit: 100 }, scene.ctx),
+    );
+
+    expect(summary.unmatchedCount).toBe(listed.items.length);
+    expect(summary.unmatchedCount).toBeGreaterThanOrEqual(2);
+    expect(summary.byBankAccount).toContainEqual({
+      bankAccountId: scene.bankAccountUuid,
+      unmatchedCount: summary.unmatchedCount,
+    });
   });
 });

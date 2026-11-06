@@ -4,13 +4,13 @@ import { useState } from 'react';
 import { newIdempotencyKey, presentApiError } from '../api';
 import { CreateOrgForm } from '../auth/create-org';
 import type { CallerIdentity } from '../auth/identity';
-import { SignOutButton } from '../auth/sign-out';
 import { useSwitchActiveOrg } from '../auth/switch-org';
-import { Button, Dialog, DialogContent, DialogTrigger, FieldError, Select } from '../components';
+import { Dialog, DialogContent, FieldError, Select } from '../components';
+import { AccountMenu } from './account-menu';
 
 /**
- * The header cluster: which organization is open, how to change it, how to add one, and how
- * to leave.
+ * The header cluster: which organization is open and how to change it, plus the account menu
+ * (who is signed in, theme, adding an organization, signing out).
  *
  * It fills the shell's `orgIndicator` slot, which is where session-scoped controls belong —
  * `AppShell` takes it as a slot rather than rendering it so that the shell needs no session
@@ -58,19 +58,17 @@ export function OrgControls({ identity }: OrgControlsProps): ReactElement {
         />
       </div>
 
+      {/* "New organization" lives in the account menu (it is about the person, not the open
+          books) and opens this dialog, so it is reachable at every width — the old header
+          button had to hide below `sm`. */}
+      <AccountMenu
+        identity={identity}
+        onNewOrganization={() => {
+          setCreating(true);
+        }}
+      />
+
       <Dialog open={creating} onOpenChange={setCreating}>
-        {/* Hidden below `sm` via a wrapper, not `hidden` on the button: `Button` hard-codes
-            `inline-flex`, which wins the source-order tie against `hidden`, so the button
-            cannot hide itself. The header cannot hold the switcher, this, and sign-out at
-            phone width without overflowing (a payment sheet inherits that width); creating an
-            org is rare and stays one breakpoint up. */}
-        <span className="hidden sm:inline-flex">
-          <DialogTrigger asChild>
-            <Button size="sm" variant="ghost">
-              New organization
-            </Button>
-          </DialogTrigger>
-        </span>
         <DialogContent
           title="Create an organization"
           description="A separate set of books, with you as its Owner."
@@ -89,8 +87,6 @@ export function OrgControls({ identity }: OrgControlsProps): ReactElement {
           />
         </DialogContent>
       </Dialog>
-
-      <SignOutButton />
     </div>
   );
 }

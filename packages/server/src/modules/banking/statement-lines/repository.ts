@@ -236,3 +236,25 @@ export function toStatementLine(
     createdAt: row.created_at.toISOString(),
   };
 }
+
+/**
+ * Uncleared lines per bank account — the same left-join-and-NULL-test the page filter uses,
+ * grouped, so the count and the list's `cleared=false` can never disagree.
+ */
+export async function selectUnmatchedCountsByAccount(
+  db: TenantDatabase,
+): Promise<readonly { readonly bankAccountId: Buffer; readonly count: number }[]> {
+  const rows = await db
+    .selectFrom('bank_statement_lines')
+    .leftJoin('bank_line_clearings', (join) =>
+      join.onRef('bank_line_clearings.statement_line_id', '=', 'bank_statement_lines.id'),
+    )
+    .where('bank_line_clearings.id', 'is', null)
+    .select((eb) => [
+      'bank_statement_lines.bank_account_id as bankAccountId',
+      eb.fn.countAll().as('count'),
+    ])
+    .groupBy('bank_statement_lines.bank_account_id')
+    .execute();
+  return rows.map((row) => ({ bankAccountId: row.bankAccountId, count: Number(row.count) }));
+}

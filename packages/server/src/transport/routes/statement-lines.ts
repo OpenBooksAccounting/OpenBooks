@@ -5,6 +5,7 @@ import {
   bankMatchProposalsRequestSchema,
   bankStatementLinePageSchema,
   bankStatementLineSchema,
+  bankStatementLinesSummarySchema,
   calendarDateSchema,
   clearBankStatementLineRequestSchema,
   createManualStatementLineRequestSchema,
@@ -16,6 +17,7 @@ import type {
   BankMatchProposalList,
   BankStatementLine,
   BankStatementLinePage,
+  BankStatementLinesSummary,
 } from '@openbooks/shared-types';
 import { z } from 'zod';
 
@@ -27,6 +29,7 @@ import {
   listStatementLines,
   proposeMatchesWithRules,
   removeBankLineClearing,
+  statementLinesSummary,
 } from '../../modules/banking';
 import { withIdempotency } from '../../modules/idempotency';
 import type { App } from '../types';
@@ -129,6 +132,24 @@ export function registerStatementLineRoutes(app: App): void {
         getContext(),
       );
     },
+  );
+
+  // Registered before `/:lineId`; find-my-way matches the static segment first regardless.
+  app.get(
+    '/v1/statement-lines/summary',
+    {
+      onRequest: requireOrgScope,
+      schema: {
+        operationId: 'statementLinesSummary',
+        summary: 'Count the statement lines still to match',
+        description:
+          'The unmatched (uncleared) line count, overall and per bank account — what the list ' +
+          'with `cleared=false` would return if it carried a total. Takes `banking.read`.',
+        tags: [LINE_TAG],
+        response: { 200: bankStatementLinesSummarySchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (): Promise<BankStatementLinesSummary> => statementLinesSummary(getContext()),
   );
 
   app.get(

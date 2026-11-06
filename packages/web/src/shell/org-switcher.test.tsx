@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CallerIdentity } from '../auth/identity';
 import { createQueryClient } from '../query/client';
+import { ThemeProvider } from '../theme/theme';
 import { OrgControls } from './org-switcher';
 import { QueryScopeBoundary } from './query-scope';
 
@@ -76,15 +77,30 @@ function TenantScreen(): ReactElement {
   return <p data-testid="rows">{rows.data ?? 'loading'}</p>;
 }
 
+// The account menu inside `OrgControls` reads the theme, and jsdom has no `matchMedia`.
+window.matchMedia = (media: string): MediaQueryList =>
+  ({
+    media,
+    matches: false,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }) as MediaQueryList;
+
 function Harness({ queryClient }: { readonly queryClient: QueryClient }): ReactElement {
   return (
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <QueryScopeBoundary>
-          <OrgControls identity={IDENTITY} />
-          <TenantScreen />
-        </QueryScopeBoundary>
-      </MemoryRouter>
+      <ThemeProvider>
+        <MemoryRouter>
+          <QueryScopeBoundary>
+            <OrgControls identity={IDENTITY} />
+            <TenantScreen />
+          </QueryScopeBoundary>
+        </MemoryRouter>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }

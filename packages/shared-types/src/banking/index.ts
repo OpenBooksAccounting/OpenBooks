@@ -109,6 +109,7 @@ export {
   bankStatementLineDraftSchema,
   bankStatementLinePageSchema,
   bankStatementLineSchema,
+  bankStatementLinesSummarySchema,
   createManualStatementLineRequestSchema,
   listBankStatementLinesQuerySchema,
 } from './statement-lines';
@@ -117,6 +118,7 @@ export type {
   BankStatementLine,
   BankStatementLineDraft,
   BankStatementLinePage,
+  BankStatementLinesSummary,
   CreateManualStatementLineRequest,
   ListBankStatementLinesQuery,
 } from './statement-lines';
