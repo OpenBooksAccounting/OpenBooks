@@ -144,13 +144,13 @@ function lineControls({
       </Field>
     ),
     quantity: readOnly ? (
-      <span className="font-mono text-base text-text">{line.quantity}</span>
+      <span className="text-base tabular-nums text-text">{line.quantity}</span>
     ) : (
       <Field>
         <TextInput
           aria-label={`Quantity, line ${position}`}
           inputMode="decimal"
-          className="text-right font-mono tabular-nums"
+          className="text-right tabular-nums"
           value={line.quantity}
           disabled={disabled}
           onChange={(event) => {
@@ -218,6 +218,7 @@ function lineControls({
         size="sm"
         variant="ghost"
         aria-label={`Remove line ${position}`}
+        title="Remove line"
         disabled={disabled}
         onClick={onRemove}
       >
@@ -289,7 +290,7 @@ export function LineRow(props: LineRowProps): ReactElement {
 function CardField({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-text-subtle">{label}</span>
+      <span className="text-sm font-medium text-text-muted">{label}</span>
       {children}
     </div>
   );
@@ -308,7 +309,7 @@ export function LineCard(props: LineRowProps): ReactElement {
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-text-subtle">Line {position}</span>
+        <span className="text-sm font-medium text-text-muted">Line {position}</span>
         <div className="flex items-center gap-2">
           {c.details}
           {c.remove}
@@ -326,7 +327,7 @@ export function LineCard(props: LineRowProps): ReactElement {
       <CardField label="Account">{c.account}</CardField>
       <CardField label="Tax rate">{c.taxRate}</CardField>
       <div className="flex items-center justify-between border-t border-border pt-2">
-        <span className="text-xs font-medium text-text-subtle">Line total</span>
+        <span className="text-sm font-medium text-text-muted">Line total</span>
         {c.total}
       </div>
       {expanded && (

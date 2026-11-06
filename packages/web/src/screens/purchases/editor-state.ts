@@ -1,3 +1,4 @@
+import { todayLocal } from '../../lib/dates';
 import type { ApDocument, DocumentInput } from './ap-document';
 import type { DocumentLineRequest, TaxMode } from './queries';
 
@@ -63,23 +64,7 @@ export function blankLine(): EditorLine {
   };
 }
 
-/**
- * Today, from the local calendar rather than from UTC.
- *
- * `toISOString().slice(0, 10)` is the obvious version and it is wrong for a third of every
- * day west of Greenwich: a document entered at 7pm in New York would be dated tomorrow and
- * land in next month's period. Spelled here rather than imported from the journal-entry
- * screen's private state module, for the reason the query keys are local — one screen
- * reaching into another's internals is a coupling neither ticket agreed to.
- */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-export function emptyState(today: string = todayIsoDate()): EditorState {
+export function emptyState(today: string = todayLocal()): EditorState {
   return {
     contactId: null,
     issueDate: today,

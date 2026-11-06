@@ -1,14 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { presentApiError } from '../../api';
 import {
+  ActionMenu,
   Button,
+  CONTROL_CLASSES,
   Combobox,
-  Dialog,
-  DialogContent,
+  ConfirmDialog,
+  DocumentHeader,
   ErrorBanner,
   Field,
   FieldError,
@@ -18,12 +21,20 @@ import {
   Select,
   TextInput,
   formatMoney,
+  useToast,
 } from '../../components';
-import type { ComboboxOption, PillTone, SelectOption } from '../../components';
+import type { ActionMenuItem, ComboboxOption, SelectOption } from '../../components';
 import { useDimensionAxes } from '../../dimensions';
+import { formatDate, todayLocal } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
+import { RecordPaymentDialog } from '../money-in/record-payment-dialog';
 import { AllocateDialog } from './allocate-dialog';
-import { STATUS_LABELS, allocateVendorCredit, documentApi, vocabularyFor } from './ap-document';
+import {
+  allocateVendorCredit,
+  documentApi,
+  statusPresentation,
+  vocabularyFor,
+} from './ap-document';
 import type { ApDocument, DocumentKind } from './ap-document';
 import { MobileDocumentView } from './mobile-document-view';
 import { PaymentHistory } from './payment-history';
@@ -36,7 +47,6 @@ import {
   isUntouched,
   problemsIn,
   stateFromDocument,
-  todayIsoDate,
 } from './editor-state';
 import type { EditorLine, EditorState } from './editor-state';
 import { NO_TAX_RATE, LineCard, LineRow, applyCatalogItem } from './line-row';
@@ -45,7 +55,7 @@ import { CatalogItemDialog } from '../settings/catalog-item-dialog';
 import { useCatalogItemChoices } from '../settings/catalog-queries';
 import { documentIntentKey, releaseDocumentIntentKey, useFingerprintKey } from './intent-keys';
 import { purchasesKeys } from './queries';
-import type { BillSummary, DocumentStatus, ReferenceData } from './queries';
+import type { BillSummary, Contact, DocumentStatus, ReferenceData } from './queries';
 import { ContactFormDialog } from '../contacts/contact-form';
 import { DuplicateVendorReference, isDuplicateVendorReference } from './refusal';
 
@@ -87,6 +97,8 @@ export interface DocumentEditorProps {
   /** `null` while the document has never been saved — a create, not an edit. */
   readonly document: ApDocument | null;
   readonly reference: ReferenceData;
+  /** Employees, so an expense (a bill to an employee) names its payee rather than "this vendor". */
+  readonly employeesById?: ReadonlyMap<string, Contact> | undefined;
   /** This vendor's bills, for the allocation dialog. Empty for a bill editor. */
   readonly vendorBills: readonly BillSummary[];
   readonly onCreated: (documentId: string) => void;
@@ -98,18 +110,7 @@ export interface DocumentEditorProps {
 
 const APPROVE = 'approve';
 
-/** The lifecycle status as a `Pill`. A status a client may not write — shown, never sent. */
-const STATUS_TONE: Readonly<Record<DocumentStatus, PillTone>> = {
-  draft: 'muted',
-  approved: 'neutral',
-  part_paid: 'neutral',
-  paid: 'positive',
-  void: 'muted',
-};
-
-function StatusBadge({ status }: { readonly status: DocumentStatus }): ReactElement {
-  return <Pill tone={STATUS_TONE[status]}>{STATUS_LABELS[status]}</Pill>;
-}
+const sentenceCase = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
 function invalidatePurchases(queryClient: QueryClient): void {
   // Both halves, always: an allocation written from a vendor credit changes what is
@@ -124,6 +125,7 @@ export function DocumentEditor({
   kind,
   document,
   reference,
+  employeesById,
   vendorBills,
   onCreated,
   onDiscarded,
@@ -131,7 +133,10 @@ export function DocumentEditor({
   onFindDuplicate,
 }: DocumentEditorProps): ReactElement {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
   const vocabulary = vocabularyFor(kind);
+  const noun = sentenceCase(vocabulary.singular);
   const client = useMemo(() => documentApi(kind), [kind]);
   const saveKeyFor = useFingerprintKey();
   const voidKeyFor = useFingerprintKey();
@@ -148,6 +153,11 @@ export function DocumentEditor({
   const [saved, setSaved] = useState<ApDocument | null>(document);
   const [failure, setFailure] = useState<unknown>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [recordingPayment, setRecordingPayment] = useState(false);
+  /** Set by the first Save/Approve press, so the fields name what is missing only once the
+   * user has tried — an untouched new form does not open covered in red (DS-F6, P-11). */
+  const [attempted, setAttempted] = useState(false);
   const [voidingDate, setVoidingDate] = useState<string | null>(null);
   const [voidMemo, setVoidMemo] = useState('');
   const [allocating, setAllocating] = useState(false);
@@ -374,12 +384,22 @@ export function DocumentEditor({
 
   async function handleSave(): Promise<void> {
     setFailure(null);
+    setAttempted(true);
     if (hasProblems(problems)) return;
     try {
       await persist();
+      toast.success('Draft saved');
     } catch (error) {
       setFailure(error);
     }
+  }
+
+  /** Approve is irreversible, so the button only asks; the dialog is what posts (P-1). */
+  function requestApprove(): void {
+    setFailure(null);
+    setAttempted(true);
+    if (hasProblems(problems)) return;
+    setApproving(true);
   }
 
   /**
@@ -390,10 +410,12 @@ export function DocumentEditor({
    * a document the user cannot see. The approve key is minted per document rather than per
    * click, so a double click — and a retry after the duplicate-reference refusal — is one
    * intent (`intent-keys.ts`).
+   *
+   * Failures reject into the confirm dialog, which shows them where the user is looking
+   * (DS-F4). The duplicate-number refusal is the exception: it has its own panel with
+   * recovery actions on the page, so it resolves (closing the dialog) after recording it.
    */
   async function handleApprove(): Promise<void> {
-    setFailure(null);
-    if (hasProblems(problems)) return;
     try {
       const current = dirty || saved === null ? await persist() : saved;
       const approved = await approveDocument.mutateAsync({
@@ -401,54 +423,48 @@ export function DocumentEditor({
         idempotencyKey: documentIntentKey(APPROVE, current.id),
       });
       adopt(approved);
+      toast.success(`${noun} approved`);
     } catch (error) {
-      setFailure(error);
+      if (isDuplicateVendorReference(error)) {
+        setFailure(error);
+        return;
+      }
+      throw error;
     }
   }
 
   async function handleDiscard(): Promise<void> {
-    setFailure(null);
-    setConfirmingDiscard(false);
     if (saved === null) {
       onDiscarded();
       return;
     }
-    try {
-      await discardDocument.mutateAsync({
-        id: saved.id,
-        idempotencyKey: documentIntentKey('discard', saved.id),
-      });
-      releaseDocumentIntentKey(APPROVE, saved.id);
-      releaseDocumentIntentKey('discard', saved.id);
-      invalidatePurchases(queryClient);
-      onDiscarded();
-    } catch (error) {
-      setFailure(error);
-    }
+    await discardDocument.mutateAsync({
+      id: saved.id,
+      idempotencyKey: documentIntentKey('discard', saved.id),
+    });
+    releaseDocumentIntentKey(APPROVE, saved.id);
+    releaseDocumentIntentKey('discard', saved.id);
+    invalidatePurchases(queryClient);
+    toast.success('Draft discarded');
+    onDiscarded();
   }
 
   async function handleVoid(date: string): Promise<void> {
-    setFailure(null);
     if (saved === null) return;
     const memo = voidMemo.trim() === '' ? null : voidMemo.trim();
-    try {
-      const voided = await voidDocument.mutateAsync({
-        id: saved.id,
-        date,
-        memo,
-        idempotencyKey: voidKeyFor(`${saved.id}:${date}:${memo ?? ''}`),
-      });
-      setVoidingDate(null);
-      adopt(voided);
-    } catch (error) {
-      setFailure(error);
-    }
+    const voided = await voidDocument.mutateAsync({
+      id: saved.id,
+      date,
+      memo,
+      idempotencyKey: voidKeyFor(`${saved.id}:${date}:${memo ?? ''}`),
+    });
+    adopt(voided);
+    toast.success(`${noun} voided`);
   }
 
   async function handleApply(
     allocations: readonly { targetId: string; amount: string }[],
   ): Promise<void> {
-    setFailure(null);
     if (saved === null) return;
     try {
       await applyCredit.mutateAsync({
@@ -462,13 +478,26 @@ export function DocumentEditor({
       // allocations computed on read (D-34), and subtracting here would be the second
       // answer that decision exists to prevent.
       adopt(await client.get(saved.id));
+      toast.success('Credit applied');
+    } catch {
+      // The failure is on `applyCredit.error`, which the dialog renders inside itself.
+    }
+  }
+
+  /** A payment recorded from here changes what is owed, so re-read the document (D-34). */
+  async function handlePaymentRecorded(): Promise<void> {
+    if (saved === null) return;
+    invalidatePurchases(queryClient);
+    try {
+      adopt(await client.get(saved.id));
     } catch (error) {
       setFailure(error);
     }
   }
 
-  const vendorContact =
-    state.contactId === null ? null : (reference.vendorsById.get(state.contactId) ?? null);
+  const contactById = (id: string): Contact | null =>
+    reference.vendorsById.get(id) ?? employeesById?.get(id) ?? null;
+  const vendorContact = state.contactId === null ? null : contactById(state.contactId);
   const vendorName = vendorContact?.displayName ?? 'this vendor';
   /** City, region and country, joined — the vendor card's second line on an approved
    * document. Whichever parts the contact has; empty when it has none. */
@@ -482,84 +511,156 @@ export function DocumentEditor({
   const showDuplicate = isDuplicateVendorReference(failure);
 
   const documentNumber = saved?.documentNumber ?? null;
-  /** "New bill" before approval, "bill #3" after — `capitalize` title-cases it in the H1. */
+  const savedVendor = saved === null ? null : contactById(saved.contactId);
+  /**
+   * "Bill INV-1001 · Acme Supplies": the vendor's own number leads because it is the one the
+   * user has in their hand (D-36); ours rides in the meta line. A new document is just "New bill".
+   */
   const title =
-    documentNumber === null
+    saved === null
       ? `New ${vocabulary.singular}`
-      : `${vocabulary.singular} #${documentNumber}`;
-  /** A bill still owed whose due date has passed — the red header marker. Not shown once it
-   * is settled (a paid bill is not chased) or on a vendor credit (nothing about one falls due). */
-  const pastDue =
-    readOnly &&
-    kind === 'bill' &&
-    saved?.dueDate != null &&
-    saved.dueDate < todayIsoDate() &&
-    saved.settlement.outstanding !== '0';
+      : [
+          saved.reference !== null && saved.reference !== ''
+            ? `${noun} ${saved.reference}`
+            : documentNumber === null
+              ? `Draft ${vocabulary.singular}`
+              : `${noun} #${documentNumber}`,
+          savedVendor?.displayName,
+        ]
+          .filter((part): part is string => part !== undefined)
+          .join(' · ');
 
-  const savedIndicator = readOnly
-    ? 'Approved documents cannot be edited (D-38).'
-    : dirty
-      ? 'Unsaved changes'
-      : 'All changes saved';
+  // One status, from the shared vocabulary (DS-P3, W-13): "Unpaid", not "Approved". A bill
+  // past due reads "Overdue" in the same pill rather than a second marker beside it.
+  const statusPill = statusPresentation(
+    {
+      status,
+      dueDate: saved?.dueDate ?? null,
+      settlement: saved?.settlement ?? { allocated: '0', outstanding: '0' },
+    },
+    todayLocal(),
+    kind,
+  );
+  const owing = saved !== null && saved.settlement.outstanding !== '0';
+  const queued = readOnly && saved !== null && saved.committed !== '0';
+
+  const metaParts: string[] = [];
+  if (documentNumber !== null) metaParts.push(`${vocabulary.ourNumberLabel} ${documentNumber}`);
+  if (saved !== null) {
+    metaParts.push(`Issued ${formatDate(saved.issueDate)}`);
+    if (kind === 'bill' && saved.dueDate !== null) {
+      metaParts.push(`Due ${formatDate(saved.dueDate)}`);
+    }
+  }
+  if (!readOnly && documentNumber === null) {
+    metaParts.push(`${vocabulary.ourNumberLabel} assigned when approved`);
+  }
+  if (queued) metaParts.push('A payment is waiting to be issued');
+
+  /** What the approve/void dialogs call the document: its vendor number, else its vendor. */
+  const documentLabel =
+    saved?.reference != null && saved.reference !== ''
+      ? `${vocabulary.singular} ${saved.reference}`
+      : `${vocabulary.singular} from ${vendorName}`;
+  const grossText = priced && saved !== null ? ` for ${formatMoney(saved.totals.gross)}` : '';
+
+  // What is wrong with the form, said once at the top and again beside each field (P-11).
+  // Shown only after the first attempt so a fresh form is not a wall of red.
+  const showProblems = attempted && hasProblems(problems);
+  const problemMessages: string[] = [];
+  if (problems.vendor) problemMessages.push('Choose the vendor this is from.');
+  if (problems.issueDate) problemMessages.push('Enter the issue date.');
+  if (problems.noLines) problemMessages.push('Add at least one line.');
+  if (problems.lines.size > 0) {
+    problemMessages.push(
+      problems.lines.size === 1
+        ? 'One line is missing details.'
+        : `${String(problems.lines.size)} lines are missing details.`,
+    );
+  }
 
   /**
-   * The actions, built once and placed by breakpoint — in the header on desktop, in a sticky
-   * bar on a phone — so a button is never rendered twice. Which ones appear is the D-38 line:
-   * a draft can be discarded, saved and submitted; an approved document can only be voided
-   * (and printed), plus a vendor credit applied.
+   * The actions, built once. Which ones appear is the D-38 line: a draft can be discarded,
+   * saved and approved; an approved document can only be paid, voided (and printed), plus a
+   * vendor credit applied. One primary per state (DS-A1/A2): an unpaid bill leads with
+   * "Pay bill", a draft with "Approve", a credit with "Apply to bills". Void and Discard are
+   * menu items that open a confirmation (DS-A3).
    */
+  const menuItems: ActionMenuItem[] = [];
+  if (readOnly) {
+    if (kind === 'bill' && (status === 'approved' || status === 'part_paid') && owing) {
+      menuItems.push({
+        label: 'Record a payment already made',
+        onSelect: () => setRecordingPayment(true),
+      });
+    }
+    if (status !== 'void') {
+      menuItems.push({
+        label: `Void ${vocabulary.singular}`,
+        tone: 'danger',
+        disabled: busy,
+        onSelect: () => {
+          setVoidMemo('');
+          setVoidingDate(todayLocal());
+        },
+      });
+    }
+  } else {
+    menuItems.push({
+      label: 'Discard draft',
+      tone: 'danger',
+      disabled: busy,
+      onSelect: () => setConfirmingDiscard(true),
+    });
+  }
+
   const actionButtons = readOnly ? (
     <>
-      {status !== 'void' && kind === 'vendor_credit' && (
-        <Button disabled={busy} onClick={() => setAllocating(true)}>
+      {kind === 'bill' &&
+        (status === 'approved' || status === 'part_paid') &&
+        owing &&
+        saved !== null && (
+          <Button
+            variant="primary"
+            onClick={() => void navigate(`/pay-bills?bill=${encodeURIComponent(saved.id)}`)}
+          >
+            Pay bill
+          </Button>
+        )}
+      {kind === 'vendor_credit' && status !== 'void' && owing && (
+        <Button variant="primary" disabled={busy} onClick={() => setAllocating(true)}>
           Apply to bills
         </Button>
       )}
       <Button variant="secondary" onClick={() => window.print()}>
         Print
       </Button>
-      {status !== 'void' && (
-        <Button
-          variant="danger"
-          disabled={busy}
-          onClick={() => {
-            setVoidMemo('');
-            setVoidingDate(todayIsoDate());
-          }}
-        >
-          Void {vocabulary.singular}
-        </Button>
-      )}
+      {menuItems.length > 0 && <ActionMenu items={menuItems} />}
     </>
   ) : (
     <>
-      <Button variant="danger" disabled={busy} onClick={() => setConfirmingDiscard(true)}>
-        Discard
-      </Button>
+      <ActionMenu items={menuItems} />
       <Button
-        disabled={busy || !dirty}
+        loading={saveDocument.isPending}
+        disabled={busy || (saved !== null && !dirty)}
         onClick={() => {
           void handleSave();
         }}
       >
-        {saveDocument.isPending ? 'Saving…' : 'Save as draft'}
+        Save as draft
       </Button>
       {/**
-       * The act that reaches the ledger — separate and deliberate. Disabled while one is in
-       * flight and carrying one key per document, so neither a double click nor a retry after
-       * a refusal can post two journals.
+       * The act that reaches the ledger — separate and deliberate. It only opens the confirm
+       * dialog; the dialog's Approve carries one key per document, so neither a double click
+       * nor a retry after a refusal can post two journals.
        */}
-      <Button
-        variant="primary"
-        disabled={busy}
-        onClick={() => {
-          void handleApprove();
-        }}
-      >
-        {approveDocument.isPending ? 'Submitting…' : 'Save and submit'}
+      <Button variant="primary" disabled={busy} onClick={requestApprove}>
+        Approve
       </Button>
     </>
   );
+
+  const listPath = kind === 'bill' ? '/purchases' : '/purchases?tab=credits';
 
   return (
     <section
@@ -572,68 +673,33 @@ export function DocumentEditor({
         <MobileDocumentView
           kind={kind}
           document={saved}
+          status={statusPill}
           vendorName={vendorName}
           vendorLocation={vendorLocation}
-          pastDue={pastDue}
           actions={actionButtons}
           onBack={onBack}
         />
       ) : (
         <>
-          <div className="flex flex-col gap-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-col gap-1">
-                <nav aria-label="Breadcrumb">
-                  <ol className="flex flex-wrap items-center gap-1.5 text-sm text-text-subtle">
-                    <li>
-                      <button type="button" onClick={onBack} className="hover:text-text">
-                        Purchases
-                      </button>
-                    </li>
-                    <li aria-hidden>›</li>
-                    <li>
-                      <button type="button" onClick={onBack} className="hover:text-text">
-                        {vocabulary.plural}
-                      </button>
-                    </li>
-                    <li aria-hidden>›</li>
-                    <li aria-current="page" className="capitalize text-text">
-                      {title}
-                    </li>
-                  </ol>
-                </nav>
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="text-2xl font-semibold capitalize text-text">{title}</h1>
-                  <StatusBadge status={status} />
-                  {readOnly && saved !== null && saved.committed !== '0' && (
-                    <Pill tone="neutral">Payment pending</Pill>
-                  )}
-                  {pastDue && saved?.dueDate != null && (
-                    <span className="text-sm font-semibold text-danger-text">
-                      Past due: {saved.dueDate}
-                    </span>
-                  )}
-                </div>
-                {!readOnly && documentNumber === null && (
-                  <p className="text-xs text-text-subtle">
-                    <span>{vocabulary.ourNumberLabel}</span>:{' '}
-                    <span>Not assigned until approval</span>
-                  </p>
-                )}
-              </div>
-
-              {isCompact ? (
-                <Button variant="ghost" onClick={onBack} aria-label="Close">
-                  ✕
-                </Button>
-              ) : (
-                <div className="no-print flex flex-wrap items-center justify-end gap-2">
-                  {actionButtons}
-                </div>
-              )}
-            </div>
-            {!readOnly && <p className="text-xs text-text-subtle">{savedIndicator}</p>}
-          </div>
+          <DocumentHeader
+            breadcrumb={
+              <nav aria-label="Breadcrumb">
+                <Link to={listPath}>{vocabulary.plural}</Link> › {title}
+              </nav>
+            }
+            title={title}
+            status={<Pill tone={statusPill.tone}>{statusPill.label}</Pill>}
+            meta={metaParts.length > 0 ? metaParts.join(' · ') : undefined}
+            {...(readOnly && saved !== null
+              ? {
+                  balance: {
+                    label: kind === 'bill' ? 'Balance due' : 'Credit available',
+                    amount: formatMoney(saved.settlement.outstanding),
+                  },
+                }
+              : {})}
+            actions={actionButtons}
+          />
 
           {showDuplicate ? (
             <DuplicateVendorReference
@@ -650,11 +716,34 @@ export function DocumentEditor({
               }}
             />
           ) : (
-            presented !== null && <ErrorBanner error={failure} />
+            presented !== null && <ErrorBanner error={failure} fieldsHighlighted />
+          )}
+
+          {showProblems && (
+            <div
+              role="alert"
+              className="flex flex-col gap-1 rounded-lg border border-danger-border bg-danger-soft p-3"
+            >
+              <p className="text-sm font-semibold text-danger-text">
+                Fix these before you save or approve:
+              </p>
+              <ul className="list-disc pl-5 text-sm text-danger-text">
+                {problemMessages.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </div>
           )}
 
           <div className="flex flex-wrap gap-4 rounded-lg border border-border bg-surface p-4">
-            <Field className="w-64" error={fieldErrors['contactId']}>
+            <Field
+              className="w-64"
+              required={!readOnly}
+              error={
+                fieldErrors['contactId'] ??
+                (attempted && problems.vendor ? 'Choose the vendor this is from.' : undefined)
+              }
+            >
               <FieldLabel>Vendor</FieldLabel>
               {readOnly ? (
                 <div>
@@ -681,10 +770,17 @@ export function DocumentEditor({
               )}
             </Field>
 
-            <Field className="w-40" error={fieldErrors['issueDate']}>
+            <Field
+              className="w-40"
+              required={!readOnly}
+              error={
+                fieldErrors['issueDate'] ??
+                (attempted && problems.issueDate ? 'Enter the issue date.' : undefined)
+              }
+            >
               <FieldLabel>Issue date</FieldLabel>
               {readOnly ? (
-                <p className="font-mono text-base text-text">{state.issueDate}</p>
+                <p className="text-base tabular-nums text-text">{formatDate(state.issueDate)}</p>
               ) : (
                 <TextInput
                   type="date"
@@ -701,7 +797,9 @@ export function DocumentEditor({
               <Field className="w-40" error={fieldErrors['dueDate']}>
                 <FieldLabel>Due date</FieldLabel>
                 {readOnly ? (
-                  <p className="font-mono text-base text-text">{state.dueDate}</p>
+                  <p className="text-base tabular-nums text-text">
+                    {formatDate(state.dueDate === '' ? null : state.dueDate)}
+                  </p>
                 ) : (
                   <TextInput
                     type="date"
@@ -728,7 +826,7 @@ export function DocumentEditor({
             >
               <FieldLabel>{vocabulary.referenceLabel}</FieldLabel>
               {readOnly ? (
-                <p className="font-mono text-base text-text">{state.reference || '—'}</p>
+                <p className="text-base text-text">{state.reference || '—'}</p>
               ) : (
                 <TextInput
                   key={referenceFocusNonce}
@@ -743,13 +841,7 @@ export function DocumentEditor({
               )}
             </Field>
 
-            <Field
-              className="w-64"
-              hint={
-                'Decides what a unit price means, and changing it reprices the document. The server ' +
-                'computes the tax — save the draft to see the new figures.'
-              }
-            >
+            <Field className="w-64" hint="Whether prices you enter include tax.">
               <FieldLabel>Unit prices</FieldLabel>
               {readOnly ? (
                 <p className="text-base text-text">
@@ -788,7 +880,7 @@ export function DocumentEditor({
               <table className="w-full border-collapse">
                 <caption className="sr-only">{vocabulary.singular} lines</caption>
                 <thead>
-                  <tr className="text-left text-xs text-text-subtle">
+                  <tr className="text-left text-sm text-text-muted">
                     <th scope="col" className="p-1 font-medium">
                       Description
                     </th>
@@ -873,14 +965,10 @@ export function DocumentEditor({
                 </div>
               </>
             ) : (
-              <p className="text-sm text-text-muted">
-                Not priced yet. Tax is computed line by line by the server (D-35) — save the draft
-                to see the totals.
-              </p>
+              <p className="text-sm text-text-muted">Save the draft to see totals and tax.</p>
             )}
             {fieldErrors['lines'] !== undefined && <FieldError>{fieldErrors['lines']}</FieldError>}
-            {problems.noLines && <FieldError>Add at least one line.</FieldError>}
-            {problems.vendor && <FieldError>Choose the vendor this is from.</FieldError>}
+            {attempted && problems.noLines && <FieldError>Add at least one line.</FieldError>}
           </div>
 
           <Field className="w-full" error={fieldErrors['memo']}>
@@ -889,7 +977,7 @@ export function DocumentEditor({
               <p className="whitespace-pre-wrap text-base text-text">{state.memo || '—'}</p>
             ) : (
               <textarea
-                className="min-h-24 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
+                className="min-h-24 w-full resize-y rounded-md border border-control bg-surface px-3 py-2 text-base text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-accent"
                 aria-label="Notes / Terms"
                 placeholder="Any additional information or payment terms…"
                 value={state.memo}
@@ -912,99 +1000,54 @@ export function DocumentEditor({
           )}
 
           {readOnly && status !== 'void' && (
-            <div className="rounded-lg border border-border bg-surface-sunken p-3 text-sm text-text-muted">
-              Approved documents cannot be edited. If changes are required, void this{' '}
-              {vocabulary.singular} and create a new one (D-38).
-            </div>
-          )}
-
-          {isCompact && (
-            // The bill-page action bar (D-120 compact tier): the same buttons the header carries
-            // on desktop, pinned to the bottom of a phone so the primary action is always in reach.
-            <div className="no-print fixed inset-x-0 bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-surface p-3">
-              {actionButtons}
+            <div className="max-w-prose rounded-lg border border-border bg-surface-sunken p-3 text-sm text-text-muted">
+              Approved {vocabulary.plural.toLowerCase()} can’t be edited. To change one, void it and
+              enter a new one.
             </div>
           )}
         </>
       )}
 
-      <Dialog open={confirmingDiscard} onOpenChange={setConfirmingDiscard}>
-        <DialogContent
-          title={`Discard this ${vocabulary.singular}?`}
-          description={
-            'The draft and its lines are deleted. Nothing in the ledger changes, and no number ' +
-            'is left unused — a document is numbered at approval, never before (D-36).'
-          }
-          footer={
-            <>
-              <Button onClick={() => setConfirmingDiscard(false)}>Keep editing</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  void handleDiscard();
-                }}
-              >
-                Discard {vocabulary.singular}
-              </Button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-muted">
-            This cannot be undone, and it does not need to be: nothing about this draft has reached
-            the ledger.
-          </p>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={approving}
+        onOpenChange={setApproving}
+        title={`Approve this ${vocabulary.singular}?`}
+        consequence={`Approve ${documentLabel}${grossText}? It posts to the ledger and can’t be edited afterwards; corrections are a void${kind === 'bill' ? ' or a vendor credit' : ''}.`}
+        confirmLabel={`Approve ${vocabulary.singular}`}
+        onConfirm={handleApprove}
+      />
 
-      <Dialog
+      <ConfirmDialog
+        open={confirmingDiscard}
+        onOpenChange={setConfirmingDiscard}
+        tone="danger"
+        title={`Discard this ${vocabulary.singular}?`}
+        consequence={`Discard this draft ${vocabulary.singular} from ${vendorName}? This deletes the draft and its lines. It can’t be undone.`}
+        confirmLabel="Discard draft"
+        onConfirm={handleDiscard}
+      />
+
+      <ConfirmDialog
         open={voidingDate !== null}
         onOpenChange={(open) => {
           if (!open) setVoidingDate(null);
         }}
-      >
-        <DialogContent
-          title={`Void ${saved?.documentNumber ?? `this ${vocabulary.singular}`}?`}
-          description={
-            'Voiding posts a reversing journal and leaves the document, its number and its ' +
-            'original journal visible. Nothing is deleted (D-16) — a voided document that ' +
-            'vanished would make the gapless sequence a lie.'
-          }
-          footer={
-            <>
-              <Button onClick={() => setVoidingDate(null)}>Cancel</Button>
-              <Button
-                variant="danger"
-                disabled={busy || voidingDate === null}
-                onClick={() => {
-                  if (voidingDate !== null) void handleVoid(voidingDate);
-                }}
-              >
-                Post the reversal
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-3">
-            <Field
-              hint={
-                'The reversal has its own entry date and it must fall in an open period — the ' +
-                'document’s own period is usually closed by the time anyone voids it.'
-              }
-            >
-              <FieldLabel>Reversal date</FieldLabel>
-              <TextInput
-                type="date"
-                value={voidingDate ?? ''}
-                onChange={(event) => setVoidingDate(event.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Reason</FieldLabel>
-              <TextInput value={voidMemo} onChange={(event) => setVoidMemo(event.target.value)} />
-            </Field>
-          </div>
-        </DialogContent>
-      </Dialog>
+        tone="danger"
+        title={`Void this ${vocabulary.singular}?`}
+        consequence={
+          <>
+            {`Void ${documentLabel}${grossText}? This cancels the ${vocabulary.singular} and reverses its entries in your books. It stays on record, marked Void.`}
+            <VoidFields
+              date={voidingDate ?? ''}
+              onDateChange={setVoidingDate}
+              reason={voidMemo}
+              onReasonChange={setVoidMemo}
+            />
+          </>
+        }
+        confirmLabel={`Void ${vocabulary.singular}`}
+        onConfirm={() => handleVoid(voidingDate ?? todayLocal())}
+      />
 
       {kind === 'vendor_credit' && saved !== null && (
         <AllocateDialog
@@ -1017,6 +1060,21 @@ export function DocumentEditor({
           error={applyCredit.error}
           onApply={(allocations) => {
             void handleApply(allocations);
+          }}
+        />
+      )}
+
+      {kind === 'bill' && saved !== null && (
+        <RecordPaymentDialog
+          open={recordingPayment}
+          onOpenChange={setRecordingPayment}
+          initial={{
+            direction: 'made',
+            contactId: saved.contactId,
+            allocateTo: { documentId: saved.id },
+          }}
+          onRecorded={() => {
+            void handlePaymentRecorded();
           }}
         />
       )}
@@ -1060,5 +1118,54 @@ export function DocumentEditor({
         }}
       />
     </section>
+  );
+}
+
+/**
+ * The void dialog's two inputs. Phrasing content only (`span`, `label`, `input`) because
+ * `ConfirmDialog` renders its consequence inside a `<p>`; they are raw controls rather than
+ * `Field`s for the same reason — `Field` is a `div`.
+ */
+function VoidFields({
+  date,
+  onDateChange,
+  reason,
+  onReasonChange,
+}: {
+  readonly date: string;
+  readonly onDateChange: (date: string) => void;
+  readonly reason: string;
+  readonly onReasonChange: (reason: string) => void;
+}): ReactElement {
+  const dateId = useId();
+  const reasonId = useId();
+  return (
+    <span className="mt-4 flex flex-col gap-3">
+      <span className="flex flex-col gap-1">
+        <label htmlFor={dateId} className="text-sm font-medium text-text">
+          Reversal date
+        </label>
+        <input
+          id={dateId}
+          type="date"
+          className={CONTROL_CLASSES}
+          value={date}
+          onChange={(event) => onDateChange(event.target.value)}
+        />
+        <span className="text-sm text-text-subtle">Pick a date in an open period.</span>
+      </span>
+      <span className="flex flex-col gap-1">
+        <label htmlFor={reasonId} className="text-sm font-medium text-text">
+          Reason
+        </label>
+        <input
+          id={reasonId}
+          type="text"
+          className={CONTROL_CLASSES}
+          value={reason}
+          onChange={(event) => onReasonChange(event.target.value)}
+        />
+      </span>
+    </span>
   );
 }

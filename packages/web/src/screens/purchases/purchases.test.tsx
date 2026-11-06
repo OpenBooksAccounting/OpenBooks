@@ -2,10 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { UserEvent } from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ReactElement } from 'react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PurchasesScreen } from '../purchases';
+import { ToastProvider, Toaster } from '../../components';
 import type { Dimension, DimensionValue } from '../../dimensions';
 import type { Account, Bill, Contact, TaxRate, VendorCredit } from './queries';
 
@@ -375,19 +377,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Stands in for the Pay bills screen: shows where "Pay bill" sent the user. */
+function PayBillsProbe(): ReactElement {
+  const location = useLocation();
+  return <p data-testid="pay-bills-location">{`${location.pathname}${location.search}`}</p>;
+}
+
 function renderScreen(): void {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: 0 } },
   });
   render(
     <QueryClientProvider client={client}>
-      {/* Mounted at `/purchases/*` exactly as `App` does, so the screen's own nested routes
-          (list, `bills/:id`, …) resolve and navigation between them works in the test. */}
-      <MemoryRouter initialEntries={['/purchases']}>
-        <Routes>
-          <Route path="/purchases/*" element={<PurchasesScreen />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        {/* Mounted at `/purchases/*` exactly as `App` does, so the screen's own nested routes
+            (list, `bills/:id`, …) resolve and navigation between them works in the test. */}
+        <MemoryRouter initialEntries={['/purchases']}>
+          <Routes>
+            <Route path="/purchases/*" element={<PurchasesScreen />} />
+            <Route path="/pay-bills" element={<PayBillsProbe />} />
+          </Routes>
+        </MemoryRouter>
+        <Toaster />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -395,7 +407,7 @@ function renderScreen(): void {
 /** Opens the one stored bill from the list and waits for the editor. */
 async function openBill(user: UserEvent): Promise<void> {
   renderScreen();
-  await user.click(await screen.findByRole('button', { name: /^(Draft|1)$/ }));
+  await user.click(await screen.findByRole('link', { name: /^(Draft|1)$/ }));
   await screen.findByRole('region', { name: 'Bill editor' });
 }
 
@@ -403,7 +415,7 @@ async function openBill(user: UserEvent): Promise<void> {
 async function openVendorCredit(user: UserEvent): Promise<void> {
   renderScreen();
   await user.click(await screen.findByRole('button', { name: 'Vendor credits' }));
-  await user.click(await screen.findByRole('button', { name: '7' }));
+  await user.click(await screen.findByRole('link', { name: '7' }));
   await screen.findByRole('region', { name: 'Vendor credit editor' });
 }
 
@@ -411,8 +423,17 @@ function approveCalls(): readonly RecordedCall[] {
   return server.calls.filter((call) => call.path.endsWith('/approve'));
 }
 
-function approveButton(): HTMLElement {
-  return screen.getByRole('button', { name: 'Save and submit' });
+/**
+ * Approving is a two-step act (P-1): the Approve button only asks, and the dialog's
+ * "Approve bill" is what posts. This clicks both.
+ */
+async function approve(user: UserEvent): Promise<void> {
+  await user.click(screen.getByRole('button', { name: 'Approve' }));
+  await user.click(await screen.findByRole('button', { name: 'Approve bill' }));
+}
+
+async function openMoreMenu(user: UserEvent): Promise<void> {
+  await user.click(screen.getByRole('button', { name: /^More/ }));
 }
 
 // --- Tests ------------------------------------------------------------------
@@ -432,11 +453,10 @@ describe('the reference field', () => {
 
     const vendorNumber = screen.getByLabelText('Vendor’s invoice number');
     expect(vendorNumber).toHaveValue(VENDOR_INVOICE_NUMBER);
-    expect(vendorNumber).toHaveAccessibleDescription(/not ours/i);
+    expect(vendorNumber).toHaveAccessibleDescription(/printed on the vendor/i);
 
     // Our own handle is present, labelled as ours, and is not a field anyone types into.
-    expect(screen.getByText('Our bill number')).toBeInTheDocument();
-    expect(screen.getByText('Not assigned until approval')).toBeInTheDocument();
+    expect(screen.getByText(/Our bill number assigned when approved/)).toBeInTheDocument();
 
     // No bare "Reference", which is the label that makes the two indistinguishable.
     expect(screen.queryByLabelText('Reference')).toBeNull();
@@ -445,7 +465,10 @@ describe('the reference field', () => {
   it('offers the list filter as the vendor’s number too, not as ours', async () => {
     renderScreen();
     const filter = await screen.findByLabelText('Vendor’s invoice number');
-    expect(filter).toHaveAccessibleDescription(/printed/i);
+    expect(filter).toHaveAttribute(
+      'placeholder',
+      expect.stringMatching(/vendor’s invoice number/i),
+    );
   });
 });
 
@@ -464,12 +487,14 @@ describe('approving', () => {
     server.setApproveResponse(() =>
       json(500, apiError('internal_error', 'The request could not be completed.')),
     );
-    await user.click(approveButton());
-    await screen.findByText('Something went wrong');
+    await approve(user);
+    // The refusal is shown inside the dialog (P-2), where the user is looking.
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Something went wrong');
 
     server.setApproveResponse(() => json(200, approvedBill()));
-    await user.click(approveButton());
-    await screen.findByRole('button', { name: 'Void bill' });
+    await user.click(within(dialog).getByRole('button', { name: 'Approve bill' }));
+    await screen.findByRole('button', { name: 'Pay bill' });
 
     const approvals = approveCalls();
     expect(approvals).toHaveLength(2);
@@ -486,8 +511,8 @@ describe('approving', () => {
     const user = userEvent.setup();
     await openBill(user);
 
-    await user.click(approveButton());
-    await screen.findByRole('button', { name: 'Void bill' });
+    await approve(user);
+    await screen.findByRole('button', { name: 'Pay bill' });
 
     expect(approveCalls()).toHaveLength(1);
     expect(server.calls.filter((call) => call.method === 'PATCH')).toHaveLength(0);
@@ -502,7 +527,10 @@ describe('approving', () => {
     await openBill(user);
 
     const editor = screen.getByRole('region', { name: 'Bill editor' });
-    expect(within(editor).getByRole('button', { name: 'Void bill' })).toBeInTheDocument();
+    // Void is a menu item now, not a red button beside the primary (DS-A3).
+    await openMoreMenu(user);
+    expect(await screen.findByRole('menuitem', { name: 'Void bill' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
 
     for (const forbidden of [/save draft/i, /discard/i, /add line/i, /approve/i]) {
       expect(screen.queryByRole('button', { name: forbidden })).toBeNull();
@@ -512,12 +540,137 @@ describe('approving', () => {
   });
 });
 
+describe('approving asks first (P-1)', () => {
+  it('names the bill and its amount, and posts nothing until confirmed', async () => {
+    const user = userEvent.setup();
+    server.setBill({ ...draftBill(), reference: 'INV-1001' });
+    await openBill(user);
+
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(
+      'Approve bill INV-1001 for $1,500.00? It posts to the ledger and can’t be edited afterwards; corrections are a void or a vendor credit.',
+    );
+    expect(approveCalls()).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(approveCalls()).toHaveLength(0);
+
+    await approve(user);
+    await waitFor(() => {
+      expect(approveCalls()).toHaveLength(1);
+    });
+    expect(await screen.findByText('Bill approved')).toBeInTheDocument();
+  });
+
+  it('has no "Save and submit" button any more', async () => {
+    const user = userEvent.setup();
+    await openBill(user);
+    expect(screen.queryByRole('button', { name: 'Save and submit' })).toBeNull();
+  });
+});
+
+describe('an approved bill’s actions (P-23)', () => {
+  beforeEach(() => {
+    // Due far in the future so the status reads Unpaid rather than Overdue.
+    server.setBill({ ...approvedBill(), dueDate: '2999-01-01' });
+  });
+
+  it('reads "Unpaid", once, not "Approved" (W-13)', async () => {
+    const user = userEvent.setup();
+    await openBill(user);
+
+    expect(screen.getByText('Unpaid')).toBeInTheDocument();
+    expect(screen.queryByText('Approved')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Bill INV-1001 · Acme Supplies',
+    );
+  });
+
+  it('sends "Pay bill" to Pay bills with the bill preselected', async () => {
+    const user = userEvent.setup();
+    await openBill(user);
+
+    await user.click(screen.getByRole('button', { name: 'Pay bill' }));
+
+    expect(await screen.findByTestId('pay-bills-location')).toHaveTextContent(
+      `/pay-bills?bill=${BILL_ID}`,
+    );
+  });
+
+  it('records a payment already made from the menu, pre-filled for this bill’s vendor', async () => {
+    const user = userEvent.setup();
+    await openBill(user);
+
+    await openMoreMenu(user);
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Record a payment already made' }),
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Record a payment' });
+    // Direction is fixed by the caller, so the field is not offered.
+    expect(within(dialog).queryByText('Direction')).toBeNull();
+    expect(within(dialog).getByText('Vendor')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        server.calls.some(
+          (call) =>
+            call.method === 'GET' &&
+            call.path === '/v1/bills' &&
+            call.query.includes(`contactId=${VENDOR.id}`) &&
+            call.query.includes('status='),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('voids from the menu through a confirmation, with the failure shown inside it (P-2)', async () => {
+    const user = userEvent.setup();
+    await openBill(user);
+
+    await openMoreMenu(user);
+    await user.click(await screen.findByRole('menuitem', { name: 'Void bill' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(
+      'This cancels the bill and reverses its entries in your books.',
+    );
+    expect(dialog).not.toHaveTextContent('D-16');
+    // Nothing has been voided yet, and the unmocked route refuses it.
+    await user.click(within(dialog).getByRole('button', { name: 'Void bill' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+  });
+});
+
+describe('a form that will not save (P-11)', () => {
+  it('marks the required fields and says what is missing beside them and at the top', async () => {
+    const user = userEvent.setup();
+    server.setBill({ ...draftBill(), contactId: null as unknown as string, lines: [] });
+    await openBill(user);
+
+    expect(screen.getByLabelText(/Vendor.*required/)).toBeInTheDocument();
+    expect(screen.queryByText('Fix these before you save or approve:')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+    expect(await screen.findByText('Fix these before you save or approve:')).toBeInTheDocument();
+    // Also next to the field itself, not only in the summary.
+    expect(screen.getAllByText('Choose the vendor this is from.').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(approveCalls()).toHaveLength(0);
+  });
+});
+
 describe('the duplicate vendor reference refusal', () => {
   async function refuse(user: UserEvent): Promise<void> {
     await openBill(user);
     server.setApproveResponse(duplicateRefusal);
-    await user.click(approveButton());
-    await screen.findByRole('alert');
+    await approve(user);
+    await screen.findByText(/Have you already entered this Acme Supplies invoice\?/);
   }
 
   /**
@@ -610,7 +763,9 @@ describe('the figures on screen', () => {
     await user.clear(screen.getByRole('textbox', { name: 'Unit price, line 1' }));
     await user.type(screen.getByRole('textbox', { name: 'Unit price, line 1' }), '20');
 
-    expect(within(screen.getByRole('status')).getByText(/Not priced yet/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('status')).getByText(/Save the draft to see totals/),
+    ).toBeInTheDocument();
     expect(within(screen.getByRole('status')).queryByText('2000.00')).toBeNull();
   });
 
@@ -646,7 +801,9 @@ describe('the figures on screen', () => {
 
     const editor = screen.getByRole('region', { name: 'Bill editor' });
     expect(within(editor).getByText('Still owed')).toBeInTheDocument();
-    expect(within(editor).getByText('$900.00')).toBeInTheDocument();
+    // The header's balance block and the payment history both report it.
+    expect(within(screen.getByTestId('document-balance')).getByText('$900.00')).toBeInTheDocument();
+    expect(within(editor).getAllByText('$900.00').length).toBeGreaterThan(0);
     expect(within(editor).queryByText('1000.00')).toBeNull();
   });
 });
@@ -664,7 +821,9 @@ describe('a vendor credit', () => {
 
     const editor = screen.getByRole('region', { name: 'Vendor credit editor' });
     // Its own number series, carried in the document's own title (D-39).
-    expect(within(editor).getByRole('heading', { name: /Vendor credit #7/i })).toBeInTheDocument();
+    expect(
+      within(editor).getByRole('heading', { name: /Vendor credit CN-55 · Acme Supplies/i }),
+    ).toBeInTheDocument();
     // A credit is available, not owed — the settlement figure names it that way.
     expect(within(editor).getByText('Credit still available')).toBeInTheDocument();
     expect(screen.queryByText('Due date')).toBeNull();

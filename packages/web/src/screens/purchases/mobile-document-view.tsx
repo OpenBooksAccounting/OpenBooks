@@ -3,7 +3,8 @@ import type { ReactElement, ReactNode } from 'react';
 import { Button, Pill, formatMoney } from '../../components';
 import type { PillTone } from '../../components';
 import { cx } from '../../lib/cx';
-import { STATUS_LABELS, vocabularyFor } from './ap-document';
+import { formatDate } from '../../lib/dates';
+import { vocabularyFor } from './ap-document';
 import type { ApDocument, DocumentKind } from './ap-document';
 import { PaymentHistory } from './payment-history';
 
@@ -26,27 +27,20 @@ import { PaymentHistory } from './payment-history';
 export interface MobileDocumentViewProps {
   readonly kind: DocumentKind;
   readonly document: ApDocument;
+  /** The one status pill, already derived by the editor so the phone and desktop agree (W-13). */
+  readonly status: { readonly label: string; readonly tone: PillTone };
   readonly vendorName: string;
   readonly vendorLocation: string;
-  readonly pastDue: boolean;
   readonly actions: ReactNode;
   readonly onBack: () => void;
 }
 
-const STATUS_TONE: Readonly<Record<ApDocument['status'], PillTone>> = {
-  draft: 'muted',
-  approved: 'neutral',
-  part_paid: 'neutral',
-  paid: 'positive',
-  void: 'muted',
-};
-
 export function MobileDocumentView({
   kind,
   document,
+  status,
   vendorName,
   vendorLocation,
-  pastDue,
   actions,
   onBack,
 }: MobileDocumentViewProps): ReactElement {
@@ -62,15 +56,13 @@ export function MobileDocumentView({
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-              {referenceLabel}
-            </p>
-            <p className="font-mono text-2xl font-semibold text-text">
+            <p className="text-sm font-medium text-text-muted">{referenceLabel}</p>
+            <p className="text-2xl font-semibold tabular-nums text-text">
               #{document.documentNumber ?? '—'}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Pill tone={STATUS_TONE[document.status]}>{STATUS_LABELS[document.status]}</Pill>
+            <Pill tone={status.tone}>{status.label}</Pill>
             <Button variant="ghost" onClick={onBack} aria-label="Close">
               ✕
             </Button>
@@ -87,17 +79,11 @@ export function MobileDocumentView({
             <Pill tone="neutral">Payment pending</Pill>
           </div>
         )}
-
-        {pastDue && document.dueDate !== null && (
-          <p className="text-sm font-semibold text-danger-text">Past due: {document.dueDate}</p>
-        )}
       </div>
 
       <div className="flex items-end justify-between gap-3 rounded-lg border border-border bg-surface p-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-            {vocabulary.outstandingLabel}
-          </p>
+          <p className="text-sm font-medium text-text-muted">{vocabulary.outstandingLabel}</p>
           <p
             className={cx(
               'mt-0.5 font-mono text-xl font-semibold tabular-nums',
@@ -114,16 +100,20 @@ export function MobileDocumentView({
         <div className="text-right">
           {kind === 'bill' ? (
             <>
-              <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-                Due date
+              <p className="text-sm font-medium text-text-muted">Due date</p>
+              <p className="mt-0.5 text-sm tabular-nums text-text">
+                {formatDate(document.dueDate)}
               </p>
-              <p className="mt-0.5 font-mono text-sm text-text">{document.dueDate ?? '—'}</p>
-              <p className="mt-0.5 text-sm text-text-muted">Issued: {document.issueDate}</p>
+              <p className="mt-0.5 text-sm text-text-muted">
+                Issued: {formatDate(document.issueDate)}
+              </p>
             </>
           ) : (
             <>
-              <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">Issued</p>
-              <p className="mt-0.5 font-mono text-sm text-text">{document.issueDate}</p>
+              <p className="text-sm font-medium text-text-muted">Issued</p>
+              <p className="mt-0.5 text-sm tabular-nums text-text">
+                {formatDate(document.issueDate)}
+              </p>
             </>
           )}
         </div>
@@ -189,9 +179,7 @@ export function MobileDocumentView({
 
       {document.memo !== null && document.memo !== '' && (
         <div className="flex flex-col gap-1">
-          <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-            Notes / Terms
-          </p>
+          <p className="text-sm font-medium text-text-muted">Notes / Terms</p>
           <p className="whitespace-pre-wrap rounded-md bg-accent-soft p-3 text-sm italic text-text">
             {document.memo}
           </p>

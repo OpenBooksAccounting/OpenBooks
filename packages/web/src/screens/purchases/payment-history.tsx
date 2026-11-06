@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { Pill, ResponsiveTable, formatMoney } from '../../components';
 import { cx } from '../../lib/cx';
+import { formatDate } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
 import type { DocumentKind } from './ap-document';
 import type { Allocation, DocumentSettlement } from './queries';
@@ -82,9 +83,7 @@ export function PaymentHistory({
                   <p className="flex items-center gap-2 text-sm text-text">
                     Payment <Pill tone="neutral">Pending</Pill>
                   </p>
-                  <p className="truncate text-xs text-text-subtle">
-                    Queued — issue in disbursements
-                  </p>
+                  <p className="truncate text-sm text-text-subtle">Waiting to be issued</p>
                 </div>
                 <p className="shrink-0 font-mono text-sm tabular-nums text-text-muted">
                   {formatMoney(pending)}
@@ -101,7 +100,7 @@ export function PaymentHistory({
           <table className="w-full border-collapse">
             <caption className="sr-only">Amounts applied</caption>
             <thead>
-              <tr className="text-left text-xs text-text-subtle">
+              <tr className="text-left text-sm text-text-muted">
                 <th scope="col" className="p-2 font-medium">
                   Applied
                 </th>
@@ -123,13 +122,13 @@ export function PaymentHistory({
                     {/* Links to disbursements — the payment is built and only needs issuing (D-68). */}
                     <Link
                       to="/disbursements"
-                      className="inline-flex items-center gap-2 text-accent underline-offset-2 hover:underline"
+                      className="inline-flex items-center gap-2 text-accent-text underline-offset-2 hover:underline"
                     >
                       Payment <Pill tone="neutral">Pending</Pill>
                     </Link>
                   </td>
-                  <td className="p-2 font-mono text-sm text-text-subtle">—</td>
-                  <td className="p-2 text-sm text-text-subtle">Issue in disbursements</td>
+                  <td className="p-2 text-sm text-text-subtle">—</td>
+                  <td className="p-2 text-sm text-text-subtle">Waiting to be issued</td>
                   <td className="p-2 text-right font-mono text-sm tabular-nums text-text-muted">
                     {formatMoney(pending)}
                   </td>
@@ -138,10 +137,12 @@ export function PaymentHistory({
               {allocations.map((allocation) => (
                 <tr key={allocation.id} className="border-t border-border">
                   <td className="p-2 text-sm text-text">{labelFor(allocation.sourceType)}</td>
-                  <td className="p-2 font-mono text-sm text-text-muted">
+                  <td className="p-2 text-sm tabular-nums text-text-muted">
                     {referenceFor(allocation)}
                   </td>
-                  <td className="p-2 font-mono text-sm text-text-muted">{allocation.date}</td>
+                  <td className="p-2 text-sm tabular-nums text-text-muted">
+                    {formatDate(allocation.date)}
+                  </td>
                   <td className="p-2 text-right font-mono text-sm tabular-nums text-text">
                     {formatMoney(allocation.amount)}
                   </td>
@@ -171,7 +172,7 @@ function SummaryFigure({
 }): ReactElement {
   return (
     <div>
-      <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">{label}</p>
+      <p className="text-sm font-medium text-text-muted">{label}</p>
       <p className={cx('mt-0.5 font-mono text-base font-semibold tabular-nums', TONE[tone])}>
         {formatMoney(value)}
       </p>
@@ -184,8 +185,8 @@ function AllocationCard({ allocation }: { readonly allocation: Allocation }): Re
     <li className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
       <div className="min-w-0">
         <p className="truncate text-sm text-text">{labelFor(allocation.sourceType)}</p>
-        <p className="truncate font-mono text-xs text-text-subtle">
-          {referenceFor(allocation)} · {allocation.date}
+        <p className="truncate text-sm tabular-nums text-text-subtle">
+          {referenceFor(allocation)} · {formatDate(allocation.date)}
         </p>
       </div>
       <p className="shrink-0 font-mono text-sm tabular-nums text-text">

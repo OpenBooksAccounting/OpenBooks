@@ -55,14 +55,14 @@ describe('MobileDocumentView', () => {
         document={document()}
         vendorName="Acme Supplies"
         vendorLocation="Seattle, WA, US"
-        pastDue={false}
+        status={{ label: 'Unpaid', tone: 'accent' }}
         actions={<button type="button">Print</button>}
         onBack={() => {}}
       />,
     );
 
     expect(screen.getByText('#42')).toBeInTheDocument();
-    expect(screen.getByText('Approved')).toBeInTheDocument();
+    expect(screen.getByText('Unpaid')).toBeInTheDocument();
     expect(screen.getByText('Widgets')).toBeInTheDocument();
     // The line gross, the document total and the still-outstanding figure all agree on this
     // single-line, unpaid fixture, and `PaymentHistory` repeats a couple of them in its own
@@ -80,7 +80,7 @@ describe('MobileDocumentView', () => {
         document={document()}
         vendorName="Acme Supplies"
         vendorLocation=""
-        pastDue={false}
+        status={{ label: 'Unpaid', tone: 'accent' }}
         actions={null}
         onBack={() => {}}
       />,

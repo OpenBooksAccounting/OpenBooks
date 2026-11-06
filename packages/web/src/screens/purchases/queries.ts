@@ -34,6 +34,7 @@ export type TaxMode = Bill['taxMode'];
 
 export const purchasesKeys = {
   vendors: ['purchases', 'vendors'] as const,
+  employees: ['purchases', 'employees'] as const,
   accounts: ['purchases', 'accounts'] as const,
   taxRates: ['purchases', 'tax-rates'] as const,
   bills: (contactId: string | null, status: DocumentStatus | null, reference: string) =>
@@ -97,6 +98,28 @@ async function fetchVendors(): Promise<Contact[]> {
       }),
     ),
   );
+}
+
+/**
+ * Employee contacts, for naming the payee on an expense. An expense is a bill whose contact
+ * carries `isEmployee` (D-M2) and the server offers no `isEmployee` filter on contacts, so
+ * this pages the directory and narrows client-side — the same way the Expenses screen does,
+ * kept local here so the two screens share no module. Only fetched when a row needs it.
+ */
+async function fetchEmployees(): Promise<Contact[]> {
+  const all = await collect(async (cursor) =>
+    unwrap(await api.GET('/v1/contacts', { params: { query: pageQuery(cursor) } })),
+  );
+  return all.filter((contact) => contact.isEmployee);
+}
+
+export function useEmployees(enabled: boolean): ReadonlyMap<string, Contact> | undefined {
+  const query = useQuery({
+    queryKey: purchasesKeys.employees,
+    queryFn: fetchEmployees,
+    enabled,
+  });
+  return useMemo(() => (query.data === undefined ? undefined : index(query.data)), [query.data]);
 }
 
 async function fetchAccounts(): Promise<Account[]> {

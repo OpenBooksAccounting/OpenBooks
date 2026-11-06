@@ -1,5 +1,6 @@
 import { api, expectNoContent, idempotencyHeader, unwrap } from '../../api';
 import type { PillTone } from '../../components';
+import { DOCUMENT_STATUS, documentListStatus } from '../../lib/vocab';
 import type {
   Allocation,
   Bill,
@@ -338,10 +339,7 @@ const VOCABULARY: Readonly<Record<DocumentKind, DocumentVocabulary>> = {
     plural: 'Bills',
     ourNumberLabel: 'Our bill number',
     referenceLabel: 'Vendor’s invoice number',
-    referenceHint:
-      'The number the vendor printed on their invoice — not ours. Our own bill number is ' +
-      'assigned at approval and shown above. Approving two live bills from one vendor under ' +
-      'one of their numbers is refused (D-36).',
+    referenceHint: 'The number printed on the vendor’s invoice.',
     outstandingLabel: 'Still owed',
   },
   vendor_credit: {
@@ -349,8 +347,7 @@ const VOCABULARY: Readonly<Record<DocumentKind, DocumentVocabulary>> = {
     plural: 'Vendor credits',
     ourNumberLabel: 'Our credit number',
     referenceLabel: 'Vendor’s credit note number',
-    referenceHint:
-      'The number the vendor printed on their credit note, where they issued one — not ours.',
+    referenceHint: 'The number printed on the vendor’s credit note, if they sent one.',
     outstandingLabel: 'Credit still available',
   },
 };
@@ -359,12 +356,16 @@ export function vocabularyFor(kind: DocumentKind): DocumentVocabulary {
   return VOCABULARY[kind];
 }
 
+/**
+ * The wire status in the words AR and AP share (W-13): an approved, unpaid bill reads
+ * "Unpaid" here exactly as an invoice does, from `lib/vocab` so it cannot be spelled two ways.
+ */
 export const STATUS_LABELS: Readonly<Record<DocumentStatus, string>> = {
-  draft: 'Draft',
-  approved: 'Approved',
-  part_paid: 'Part paid',
-  paid: 'Paid',
-  void: 'Void',
+  draft: DOCUMENT_STATUS.draft.label,
+  approved: DOCUMENT_STATUS.unpaid.label,
+  part_paid: DOCUMENT_STATUS.partly_paid.label,
+  paid: DOCUMENT_STATUS.paid.label,
+  void: DOCUMENT_STATUS.void.label,
 };
 
 /**
@@ -376,17 +377,31 @@ export const STATUS_LABELS: Readonly<Record<DocumentStatus, string>> = {
  * disagreeing with the server the way a second implementation of settlement would.
  */
 export function statusPresentation(
-  item: ApDocumentSummary,
+  item: Pick<ApDocumentSummary, 'status' | 'dueDate' | 'settlement'>,
   asOf: string,
+  kind: DocumentKind = 'bill',
 ): { label: string; tone: PillTone } {
-  if (item.status === 'paid') return { label: 'Paid', tone: 'positive' };
-  if (item.status === 'void') return { label: 'Void', tone: 'muted' };
-  if (item.status === 'draft') return { label: 'Draft', tone: 'muted' };
+  if (kind === 'vendor_credit') {
+    // A credit is not "unpaid": it is available until bills have used it up.
+    switch (item.status) {
+      case 'approved':
+        return { label: 'Open', tone: 'accent' };
+      case 'part_paid':
+        return { label: 'Partly applied', tone: 'accent' };
+      case 'paid':
+        return { label: 'Applied', tone: 'positive' };
+      case 'draft':
+      case 'void':
+        return DOCUMENT_STATUS[item.status];
+    }
+  }
 
-  const overdue = item.dueDate !== null && item.dueDate < asOf;
-  if (overdue) return { label: 'Overdue', tone: 'negative' };
-
-  return { label: STATUS_LABELS[item.status], tone: 'neutral' };
+  return DOCUMENT_STATUS[
+    documentListStatus(
+      { status: item.status, outstanding: item.settlement.outstanding, dueDate: item.dueDate },
+      asOf,
+    )
+  ];
 }
 
 /**

@@ -1,17 +1,16 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
-import { presentApiError } from '../../api';
 import {
   Button,
   Dialog,
   DialogContent,
-  ErrorBanner,
   FieldError,
   MoneyInput,
   ResponsiveTable,
   formatMoney,
 } from '../../components';
+import { formatDate } from '../../lib/dates';
 import type { BillSummary } from './queries';
 
 /**
@@ -87,43 +86,38 @@ export function AllocateDialog({
     .filter((row): row is { targetId: string; amount: string } => row.amount !== null)
     .filter((row) => isPositive(row.amount));
 
-  const presented = error === null || error === undefined ? null : presentApiError(error);
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={`Apply vendor credit ${creditNumber}`}
-        description={
-          `${formatMoney(creditOutstanding)} of this credit is still available. Applying it ` +
-          `to a bill is a separate fact from approving it, and it is what reduces what is owed.`
-        }
+        description={`${formatMoney(creditOutstanding)} of this credit is still available to apply to bills.`}
+        // An apply that fails shows its reason in the dialog, not behind it (DS-F4).
+        error={error}
         footer={
           <>
             <Button onClick={() => onOpenChange(false)}>Cancel</Button>
             <Button
               variant="primary"
-              disabled={isPending || entered.length === 0}
+              loading={isPending}
+              disabled={entered.length === 0}
               onClick={() => onApply(entered)}
             >
-              {isPending ? 'Applying…' : 'Apply credit'}
+              Apply credit
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-3">
-          {presented !== null && <ErrorBanner error={error} />}
-
           {applicable.length === 0 ? (
             <p className="text-sm text-text-muted">
-              This vendor has no approved bill with anything still owed on it. A credit can only be
-              applied to a bill that has been approved.
+              This vendor has no approved bill with anything still owed. Approve a bill first.
             </p>
           ) : (
             <ResponsiveTable>
               <table className="w-full border-collapse">
                 <caption className="sr-only">Bills this credit can be applied to</caption>
                 <thead>
-                  <tr className="text-left text-xs text-text-subtle">
+                  <tr className="text-left text-sm text-text-muted">
                     <th scope="col" className="p-1 font-medium">
                       Bill
                     </th>
@@ -137,13 +131,17 @@ export function AllocateDialog({
                 </thead>
                 <tbody>
                   {applicable.map((bill) => {
-                    const label = bill.documentNumber ?? bill.id;
+                    // Never the raw id: fall back to what a person can recognise (P-6).
+                    const label =
+                      bill.documentNumber !== null
+                        ? `#${bill.documentNumber}`
+                        : (bill.reference ?? `from ${formatDate(bill.issueDate)}`);
                     return (
                       <tr key={bill.id} className="align-top">
                         <td className="p-1">
-                          <span className="font-mono text-base text-text">{label}</span>
+                          <span className="text-base text-text">{label}</span>
                           {bill.reference !== null && (
-                            <span className="block text-xs text-text-subtle">
+                            <span className="block text-sm text-text-subtle">
                               Vendor’s number {bill.reference}
                             </span>
                           )}

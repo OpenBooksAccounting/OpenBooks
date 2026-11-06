@@ -1,10 +1,22 @@
 import type { ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
 
-import { Pill, ResponsiveTable, formatMoney } from '../../components';
+import {
+  Button,
+  EmptyState,
+  Pill,
+  ROW_LINK_ROW_CLASSES,
+  ResponsiveTable,
+  RowLink,
+  formatMoney,
+} from '../../components';
+import { cx } from '../../lib/cx';
+import { formatDate } from '../../lib/dates';
+import { documentRoute } from '../../lib/routes';
 import { useIsCompact } from '../../lib/use-viewport';
 import { statusPresentation, vocabularyFor } from './ap-document';
 import type { ApDocumentSummary, DocumentKind } from './ap-document';
-import type { ReferenceData } from './queries';
+import type { Contact, ReferenceData } from './queries';
 
 /**
  * A page of bills or vendor credits.
@@ -31,34 +43,58 @@ export interface DocumentListProps {
   readonly kind: DocumentKind;
   readonly items: readonly ApDocumentSummary[];
   readonly reference: ReferenceData;
+  /**
+   * Employees, for the rows whose contact is not a vendor. An expense is a bill paid to an
+   * employee (D-M2), so it lands in this list under the employee's name rather than as an
+   * "Unknown vendor". Optional: absent until the lookup has loaded.
+   */
+  readonly employeesById?: ReadonlyMap<string, Contact> | undefined;
   /** The date the overdue pill is measured against — today, echoed from the summary. */
   readonly asOf: string;
   readonly truncated: boolean;
-  readonly onOpen: (documentId: string) => void;
+  /** Set only while a filter is narrowing the list, so the empty state can offer to clear it. */
+  readonly filtered?: { readonly onClear: () => void } | undefined;
+}
+
+interface Payee {
+  readonly name: string;
+  readonly isExpense: boolean;
 }
 
 export function DocumentList({
   kind,
   items,
   reference,
+  employeesById,
   asOf,
   truncated,
-  onOpen,
+  filtered,
 }: DocumentListProps): ReactElement {
   const vocabulary = vocabularyFor(kind);
   const isCompact = useIsCompact();
+  const navigate = useNavigate();
 
   if (items.length === 0) {
     return (
-      <p className="text-text-muted">
-        No {vocabulary.plural.toLowerCase()} match this filter. A new one starts as a draft and
-        reaches the ledger only when it is approved.
-      </p>
+      <EmptyState
+        title={`No ${vocabulary.plural.toLowerCase()} yet`}
+        body={`Enter the first ${vocabulary.singular} to start tracking what you owe.`}
+        action={
+          <Button variant="primary" onClick={() => void navigate(documentRoute(kind, 'new'))}>
+            New {vocabulary.singular}
+          </Button>
+        }
+        {...(filtered === undefined ? {} : { filtered })}
+      />
     );
   }
 
-  function vendorName(item: ApDocumentSummary): string {
-    return reference.vendorsById.get(item.contactId)?.displayName ?? 'Unknown vendor';
+  function payeeOf(item: ApDocumentSummary): Payee {
+    const vendor = reference.vendorsById.get(item.contactId);
+    if (vendor !== undefined) return { name: vendor.displayName, isExpense: false };
+    const employee = employeesById?.get(item.contactId);
+    if (employee !== undefined) return { name: employee.displayName, isExpense: true };
+    return { name: 'Unknown vendor', isExpense: false };
   }
 
   return (
@@ -66,14 +102,7 @@ export function DocumentList({
       {isCompact ? (
         <ul className="flex flex-col gap-3" aria-label={vocabulary.plural}>
           {items.map((item) => (
-            <DocumentCard
-              key={item.id}
-              kind={kind}
-              item={item}
-              vendorName={vendorName(item)}
-              asOf={asOf}
-              onOpen={onOpen}
-            />
+            <DocumentCard key={item.id} kind={kind} item={item} payee={payeeOf(item)} asOf={asOf} />
           ))}
         </ul>
       ) : (
@@ -81,7 +110,7 @@ export function DocumentList({
           <table className="w-full border-collapse">
             <caption className="sr-only">{vocabulary.plural}</caption>
             <thead>
-              <tr className="text-left text-xs text-text-subtle">
+              <tr className="text-left text-sm text-text-muted">
                 <th scope="col" className="p-2 font-medium">
                   {vocabulary.ourNumberLabel}
                 </th>
@@ -112,24 +141,28 @@ export function DocumentList({
             </thead>
             <tbody>
               {items.map((item) => {
-                const status = statusPresentation(item, asOf);
+                const status = statusPresentation(item, asOf, kind);
+                const payee = payeeOf(item);
                 return (
-                  <tr key={item.id} className="border-t border-border hover:bg-surface-hover">
-                    <td className="p-2">
-                      <button
-                        type="button"
-                        className="font-mono text-base text-accent underline-offset-2 hover:underline"
-                        onClick={() => onOpen(item.id)}
-                      >
+                  <tr key={item.id} className={cx('border-t border-border', ROW_LINK_ROW_CLASSES)}>
+                    <td className="p-2 text-base tabular-nums">
+                      <RowLink to={documentRoute(kind, item.id)}>
                         {item.documentNumber ?? 'Draft'}
-                      </button>
+                      </RowLink>
                     </td>
-                    <td className="p-2 font-mono text-base text-text">{item.reference ?? '—'}</td>
-                    <td className="p-2 text-base text-text">{vendorName(item)}</td>
-                    <td className="p-2 font-mono text-base text-text-muted">{item.issueDate}</td>
+                    <td className="p-2 text-base text-text">{item.reference ?? '—'}</td>
+                    <td className="p-2 text-base text-text">
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        {payee.name}
+                        {payee.isExpense && <Pill tone="neutral">Expense</Pill>}
+                      </span>
+                    </td>
+                    <td className="p-2 text-base tabular-nums text-text-muted">
+                      {formatDate(item.issueDate)}
+                    </td>
                     {kind === 'bill' && (
-                      <td className="p-2 font-mono text-base text-text-muted">
-                        {item.dueDate ?? '—'}
+                      <td className="p-2 text-base tabular-nums text-text-muted">
+                        {formatDate(item.dueDate)}
                       </td>
                     )}
                     <td className="p-2">
@@ -153,7 +186,7 @@ export function DocumentList({
       )}
 
       {truncated && (
-        <p className="text-xs text-text-subtle">
+        <p className="text-sm text-text-subtle">
           Showing the first page. Narrow the filter — by vendor, by status, or by the vendor’s own
           number — to reach the rest.
         </p>
@@ -165,67 +198,68 @@ export function DocumentList({
 /**
  * One bill or vendor credit as a card, for the compact tier.
  *
- * The whole card is the open control, so a tap anywhere on it does what a click on the
- * number does in the table. The amount label switches on what is left: once `outstanding`
- * is zero the card leads with the document total, and while a balance remains it leads with
- * what is still owed — the same figure the table's outstanding column shows.
+ * The whole card is the open control (`RowLink`'s stretched anchor), so a tap anywhere on it
+ * does what a click on the number does in the table. The amount label switches on what is
+ * left: once `outstanding` is zero the card leads with the document total, and while a
+ * balance remains it leads with what is still owed — the same figure the table's
+ * outstanding column shows.
  */
 function DocumentCard({
   kind,
   item,
-  vendorName,
+  payee,
   asOf,
-  onOpen,
 }: {
   readonly kind: DocumentKind;
   readonly item: ApDocumentSummary;
-  readonly vendorName: string;
+  readonly payee: Payee;
   readonly asOf: string;
-  readonly onOpen: (documentId: string) => void;
 }): ReactElement {
   const vocabulary = vocabularyFor(kind);
-  const status = statusPresentation(item, asOf);
+  const status = statusPresentation(item, asOf, kind);
   const settled = item.settlement.outstanding === '0';
   const subline =
     item.reference ?? (item.documentNumber === null ? 'Draft' : `#${item.documentNumber}`);
 
   return (
-    <li>
-      <button
-        type="button"
-        onClick={() => onOpen(item.id)}
-        className="flex w-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-left hover:bg-surface-hover"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-lg font-semibold text-text">{vendorName}</p>
-            <p className="truncate font-mono text-sm text-text-subtle">{subline}</p>
-          </div>
-          <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-1">
-            <Pill tone={status.tone}>{status.label}</Pill>
-            {item.committed !== '0' && <Pill tone="neutral">Payment pending</Pill>}
-          </div>
+    <li
+      className={cx(
+        'flex flex-col gap-3 rounded-lg border border-border bg-surface p-4',
+        ROW_LINK_ROW_CLASSES,
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-lg font-semibold text-text">
+            <RowLink to={documentRoute(kind, item.id)}>{payee.name}</RowLink>
+          </p>
+          <p className="truncate text-sm text-text-subtle">{subline}</p>
         </div>
+        <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-1">
+          <Pill tone={status.tone}>{status.label}</Pill>
+          {payee.isExpense && <Pill tone="neutral">Expense</Pill>}
+          {item.committed !== '0' && <Pill tone="neutral">Payment pending</Pill>}
+        </div>
+      </div>
 
-        <div className="flex items-end justify-between gap-3 border-t border-border pt-3">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-              {kind === 'bill' ? 'Due date' : 'Issued'}
-            </p>
-            <p className="mt-0.5 font-mono text-sm text-text">
-              {kind === 'bill' ? (item.dueDate ?? '—') : item.issueDate}
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">
-              {settled ? 'Total amount' : vocabulary.outstandingLabel}
-            </p>
-            <p className="mt-0.5 font-mono text-base font-semibold tabular-nums text-text">
-              {formatMoney(settled ? item.totals.gross : item.settlement.outstanding)}
-            </p>
-          </div>
+      <div className="flex items-end justify-between gap-3 border-t border-border pt-3">
+        <div>
+          <p className="text-sm font-medium text-text-muted">
+            {kind === 'bill' ? 'Due date' : 'Issued'}
+          </p>
+          <p className="mt-0.5 text-sm tabular-nums text-text">
+            {formatDate(kind === 'bill' ? item.dueDate : item.issueDate)}
+          </p>
         </div>
-      </button>
+        <div className="text-right">
+          <p className="text-sm font-medium text-text-muted">
+            {settled ? 'Total amount' : vocabulary.outstandingLabel}
+          </p>
+          <p className="mt-0.5 font-mono text-base font-semibold tabular-nums text-text">
+            {formatMoney(settled ? item.totals.gross : item.settlement.outstanding)}
+          </p>
+        </div>
+      </div>
     </li>
   );
 }

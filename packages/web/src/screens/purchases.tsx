@@ -1,16 +1,28 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 
-import { Button, ErrorBanner, Field, FieldLabel, Select, TextInput } from '../components';
+import {
+  Button,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FilterPanel,
+  PageHeader,
+  Select,
+  TextInput,
+} from '../components';
 import type { SelectOption } from '../components';
 import { cx } from '../lib/cx';
-import { useIsCompact } from '../lib/use-viewport';
+import { todayLocal } from '../lib/dates';
+import { documentRoute } from '../lib/routes';
+import { useUrlFilters } from '../lib/use-url-filters';
 import {
   billAsDocument,
   billSummaryAsDocument,
   compareBillsForList,
   matchesCardFilter,
+  STATUS_LABELS,
   vendorCreditAsDocument,
   vendorCreditSummaryAsDocument,
   vocabularyFor,
@@ -27,12 +39,13 @@ import {
   useBill,
   useBills,
   useBillsSummary,
+  useEmployees,
   useReferenceData,
   useVendorCredit,
   useVendorCredits,
 } from './purchases/queries';
 import { BillsSummaryCards } from './purchases/summary-cards';
-import type { BillFilters, DocumentStatus } from './purchases/queries';
+import type { DocumentStatus } from './purchases/queries';
 
 /**
  * OB-069 — purchases: bills and vendor credits.
@@ -63,19 +76,13 @@ import type { BillFilters, DocumentStatus } from './purchases/queries';
  * **Nothing here is computed that the server computes.** Status, what is outstanding, and
  * every tax figure arrive derived (D-34, D-35, D-38). This screen displays them.
  */
-type NavSeed = {
-  readonly kind?: DocumentKind;
-  readonly contactId?: string;
-  readonly reference?: string;
-};
-
 const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
   { value: 'all', label: 'Any status' },
-  { value: 'draft', label: 'Draft' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'part_paid', label: 'Part paid' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'void', label: 'Void' },
+  { value: 'draft', label: STATUS_LABELS.draft },
+  { value: 'approved', label: STATUS_LABELS.approved },
+  { value: 'part_paid', label: STATUS_LABELS.part_paid },
+  { value: 'paid', label: STATUS_LABELS.paid },
+  { value: 'void', label: STATUS_LABELS.void },
 ];
 
 const DOCUMENT_STATUSES: readonly DocumentStatus[] = [
@@ -90,12 +97,9 @@ function asStatus(value: string): DocumentStatus | null {
   return DOCUMENT_STATUSES.find((status) => status === value) ?? null;
 }
 
-/** The URL a document lives at. `null` id is the create page. Kept in one place so a link
- * and the route table cannot spell the same document two ways. */
-function documentPath(kind: DocumentKind, id: string | null): string {
-  const segment = kind === 'bill' ? 'bills' : 'vendor-credits';
-  return `/purchases/${segment}/${id ?? 'new'}`;
-}
+/** The list's filters live in the URL (DS-P2), so a filtered list can be linked and survives a
+ * reload. `tab` is the document kind; `q` is the vendor's invoice number (bills only). */
+const FILTER_DEFAULTS = { tab: 'bills', vendor: '', status: '', q: '' };
 
 export function PurchasesScreen(): ReactElement {
   return (
@@ -113,33 +117,32 @@ export function PurchasesScreen(): ReactElement {
 
 function PurchasesList(): ReactElement {
   const navigate = useNavigate();
-  const location = useLocation();
-  // The duplicate-refusal recovery arrives as navigation state (see `DocumentRoute`): it
-  // names the bill's vendor and number so this list can open filtered to the collision.
-  const seed = (location.state ?? null) as NavSeed | null;
+  const [params, setParams] = useUrlFilters(FILTER_DEFAULTS);
 
-  const [kind, setKind] = useState<DocumentKind>(seed?.kind ?? 'bill');
-  const [filters, setFilters] = useState<BillFilters>({
-    contactId: seed?.contactId ?? null,
-    status: null,
-    reference: seed?.reference ?? '',
-  });
+  const kind: DocumentKind = params.tab === 'credits' ? 'vendor_credit' : 'bill';
+  const filters = {
+    contactId: params.vendor === '' ? null : params.vendor,
+    status: asStatus(params.status),
+    reference: kind === 'bill' ? params.q : '',
+  };
   /** The summary card tapped, if any — a client-side narrowing on top of the server
    * filters (`matchesCardFilter`). Bills only; the vendor-credit tab shows no cards. */
   const [cardFilter, setCardFilter] = useState<BillCardFilter | null>(null);
-  /** Compact-tier only: the filter controls collapse behind a button, so the small screen
-   * leads with the list rather than the form. */
-  const [showFilters, setShowFilters] = useState(false);
 
-  const isCompact = useIsCompact();
   const reference = useReferenceData();
   const summary = useBillsSummary();
   /** Today, for the overdue pill — the summary's own as-at date, so the pill and the
    * "total overdue" card draw the line on the same day. */
-  const asOf = summary.data?.asOf ?? new Date().toISOString().slice(0, 10);
+  const asOf = summary.data?.asOf ?? todayLocal();
 
+  // `reference` is a bills-only server filter; a credit tab ignores `q` so a stale search
+  // does not silently narrow it.
   const bills = useBills(filters);
   const vendorCredits = useVendorCredits(filters.contactId, filters.status);
+  const hasNonVendorRow = (kind === 'bill' ? bills.items : vendorCredits.items).some(
+    (item) => reference.data !== null && !reference.data.vendorsById.has(item.contactId),
+  );
+  const employeesById = useEmployees(hasNonVendorRow);
 
   const list = kind === 'bill' ? bills : vendorCredits;
   const vocabulary = vocabularyFor(kind);
@@ -175,78 +178,73 @@ function PurchasesList(): ReactElement {
     (filters.reference.trim() !== '' ? 1 : 0);
 
   const filterControls = (
-    <div className="flex flex-col gap-3">
+    <>
       {kind === 'bill' && (
         /**
-         * The filter that exists on bills and on nothing else, presented full-width as the
-         * primary search. "Have we already entered this bill" is a question someone asks with
-         * the vendor's number in their hand; nobody looks an invoice up by the customer's
+         * The filter that exists on bills and on nothing else, presented as the primary
+         * search. "Have we already entered this bill" is a question someone asks with the
+         * vendor's number in their hand; nobody looks an invoice up by the customer's
          * purchase-order number (D-36). It stays the server-side `reference` filter — and so
          * the duplicate-recovery hook — rather than a broad text search the API does not offer.
          */
-        <Field hint="Search by the number the vendor printed, not by ours.">
+        <Field className="min-w-64 flex-1">
           <div className="relative">
             <SearchIcon />
             <TextInput
               className="pl-9"
               aria-label="Vendor’s invoice number"
               placeholder="Search by the vendor’s invoice number…"
-              value={filters.reference}
-              onChange={(event) => {
-                setFilters((current) => ({ ...current, reference: event.target.value }));
-              }}
+              value={params.q}
+              onChange={(event) => setParams({ q: event.target.value })}
             />
           </div>
         </Field>
       )}
 
-      <div className="flex flex-wrap items-end gap-4">
-        <Field className="w-64 max-w-full">
-          <FieldLabel>Vendor</FieldLabel>
-          <Select
-            value={filters.contactId ?? 'all'}
-            options={[
-              { value: 'all', label: 'Any vendor' },
-              ...(reference.data?.vendors ?? []).map((vendor) => ({
-                value: vendor.id,
-                label: vendor.displayName,
-              })),
-            ]}
-            onValueChange={(value) => {
-              setFilters((current) => ({
-                ...current,
-                contactId: value === 'all' ? null : value,
-              }));
-            }}
-          />
-        </Field>
+      <Field className="w-64 max-w-full">
+        <FieldLabel>Vendor</FieldLabel>
+        <Select
+          value={params.vendor === '' ? 'all' : params.vendor}
+          options={[
+            { value: 'all', label: 'Any vendor' },
+            ...(reference.data?.vendors ?? []).map((vendor) => ({
+              value: vendor.id,
+              label: vendor.displayName,
+            })),
+          ]}
+          onValueChange={(value) => setParams({ vendor: value === 'all' ? '' : value })}
+        />
+      </Field>
 
-        <Field className="w-40 max-w-full">
-          <FieldLabel>Status</FieldLabel>
-          <Select
-            value={filters.status ?? 'all'}
-            options={STATUS_FILTER_OPTIONS}
-            onValueChange={(value) => {
-              setFilters((current) => ({ ...current, status: asStatus(value) }));
-            }}
-          />
-        </Field>
-      </div>
-    </div>
+      <Field className="w-40 max-w-full">
+        <FieldLabel>Status</FieldLabel>
+        <Select
+          value={params.status === '' ? 'all' : params.status}
+          options={STATUS_FILTER_OPTIONS}
+          onValueChange={(value) => setParams({ status: value === 'all' ? '' : value })}
+        />
+      </Field>
+    </>
   );
+
+  const narrowed = activeFilterCount > 0 || cardFilter !== null;
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold text-text">Purchases</h1>
-
-          <div className="flex-1" />
-
-          <Button variant="primary" onClick={() => void navigate(documentPath(kind, null))}>
-            New {vocabulary.singular}
-          </Button>
-        </div>
+        <PageHeader
+          title={vocabulary.plural}
+          subtitle={
+            kind === 'bill'
+              ? 'What you owe your vendors.'
+              : 'Credits your vendors have issued to you.'
+          }
+          actions={
+            <Button variant="primary" onClick={() => void navigate(documentRoute(kind, 'new'))}>
+              New {vocabulary.singular}
+            </Button>
+          }
+        />
 
         {/**
          * Underlined tabs, but plain buttons with `aria-pressed` rather than the ARIA
@@ -261,7 +259,7 @@ function PurchasesList(): ReactElement {
               type="button"
               aria-pressed={kind === option}
               onClick={() => {
-                setKind(option);
+                setParams({ tab: option === 'bill' ? 'bills' : 'credits' });
                 setCardFilter(null);
               }}
               className={cx(
@@ -295,29 +293,7 @@ function PurchasesList(): ReactElement {
             />
           )}
 
-          {/**
-           * On a compact viewport the filter controls collapse behind a button so the small
-           * screen leads with the list; on `md` and up they sit inline. The count badge is the
-           * server filters that are set, so a collapsed panel still says whether anything is
-           * narrowing the list.
-           */}
-          {isCompact ? (
-            <div className="flex flex-col gap-3">
-              <Button
-                variant="secondary"
-                aria-expanded={showFilters}
-                onClick={() => setShowFilters((open) => !open)}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <FilterIcon />
-                  Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-                </span>
-              </Button>
-              {showFilters && filterControls}
-            </div>
-          ) : (
-            filterControls
-          )}
+          <FilterPanel activeCount={activeFilterCount}>{filterControls}</FilterPanel>
 
           {list.error != null ? (
             <ErrorBanner error={list.error} onRetry={list.refetch} />
@@ -328,9 +304,21 @@ function PurchasesList(): ReactElement {
               kind={kind}
               items={displayedSummaries}
               reference={reference.data}
+              employeesById={employeesById}
               asOf={asOf}
               truncated={list.truncated}
-              onOpen={(documentId) => void navigate(documentPath(kind, documentId))}
+              filtered={
+                narrowed
+                  ? {
+                      onClear: () => {
+                        // One patch (not `clear`): the tab stays, so clearing filters never
+                        // flips bills to credits.
+                        setParams({ vendor: '', status: '', q: '' });
+                        setCardFilter(null);
+                      },
+                    }
+                  : undefined
+              }
             />
           )}
         </>
@@ -351,6 +339,14 @@ function DocumentRoute({ kind }: { readonly kind: DocumentKind }): ReactElement 
   const reference = useReferenceData();
   const bill = useBill(kind === 'bill' ? id : null);
   const credit = useVendorCredit(kind === 'vendor_credit' ? id : null);
+  // An expense opens here too (it is a bill to an employee), and its payee is not in the
+  // vendor list, so name it from the employee lookup instead of "this vendor".
+  const documentContactId = (kind === 'bill' ? bill.document : credit.document)?.contactId;
+  const employeesById = useEmployees(
+    documentContactId !== undefined &&
+      reference.data !== null &&
+      !reference.data.vendorsById.has(documentContactId),
+  );
 
   /**
    * The bills a vendor credit could be applied to. Fetched for the credit's own vendor,
@@ -379,7 +375,7 @@ function DocumentRoute({ kind }: { readonly kind: DocumentKind }): ReactElement 
   const documentReady = id === null || openDocument !== null;
 
   function toList(): void {
-    void navigate('/purchases');
+    void navigate(kind === 'bill' ? '/purchases' : '/purchases?tab=credits');
   }
 
   if (reference.data === null) {
@@ -415,17 +411,18 @@ function DocumentRoute({ kind }: { readonly kind: DocumentKind }): ReactElement 
       kind={kind}
       document={openDocument}
       reference={reference.data}
+      employeesById={employeesById}
       vendorBills={kind === 'vendor_credit' ? vendorBills.items : []}
-      onCreated={(newId) => void navigate(documentPath(kind, newId), { replace: true })}
+      onCreated={(newId) => void navigate(documentRoute(kind, newId), { replace: true })}
       onDiscarded={toList}
       onBack={toList}
       onFindDuplicate={(contactId, vendorReference) => {
         // The recovery the duplicate refusal offers, and the reason `GET /v1/bills` takes a
         // `reference` filter at all (D-36): the refusal names the colliding bill, and this
-        // opens the list filtered to it — a bill is always a bill, so the seed fixes the tab.
-        void navigate('/purchases', {
-          state: { kind: 'bill', contactId, reference: vendorReference } satisfies NavSeed,
-        });
+        // opens the list filtered to it — a bill is always a bill, so the default tab is right.
+        void navigate(
+          `/purchases?${new URLSearchParams({ vendor: contactId, q: vendorReference }).toString()}`,
+        );
       }}
     />
   );
@@ -445,24 +442,6 @@ function SearchIcon(): ReactElement {
     >
       <circle cx="9" cy="9" r="6" />
       <path d="m14 14 3.5 3.5" />
-    </svg>
-  );
-}
-
-/** A funnel for the compact "Filters" button — `currentColor`, inline with the label. */
-function FilterIcon(): ReactElement {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-      className="h-4 w-4"
-    >
-      <path d="M3 5h14M6 10h8M9 15h2" />
     </svg>
   );
 }
