@@ -926,6 +926,13 @@ export async function up(db: MigrationDb): Promise<void> {
   // a discount journal applied to a bill. See that table for why an allocation
   // posts no journal, why it is deletable, what the schema cannot enforce, and why
   // `discount_journal_id` exists (D-106).
+  //
+  // `issued_with_payment_id` has no AR twin. Pay Bills issues a payment, its
+  // settlement discounts and its vendor-credit applications as one act (D-65,
+  // D-112), and only the cash names the payment as its source. This column is how
+  // the other two say which payment they were issued with, so voiding that payment
+  // can unwind them. It is not a source — `chk_ap_allocations_one_source` is
+  // unchanged — and it is null on anything applied on its own.
   // ---------------------------------------------------------------------------
   await sql`
     CREATE TABLE ap_allocations (
@@ -935,6 +942,7 @@ export async function up(db: MigrationDb): Promise<void> {
       payment_id         BINARY(16)  NULL,
       vendor_credit_id   BINARY(16)  NULL,
       discount_journal_id BINARY(16) NULL,
+      issued_with_payment_id BINARY(16) NULL,
       amount_minor       BIGINT      NOT NULL,
       allocated_on       DATE        NOT NULL,
       created_by_user_id BINARY(16)  NOT NULL,
@@ -947,6 +955,7 @@ export async function up(db: MigrationDb): Promise<void> {
       KEY idx_ap_allocations_org_payment (org_id, payment_id),
       KEY idx_ap_allocations_org_vendor_credit (org_id, vendor_credit_id),
       KEY idx_ap_allocations_org_discount_journal (org_id, discount_journal_id),
+      KEY idx_ap_allocations_org_issued_with (org_id, issued_with_payment_id),
       KEY idx_ap_allocations_org_date (org_id, allocated_on, id),
       CONSTRAINT fk_ap_allocations_org FOREIGN KEY (org_id) REFERENCES orgs (id) ON DELETE CASCADE,
       CONSTRAINT fk_ap_allocations_bill
@@ -959,6 +968,9 @@ export async function up(db: MigrationDb): Promise<void> {
       CONSTRAINT fk_ap_allocations_discount_journal
         FOREIGN KEY (org_id, discount_journal_id) REFERENCES journals (org_id, id)
         ON DELETE RESTRICT,
+      CONSTRAINT fk_ap_allocations_issued_with_payment
+        FOREIGN KEY (org_id, issued_with_payment_id) REFERENCES payments (org_id, id)
+        ON DELETE RESTRICT,
       CONSTRAINT fk_ap_allocations_author
         FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON DELETE RESTRICT,
       CONSTRAINT chk_ap_allocations_amount CHECK (amount_minor > 0),
@@ -966,6 +978,9 @@ export async function up(db: MigrationDb): Promise<void> {
         (payment_id IS NOT NULL AND vendor_credit_id IS NULL AND discount_journal_id IS NULL) OR
         (payment_id IS NULL AND vendor_credit_id IS NOT NULL AND discount_journal_id IS NULL) OR
         (payment_id IS NULL AND vendor_credit_id IS NULL AND discount_journal_id IS NOT NULL)
+      ),
+      CONSTRAINT chk_ap_allocations_issued_with CHECK (
+        issued_with_payment_id IS NULL OR payment_id IS NULL
       ),
       CONSTRAINT chk_ap_allocations_not_self CHECK (
         vendor_credit_id IS NULL OR vendor_credit_id <> bill_id

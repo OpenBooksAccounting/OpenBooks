@@ -45,6 +45,8 @@ export interface PostSettlementDiscountInput {
    * version had it.
    */
   readonly source: 'clearing' | 'payment';
+  /** The payment it is issued with; absent for `'clearing'`, whose own undo reverses it. */
+  readonly issuedWithPaymentId?: Buffer;
 }
 
 /**
@@ -102,6 +104,9 @@ export async function postSettlementDiscount(
       contactId: uuidToBuffer(input.contactId),
       available: input.amount,
       label: 'discount',
+      ...(input.issuedWithPaymentId === undefined
+        ? {}
+        : { issuedWithPaymentId: input.issuedWithPaymentId }),
     },
     allocationInputs,
     input.date,

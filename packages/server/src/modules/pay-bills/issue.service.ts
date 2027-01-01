@@ -169,7 +169,7 @@ export async function issuePendingPayment(
       if (intent.discount_amount_minor !== null && intent.discount_account_id !== null) {
         await postSettlementDiscount(
           trx,
-          discountInput(intent, contactId, request.date, pending.memo),
+          discountInput(intent, contactId, request.date, pending.memo, paymentId),
           ctx,
           author,
         );
@@ -183,6 +183,7 @@ export async function issuePendingPayment(
           intent.bill_id,
           request.date,
           author,
+          paymentId,
         );
       }
     }
@@ -256,6 +257,7 @@ function discountInput(
   contactId: string,
   date: string,
   memo: string | null,
+  paymentId: Buffer,
 ): PostSettlementDiscountInput {
   return {
     side: 'payable',
@@ -271,6 +273,7 @@ function discountInput(
     date,
     memo,
     source: 'payment',
+    issuedWithPaymentId: paymentId,
   };
 }
 
@@ -301,6 +304,7 @@ async function applyVendorCredit(
   billId: Buffer,
   date: string,
   author: Buffer,
+  paymentId: Buffer,
 ): Promise<void> {
   const credit = assertFound(
     await selectDocumentByIdForUpdate(trx, 'payable', vendorCreditId),
@@ -334,6 +338,7 @@ async function applyVendorCredit(
       (await documentTotal(trx, 'payable', vendorCreditId)) -
       (await allocatedFromDocument(trx, 'payable', vendorCreditId)),
     label: 'vendor credit',
+    issuedWithPaymentId: paymentId,
   };
 
   const remaining =

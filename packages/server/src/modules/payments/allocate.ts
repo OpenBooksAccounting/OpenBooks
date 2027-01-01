@@ -85,6 +85,11 @@ export interface AllocationSource {
   readonly available: bigint;
   /** What it is called when it runs out. */
   readonly label: 'payment' | 'credit note' | 'vendor credit' | 'discount';
+  /**
+   * The payment this discount or vendor credit is being issued with, so that
+   * voiding the payment unwinds it too. Absent when it is applied on its own.
+   */
+  readonly issuedWithPaymentId?: Buffer;
 }
 
 /**
@@ -136,6 +141,7 @@ export async function applyAllocations(
         paymentId: source.kind === 'payment' ? source.id : null,
         creditDocumentId: source.kind === 'credit_document' ? source.id : null,
         discountJournalId: source.kind === 'discount' ? source.id : null,
+        issuedWithPaymentId: source.issuedWithPaymentId ?? null,
         amountMinor: request.amount,
         // D-40: the allocation carries its own date so aging as at a past date is
         // reproducible. Using today's allocations against a past date's documents

@@ -2,6 +2,7 @@ import type { Allocation, SubledgerDocumentType } from '@openbooks/shared-types'
 
 import type { TenantDatabase } from '../../db';
 import { bufferToUuid, newUuidBuffer, tryUuidToBuffer } from '../../db';
+import { InternalError } from '../../errors';
 
 import type { SubledgerSide } from '../settings';
 
@@ -287,6 +288,8 @@ export interface NewAllocationRow {
   readonly creditDocumentId: Buffer | null;
   /** The discount's own posted journal — the third source, D-106. */
   readonly discountJournalId: Buffer | null;
+  /** The payment a discount or vendor credit was issued with. Payables only. */
+  readonly issuedWithPaymentId: Buffer | null;
   readonly amountMinor: bigint;
   readonly allocatedOn: string;
   readonly createdByUserId: Buffer;
@@ -300,6 +303,13 @@ export async function insertAllocation(
   const id = newUuidBuffer();
 
   if (side === 'receivable') {
+    if (input.issuedWithPaymentId !== null) {
+      throw new InternalError(
+        'A receivable allocation named the payment it was issued with. Only Pay Bills issues ' +
+          'settlements together, and `ar_allocations` has no column to record it in.',
+      );
+    }
+
     await db
       .insertInto('ar_allocations')
       .values({
@@ -322,6 +332,7 @@ export async function insertAllocation(
         payment_id: input.paymentId,
         vendor_credit_id: input.creditDocumentId,
         discount_journal_id: input.discountJournalId,
+        issued_with_payment_id: input.issuedWithPaymentId,
         amount_minor: input.amountMinor,
         allocated_on: input.allocatedOn,
         created_by_user_id: input.createdByUserId,
@@ -367,6 +378,37 @@ export async function deleteAllocationsForPayment(
 ): Promise<void> {
   await db.deleteFrom('ar_allocations').where('payment_id', '=', paymentId).execute();
   await db.deleteFrom('ap_allocations').where('payment_id', '=', paymentId).execute();
+}
+
+/**
+ * The discount journals posted when this payment was issued — what a void has to
+ * reverse before `deleteAllocationsIssuedWithPayment` removes their allocations.
+ *
+ * A locking read for the file header's reason: the void has already taken a
+ * snapshot by the time it holds the payment's row lock.
+ */
+export async function selectDiscountJournalsIssuedWithPayment(
+  db: TenantDatabase,
+  paymentId: Buffer,
+): Promise<readonly Buffer[]> {
+  const rows = await db
+    .selectFrom('ap_allocations')
+    .select('discount_journal_id')
+    .where('issued_with_payment_id', '=', paymentId)
+    .where('discount_journal_id', 'is not', null)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+
+  return rows.flatMap((row) => (row.discount_journal_id === null ? [] : [row.discount_journal_id]));
+}
+
+/** Removes the discount and vendor-credit allocations issued with one payment. */
+export async function deleteAllocationsIssuedWithPayment(
+  db: TenantDatabase,
+  paymentId: Buffer,
+): Promise<void> {
+  await db.deleteFrom('ap_allocations').where('issued_with_payment_id', '=', paymentId).execute();
 }
 
 /**

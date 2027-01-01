@@ -26,7 +26,12 @@ import { resolveControlAccount } from '../settings';
 import { requirePermission } from '../permissions';
 
 import { applyAllocations } from './allocate';
-import { deleteAllocationsForPayment, selectAllocations } from './allocations.repository';
+import {
+  deleteAllocationsForPayment,
+  deleteAllocationsIssuedWithPayment,
+  selectAllocations,
+  selectDiscountJournalsIssuedWithPayment,
+} from './allocations.repository';
 import { positiveMinorUnits, requireRecordingUser } from './input';
 import {
   PAYMENT_RESOURCE as RESOURCE,
@@ -375,6 +380,15 @@ export async function updatePayment(
  * is the record that this payment had once been applied to that invoice, and that
  * is the accepted cost — the payment itself remains, with its reversal beside it.
  *
+ * ## What Pay Bills issued alongside it goes too
+ *
+ * A discount was earned by paying, and a vendor credit was spent to make up what
+ * the cash did not; neither survives the payment failing. The discount posted a
+ * journal of its own (D-112), so it is reversed as well as un-applied — removing
+ * only the allocation would leave the bill fully owed in the subledger and short by
+ * the discount on the control account (C2). The credit's journal is the credit
+ * itself and stands: un-applying it makes it available again.
+ *
  * The reversal takes its own date (`voidDocumentRequestSchema`) because the
  * payment's period is frequently closed by the time an error is found, and a
  * reversal in the current period leaves the closed period's statements intact.
@@ -406,19 +420,26 @@ export async function voidPayment(
       );
     }
 
-    const reversal = await reverseJournal(
-      {
-        journalId: bufferToUuid(payment.journal_id),
-        date: request.date,
-        ...(request.memo === undefined || request.memo === null ? {} : { memo: request.memo }),
-        actorType: ctx.actorType,
-        actorId: ctx.actorId,
-        ...(ctx.invocationMode === undefined ? {} : { invocationMode: ctx.invocationMode }),
-      },
-      ctx,
-    );
+    const reverse = (journalId: Buffer) =>
+      reverseJournal(
+        {
+          journalId: bufferToUuid(journalId),
+          date: request.date,
+          ...(request.memo === undefined || request.memo === null ? {} : { memo: request.memo }),
+          actorType: ctx.actorType,
+          actorId: ctx.actorId,
+          ...(ctx.invocationMode === undefined ? {} : { invocationMode: ctx.invocationMode }),
+        },
+        ctx,
+      );
+
+    const reversal = await reverse(payment.journal_id);
+    for (const discountJournalId of await selectDiscountJournalsIssuedWithPayment(trx, id)) {
+      await reverse(discountJournalId);
+    }
 
     await deleteAllocationsForPayment(trx, id);
+    await deleteAllocationsIssuedWithPayment(trx, id);
     await updatePaymentRow(trx, id, { voidJournalId: uuidToBuffer(reversal.journalId) });
 
     return readPayment(trx, id);

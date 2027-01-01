@@ -45,6 +45,7 @@ export interface ApAllocations {
   created_by_user_id: Buffer;
   discount_journal_id: Buffer | null;
   id: Buffer;
+  issued_with_payment_id: Buffer | null;
   org_id: Buffer;
   payment_id: Buffer | null;
   updated_at: Generated<Date>;

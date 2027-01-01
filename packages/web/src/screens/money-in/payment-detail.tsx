@@ -529,6 +529,11 @@ function VoidPaymentForm({
   const intentKey = useIntentKey();
   const toast = useToast();
   const count = payment.allocations.length;
+  // Not in `payment.allocations`, which holds only what the cash itself settled.
+  const issuedWith =
+    payment.direction === 'made'
+      ? ' Any discount or vendor credit issued with it is undone too.'
+      : '';
 
   function submit(): void {
     const body = { date, memo: memo.trim() === '' ? null : memo.trim() };
@@ -554,8 +559,8 @@ function VoidPaymentForm({
       } ${contactName}`}
       description={
         count === 0
-          ? 'This reverses the payment.'
-          : `This reverses the payment and removes the ${count === 1 ? 'amount' : `${count} amounts`} applied from it, so those documents are owed again.`
+          ? `This reverses the payment.${issuedWith}`
+          : `This reverses the payment and removes the ${count === 1 ? 'amount' : `${count} amounts`} applied from it, so those documents are owed again.${issuedWith}`
       }
       error={voidPayment.isError ? voidPayment.error : null}
       footer={
