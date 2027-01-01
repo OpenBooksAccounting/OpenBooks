@@ -178,6 +178,12 @@ contrast tests, the DS-G rules, and aging addressable at `/money?view=aging`. Th
 after another and not in one transaction, so a journal posted mid-request can appear in only the
 later months until the next load.
 
+**Open: OB-296, TLS between the app and MySQL (found 2027-01-01, in the dependency update).** The pool
+in `src/db/connection.ts` has no TLS option, so database traffic is unencrypted, and `mysql2` is held
+at 3.25.x because 3.26 refuses that login without an opt-in flag. Needs a `DATABASE_SSL_*` setting
+with certificate verification (RDS in hosted, the server's own CA in Compose and testcontainers), then
+the hold can go.
+
 **Open: OB-293, server gaps the UI routes around (D-UX-14):**
 
 - estimate Sent/Accepted/Declined;

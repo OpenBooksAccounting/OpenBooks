@@ -18,6 +18,13 @@ export interface DatabaseConnectionConfig {
   readonly connectionLimit?: number;
 }
 
+/**
+ * `mysql2` is held at `~3.25` in package.json because of the login here. From 3.26 it refuses
+ * `caching_sha2_password` over a connection without TLS unless `allowPublicKeyRetrieval` is set,
+ * and this pool has no TLS option: every role fails to connect with
+ * `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. The way past it is TLS to the database (OB-296), not the
+ * flag, which accepts a substituted key from anyone on the network path.
+ */
 export function createDatabasePool(config: DatabaseConnectionConfig): Pool {
   return createPool({
     host: config.host,

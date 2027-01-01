@@ -38,7 +38,7 @@
   },
   "resolutions": {
     "@fastify/static": "10.1.10",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "brace-expansion@npm:^2.0.1": "5.0.12",
     "brace-expansion@npm:^2.0.2": "5.0.12"
   },

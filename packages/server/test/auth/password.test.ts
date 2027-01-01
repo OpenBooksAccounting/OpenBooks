@@ -50,10 +50,21 @@ describe('password hashing round-trips', () => {
     // drive-by tweak — see the commentary in `src/modules/auth/password.ts`.
     const stored = await hashPassword('parameters are encoded here');
 
-    // PHC string format, in the order libargon2 emits: m, then p, then t.
-    expect(stored.startsWith('$argon2id$v=19$m=19456,p=1,t=2$')).toBe(true);
+    // PHC string format: m, then t, then p.
+    expect(stored.startsWith('$argon2id$v=19$m=19456,t=2,p=1$')).toBe(true);
     // 32-byte output, base64 without padding.
     expect(stored.split('$').at(-1)).toHaveLength(43);
+  });
+
+  it('still accepts a digest written before argon2 0.45.2, and does not rehash it', async () => {
+    // Up to 0.45.1 the library wrote m,p,t. Every password stored until then looks like this, so
+    // refusing the order would lock those people out. Made with 0.45.1, not by rewriting a new one.
+    const stored =
+      '$argon2id$v=19$m=19456,p=1,t=2$MEQ5qK0FfL649y2xqhOOxg$A15GtHOfrQRlpKSoO/NytJpqMf9C13JZ+gWVn6k4MNg';
+
+    expect(await verifyPassword(stored, 'a password from before the upgrade')).toBe(true);
+    expect(await verifyPassword(stored, 'a different password')).toBe(false);
+    expect(needsPasswordRehash(stored)).toBe(false);
   });
 
   it('treats a stored value that is not an Argon2 digest as a failed authentication', async () => {
