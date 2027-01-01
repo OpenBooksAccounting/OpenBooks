@@ -58,6 +58,34 @@ function monthName(month: number): string {
   return MONTHS[month - 1] ?? '';
 }
 
+const LONG_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+/** `'October'`, or `'Oct'` for a chart axis. For naming a month where the year is clear. */
+export function formatMonth(iso: CalendarDate, style: 'long' | 'short' = 'long'): string {
+  const p = parse(iso);
+  if (p === null) return '—';
+  return style === 'short' ? monthName(p.month) : (LONG_MONTHS[p.month - 1] ?? '—');
+}
+
+/** `'Oct 5'`, for an axis whose range already states the year. */
+export function formatDayShort(iso: CalendarDate): string {
+  const p = parse(iso);
+  return p === null ? '—' : `${monthName(p.month)} ${p.day}`;
+}
+
 /** `'Oct 5, 2026'`. Null, undefined, or an unparseable value yields `fallback` (default `'—'`). */
 export function formatDate(iso: CalendarDate | null | undefined, fallback = '—'): string {
   if (iso === null || iso === undefined) return fallback;

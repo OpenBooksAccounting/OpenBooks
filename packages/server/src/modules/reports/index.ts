@@ -159,6 +159,11 @@ export type { ProfitAndLossAccountType } from '@openbooks/shared-types';
  * two page fetches — and `shared-types`' `general-ledger.ts` for what "the other
  * side" means on a journal with more than two lines.
  */
+export { getMonthlyProfitAndLoss } from './monthly-profit-and-loss.service';
+
+export { monthlyProfitAndLossQuerySchema } from '@openbooks/shared-types';
+export type { MonthlyProfitAndLoss, MonthlyProfitAndLossMonth } from '@openbooks/shared-types';
+
 export type { GeneralLedgerQuery } from './general-ledger.service';
 export { getGeneralLedger } from './general-ledger.service';
 

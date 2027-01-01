@@ -3,12 +3,12 @@ import type { UseQueryResult } from '@tanstack/react-query';
 
 import { api, unwrap } from '../../api';
 import type { components } from '../../api';
+import { todayLocal } from '../../lib/dates';
 
 /**
- * Home reads only endpoints that already exist, one small query per card (D-UX-9). Each hook
- * takes `enabled` so a card the caller cannot read never issues a request that would only
- * answer 403 — the permission filter here is advisory like the nav's (D-25); the service
- * still refuses.
+ * One small query per thing Home shows (D-UX-15). Each hook takes `enabled` so a card the
+ * caller cannot read never issues a request that would only answer 403 — the permission filter
+ * here is advisory like the nav's (D-25); the service still refuses.
  */
 type Schemas = components['schemas'];
 
@@ -51,23 +51,98 @@ export function useStatementLinesSummary(
   });
 }
 
-const PROPOSAL_COUNT_LIMIT = 50;
+/** The current month and the five before it: enough to see a trend, few enough for a phone. */
+const MONTHS_SHOWN = 6;
 
-/** One page is enough: past the limit the card says "50+", not an exact figure. */
-export function useProposalsToReview(
+export function useMonthlyProfitAndLoss(
   enabled: boolean,
-): UseQueryResult<{ readonly count: number; readonly more: boolean }> {
+): UseQueryResult<Schemas['MonthlyProfitAndLoss']> {
+  const asOf = todayLocal();
   return useQuery({
-    queryKey: [...HOME, 'proposals'],
+    queryKey: [...HOME, 'monthly-profit-and-loss', asOf],
     enabled,
-    queryFn: async () => {
-      const page = unwrap(
-        await api.GET('/v1/agent-proposals', {
-          params: { query: { limit: PROPOSAL_COUNT_LIMIT } },
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/reports/profit-and-loss/monthly', {
+          params: { query: { asOf, months: MONTHS_SHOWN } },
         }),
-      );
-      return { count: page.items.length, more: page.nextCursor !== null };
-    },
+      ),
+  });
+}
+
+/** Past eight weeks almost nothing open today is still due, so a longer line is only flat. */
+const WEEKS_AHEAD = 8;
+
+export function useCashProjection(enabled: boolean): UseQueryResult<Schemas['CashFlowProjection']> {
+  const asOf = todayLocal();
+  return useQuery({
+    queryKey: [...HOME, 'cash-projection', asOf],
+    enabled,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/reports/cash-flow-projection', {
+          params: { query: { asOf, granularity: 'weekly', horizon: WEEKS_AHEAD } },
+        }),
+      ),
+  });
+}
+
+export function useReceivablesByAge(enabled: boolean): UseQueryResult<Schemas['Aging']['totals']> {
+  const asOf = todayLocal();
+  return useQuery({
+    queryKey: [...HOME, 'receivables-by-age', asOf],
+    enabled,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/reports/aging', { params: { query: { asOf, ledger: 'receivable' } } }),
+      ).totals,
+  });
+}
+
+const COUNT_LIMIT = 50;
+
+/** One page is enough to count with: past the limit the figure is "50+", not exact. */
+export interface PageCount {
+  readonly count: number;
+  readonly more: boolean;
+}
+
+function countOf(page: {
+  readonly items: readonly unknown[];
+  readonly nextCursor: string | null;
+}): PageCount {
+  return { count: page.items.length, more: page.nextCursor !== null };
+}
+
+/**
+ * Journal entries nobody has posted yet. One query, not one for drafts and one for agent
+ * proposals: `GET /v1/agent-proposals` returns every draft in the organization, so showing both
+ * would count each entry twice.
+ */
+export function useUnpostedEntries(enabled: boolean): UseQueryResult<PageCount> {
+  return useQuery({
+    queryKey: [...HOME, 'unposted-entries'],
+    enabled,
+    queryFn: async () =>
+      countOf(
+        unwrap(await api.GET('/v1/journal-drafts', { params: { query: { limit: COUNT_LIMIT } } })),
+      ),
+  });
+}
+
+/** Scanned bills that have been read and are waiting for a person to check them. */
+export function useCapturesToReview(enabled: boolean): UseQueryResult<PageCount> {
+  return useQuery({
+    queryKey: [...HOME, 'captures-to-review'],
+    enabled,
+    queryFn: async () =>
+      countOf(
+        unwrap(
+          await api.GET('/v1/bills/captures', {
+            params: { query: { status: 'extracted', limit: COUNT_LIMIT } },
+          }),
+        ),
+      ),
   });
 }
 

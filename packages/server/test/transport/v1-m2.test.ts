@@ -653,6 +653,44 @@ describe('the M2 reports', () => {
     }
   });
 
+  it('serves the profit and loss by month, and refuses what its querystring does not allow', async () => {
+    const app = harness.app();
+    const scene = await ledgerScene(app, 'monthly@example.invalid', 'Monthly Books');
+    const get = (query: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/v1/reports/profit-and-loss/monthly?${query}`,
+        headers: { cookie: scene.session.cookie },
+      });
+
+    const served = await get('asOf=2026-04-15&months=2');
+    expect(served.statusCode).toBe(200);
+    expect(served.json()).toEqual({
+      asOf: '2026-04-15',
+      basis: 'accrual',
+      months: [
+        {
+          from: '2026-03-01',
+          to: '2026-03-31',
+          revenue: '150000',
+          expenses: '0',
+          netIncome: '150000',
+        },
+        { from: '2026-04-01', to: '2026-04-15', revenue: '0', expenses: '0', netIncome: '0' },
+      ],
+    });
+    expect((await get('asOf=2026-04-15')).json<{ months: unknown[] }>().months).toHaveLength(6);
+
+    for (const query of [
+      'asOf=2026-04-15&months=0',
+      'asOf=2026-04-15&months=13',
+      'asOf=2026-04-15&basis=cash',
+      'months=2',
+    ]) {
+      expect((await get(query)).statusCode, query).toBe(400);
+    }
+  });
+
   it('serves a profit and loss, a balance sheet, and a general ledger that ties', async () => {
     const app = harness.app();
     const scene = await ledgerScene(app, 'reports@example.invalid', 'Report Books');

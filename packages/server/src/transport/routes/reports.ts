@@ -3,6 +3,8 @@ import {
   CASH_FLOW_BUCKET_GRANULARITIES,
   CASH_FLOW_PROJECTION_HORIZON_MAX,
   MAX_DIMENSIONS_PER_ORG,
+  MONTHLY_PROFIT_AND_LOSS_MONTHS_DEFAULT,
+  MONTHLY_PROFIT_AND_LOSS_MONTHS_MAX,
   agingSchema,
   auditReportSchema,
   balanceSheetSchema,
@@ -10,6 +12,7 @@ import {
   calendarDateSchema,
   cashFlowProjectionSchema,
   generalLedgerSchema,
+  monthlyProfitAndLossSchema,
   pageCursorSchema,
   profitAndLossSchema,
   reportBasisSchema,
@@ -35,6 +38,7 @@ import {
   getBudgetVsActual,
   getCashFlowProjection,
   getGeneralLedger,
+  getMonthlyProfitAndLoss,
   getProfitAndLoss,
   getStatementOfCashFlows,
 } from '../../modules/reports';
@@ -319,6 +323,27 @@ const cashFlowProjectionWireQuerySchema = z.strictObject({
     }),
 });
 
+/** `months` is coerced for the reason `horizon` is above. */
+const monthlyProfitAndLossWireQuerySchema = z.strictObject({
+  asOf: calendarDateSchema.meta({
+    description:
+      'The last day to include. The final month runs from its first day to this date; every ' +
+      'earlier one is a whole calendar month.',
+  }),
+  months: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MONTHLY_PROFIT_AND_LOSS_MONTHS_MAX)
+    .optional()
+    .meta({
+      description:
+        `How many months to return, counting the one containing \`asOf\`, at most ` +
+        `${String(MONTHLY_PROFIT_AND_LOSS_MONTHS_MAX)}. Defaults to ` +
+        `${String(MONTHLY_PROFIT_AND_LOSS_MONTHS_DEFAULT)}.`,
+    }),
+});
+
 /**
  * Budget vs actual (OB-182, N). `periodId` is required — v1 compares a single period
  * (D-N4). `dimensions` and `groupBy` are the same url-encoded-JSON filter and axis
@@ -398,6 +423,31 @@ export function registerReportRoutes(app: App): void {
       );
 
       return wireValue(report);
+    },
+  );
+
+  app.get(
+    '/v1/reports/profit-and-loss/monthly',
+    {
+      onRequest: requireOrgScope,
+      schema: {
+        operationId: 'getMonthlyProfitAndLoss',
+        summary: 'Profit and loss totals by month',
+        description:
+          'Revenue, expenses and net income for each of the last `months` calendar months, ' +
+          'ending at `asOf`. Each entry equals the profit and loss `totals` for its `from` and ' +
+          '`to`, on the org’s default reporting basis. Takes `reports.read`.',
+        tags: [TAG],
+        querystring: monthlyProfitAndLossWireQuerySchema,
+        response: { 200: monthlyProfitAndLossSchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (request): Promise<z.infer<typeof monthlyProfitAndLossSchema>> => {
+      const { asOf, months } = request.query;
+      return getMonthlyProfitAndLoss(
+        { asOf, ...(months === undefined ? {} : { months }) },
+        getContext(),
+      );
     },
   );
 
@@ -610,10 +660,10 @@ export function registerReportRoutes(app: App): void {
           '(money out) bucketed by **due date** rather than by how overdue they are, projected ' +
           'across `horizon` buckets of `granularity` width. An amount already overdue lands in ' +
           'the earliest bucket instead of being excluded — it is money expected now, not money a ' +
-          'stale due date should hide. `includesRecurringCommitments` is always `false`: ' +
-          'recurring journals do not exist yet, so this forecast only knows about money already ' +
-          'sitting in the AR/AP subledgers as an invoice or a bill. Takes `reports.read` and ' +
-          'only that.',
+          'stale due date should hide. `includesRecurringCommitments` is always `false`: the ' +
+          'forecast does not include recurring journals or recurring invoices, only money ' +
+          'already sitting in the AR/AP subledgers as an invoice or a bill. Takes ' +
+          '`reports.read` and only that.',
         tags: [TAG],
         querystring: cashFlowProjectionWireQuerySchema,
         response: { 200: cashFlowProjectionSchema, ...ERROR_RESPONSES },

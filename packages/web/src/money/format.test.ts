@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatMinorUnits,
   formatMoney,
+  formatMoneyCompact,
   MoneyFormatError,
   toMinorUnits,
   tryToMinorUnits,
@@ -148,5 +149,14 @@ describe('tryToMinorUnits', () => {
     expect(tryToMinorUnits('-')).toBeNull();
     expect(tryToMinorUnits('1.005')).toBeNull();
     expect(tryToMinorUnits('19.99')).toBe('1999');
+  });
+});
+
+describe('formatMoneyCompact', () => {
+  it('rounds for an axis label, and keeps the sign', () => {
+    expect(formatMoneyCompact('0')).toBe('$0');
+    expect(formatMoneyCompact('1200000')).toBe('$12K');
+    expect(formatMoneyCompact('3451100')).toBe('$34.5K');
+    expect(formatMoneyCompact('-50000')).toBe('-$500');
   });
 });

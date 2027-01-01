@@ -76,6 +76,25 @@ export {
 } from './profit-and-loss';
 
 /**
+ * Profit and loss totals by month. Read `monthly-profit-and-loss.ts` for why it
+ * carries totals only.
+ */
+export {
+  MONTHLY_PROFIT_AND_LOSS_MONTHS_DEFAULT,
+  MONTHLY_PROFIT_AND_LOSS_MONTHS_MAX,
+} from './monthly-profit-and-loss';
+export type {
+  MonthlyProfitAndLoss,
+  MonthlyProfitAndLossMonth,
+  MonthlyProfitAndLossQueryParams,
+} from './monthly-profit-and-loss';
+export {
+  monthlyProfitAndLossMonthSchema,
+  monthlyProfitAndLossQuerySchema,
+  monthlyProfitAndLossSchema,
+} from './monthly-profit-and-loss';
+
+/**
  * The general ledger (OB-044). Read `general-ledger.ts` for what "the other side"
  * means on a journal with more than two lines, and for why the three balances ride
  * on every page rather than only on the first.

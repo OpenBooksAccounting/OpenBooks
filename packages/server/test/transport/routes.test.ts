@@ -160,6 +160,7 @@ describe('the /v1 route table', () => {
         'updateRole',
         'deleteRole',
         'getProfitAndLoss',
+        'getMonthlyProfitAndLoss',
         'getBalanceSheet',
         'getGeneralLedger',
         // K (cash-basis reporting): the two cash-flow statements (OB-157, OB-158).

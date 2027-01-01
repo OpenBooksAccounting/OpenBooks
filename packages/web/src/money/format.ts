@@ -130,6 +130,23 @@ export function formatMoney(wireAmount: string): string {
   return CURRENCY_FORMATTER.format(decimal as Intl.StringNumericLiteral);
 }
 
+const COMPACT_FORMATTER = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  notation: 'compact',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+});
+
+/**
+ * `"1200000"` → `"$12K"`. **Chart axes and point labels only** (DS-G4): it rounds, and every
+ * other place an amount appears owes the reader the exact figure. Uses the same string
+ * overload as `formatMoney`.
+ */
+export function formatMoneyCompact(wireAmount: string): string {
+  return COMPACT_FORMATTER.format(formatMinorUnits(wireAmount) as Intl.StringNumericLiteral);
+}
+
 /**
  * What a person may type into an amount field: an optional sign, digits, at most one
  * decimal point, and at most `MINOR_UNIT_EXPONENT` digits after it. Either side of the

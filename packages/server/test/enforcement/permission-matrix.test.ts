@@ -230,6 +230,7 @@ import {
   getBudgetVsActual,
   getCashFlowProjection,
   getGeneralLedger,
+  getMonthlyProfitAndLoss,
   getProfitAndLoss,
   getStatementOfCashFlows,
 } from '../../src/modules/reports';
@@ -1542,6 +1543,12 @@ const OPERATIONS: readonly Operation[] = [
     operationId: 'getProfitAndLoss',
     permission: 'reports.read',
     call: (s) => getProfitAndLoss({}, s.ctx),
+  },
+  {
+    name: 'getMonthlyProfitAndLoss',
+    operationId: 'getMonthlyProfitAndLoss',
+    permission: 'reports.read',
+    call: (s) => getMonthlyProfitAndLoss({ asOf: s.date }, s.ctx),
   },
   {
     name: 'getBalanceSheet',

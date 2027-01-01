@@ -22381,6 +22381,122 @@
         "pattern": "^-?(?:0|[1-9][0-9]*)$",
         "type": "string"
       },
+      "MonthlyProfitAndLoss": {
+        "additionalProperties": false,
+        "description": "Revenue, expenses and net income per calendar month, oldest first, ending with the month containing `asOf`. Amounts are signed as the profit and loss `totals` are, and a month with no postings is present at zero.",
+        "properties": {
+          "asOf": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "basis": {
+            "description": "The recognition basis: `accrual` (a document counts when raised) or `cash` (when a payment settles it, proportionally for partials). On a request it overrides the org’s default for this one run; on a response it states which basis produced the numbers.",
+            "enum": [
+              "accrual",
+              "cash"
+            ],
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyProfitAndLossMonth"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "basis",
+          "months"
+        ],
+        "type": "object"
+      },
+      "MonthlyProfitAndLossInput": {
+        "additionalProperties": false,
+        "description": "Revenue, expenses and net income per calendar month, oldest first, ending with the month containing `asOf`. Amounts are signed as the profit and loss `totals` are, and a month with no postings is present at zero.",
+        "properties": {
+          "asOf": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "basis": {
+            "description": "The recognition basis: `accrual` (a document counts when raised) or `cash` (when a payment settles it, proportionally for partials). On a request it overrides the org’s default for this one run; on a response it states which basis produced the numbers.",
+            "enum": [
+              "accrual",
+              "cash"
+            ],
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyProfitAndLossMonthInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "basis",
+          "months"
+        ],
+        "type": "object"
+      },
+      "MonthlyProfitAndLossMonth": {
+        "additionalProperties": false,
+        "description": "One calendar month’s profit and loss totals, both bounds inclusive. `to` is the month’s last day, except in the final entry, where it is `asOf`.",
+        "properties": {
+          "expenses": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "from": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "netIncome": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "revenue": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "to": {
+            "$ref": "#/components/schemas/CalendarDate"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "revenue",
+          "expenses",
+          "netIncome"
+        ],
+        "type": "object"
+      },
+      "MonthlyProfitAndLossMonthInput": {
+        "additionalProperties": false,
+        "description": "One calendar month’s profit and loss totals, both bounds inclusive. `to` is the month’s last day, except in the final entry, where it is `asOf`.",
+        "properties": {
+          "expenses": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "from": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "netIncome": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "revenue": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "to": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "revenue",
+          "expenses",
+          "netIncome"
+        ],
+        "type": "object"
+      },
       "OAuthAuthorizationDetails": {
         "additionalProperties": false,
         "description": "The client name and requested scopes the consent screen shows, plus whether the user has already granted a superset of them.",
@@ -52067,7 +52183,7 @@
     },
     "/v1/reports/cash-flow-projection": {
       "get": {
-        "description": "Forecasts cash forward from `asOf`: opening cash — this org’s cash and bank account balances at the close of that date — plus outstanding invoices (money in) and bills (money out) bucketed by **due date** rather than by how overdue they are, projected across `horizon` buckets of `granularity` width. An amount already overdue lands in the earliest bucket instead of being excluded — it is money expected now, not money a stale due date should hide. `includesRecurringCommitments` is always `false`: recurring journals do not exist yet, so this forecast only knows about money already sitting in the AR/AP subledgers as an invoice or a bill. Takes `reports.read` and only that.",
+        "description": "Forecasts cash forward from `asOf`: opening cash — this org’s cash and bank account balances at the close of that date — plus outstanding invoices (money in) and bills (money out) bucketed by **due date** rather than by how overdue they are, projected across `horizon` buckets of `granularity` width. An amount already overdue lands in the earliest bucket instead of being excluded — it is money expected now, not money a stale due date should hide. `includesRecurringCommitments` is always `false`: the forecast does not include recurring journals or recurring invoices, only money already sitting in the AR/AP subledgers as an invoice or a bill. Takes `reports.read` and only that.",
         "operationId": "getCashFlowProjection",
         "parameters": [
           {
@@ -52499,6 +52615,59 @@
           }
         },
         "summary": "Profit and loss",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/v1/reports/profit-and-loss/monthly": {
+      "get": {
+        "description": "Revenue, expenses and net income for each of the last `months` calendar months, ending at `asOf`. Each entry equals the profit and loss `totals` for its `from` and `to`, on the org’s default reporting basis. Takes `reports.read`.",
+        "operationId": "getMonthlyProfitAndLoss",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "description": "How many months to return, counting the one containing `asOf`, at most 12. Defaults to 6.",
+            "in": "query",
+            "name": "months",
+            "required": false,
+            "schema": {
+              "maximum": 12,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyProfitAndLoss"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Profit and loss totals by month",
         "tags": [
           "reports"
         ]

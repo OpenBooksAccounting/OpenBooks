@@ -113,6 +113,10 @@ const PAIRS: ReadonlyArray<readonly [string, readonly string[], number]> = [
   ['danger-on', ['danger', 'danger-hover'], 4.5],
   ['border-control', ['surface', 'canvas', 'surface-sunken', 'surface-overlay'], 3],
   ['focus', ['surface', 'canvas'], 3],
+  // Chart marks are graphics, not text: WCAG 1.4.11's 3:1 (DS-G2).
+  ['chart-1', ['surface', 'canvas'], 3],
+  ['chart-2', ['surface', 'canvas'], 3],
+  ['chart-late', ['surface', 'canvas'], 3],
 ];
 
 const EPSILON = 0.01;

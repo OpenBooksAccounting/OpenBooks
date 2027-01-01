@@ -151,14 +151,15 @@ describe('the route guard', () => {
   });
 
   it('lands on Home, whatever the caller can otherwise reach', async () => {
-    signedInAs(identity({ permissions: ['reports.read'] }));
+    // A permission Home reads nothing with: this suite answers every request with the identity.
+    signedInAs(identity({ permissions: ['contacts.read'] }));
     renderAt('/');
 
-    expect(await screen.findByRole('link', { name: 'Reports' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Customers' })).toBeInTheDocument();
 
     /**
      * `waitFor`, where the sibling test below asserts the path synchronously — and the
-     * difference is not style. This case renders at `/` and lands on `/reports` through
+     * difference is not style. This case renders at `/` and lands on `/home` through
      * a `<Navigate>`, so there are two settlements: the nav appears once the identity
      * query resolves, and the location changes on the render after that. Awaiting the
      * link only guarantees the first, so a synchronous read of the path observed `/`

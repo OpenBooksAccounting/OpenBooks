@@ -68,9 +68,21 @@ function titleFor(view: View, direction: string): string {
 }
 
 export function MoneyInScreen(): ReactElement {
-  const [view, setView] = useState<View>('payments');
   const [recording, setRecording] = useState(false);
   const [params, setParams] = useSearchParams();
+  // In the URL so Home can link straight to aging, and a refresh stays on it.
+  const view: View = params.get('view') === 'aging' ? 'aging' : 'payments';
+  const setView = (next: View): void => {
+    setParams(
+      (previous) => {
+        const query = new URLSearchParams(previous);
+        if (next === 'aging') query.set('view', 'aging');
+        else query.delete('view');
+        return query;
+      },
+      { replace: true },
+    );
+  };
   const direction = params.get('direction') ?? 'received';
 
   return (

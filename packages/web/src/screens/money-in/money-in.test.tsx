@@ -139,11 +139,11 @@ function summaryOf(full: Payment): PaymentSummary {
   };
 }
 
-function renderScreen(): void {
+function renderScreen(at = '/money'): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
       <ToastProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[at]}>
           <MoneyInScreen />
         </MemoryRouter>
         <Toaster />
@@ -493,6 +493,14 @@ describe('MoneyInScreen — aging', () => {
       }),
     );
   }
+
+  it('opens on aging from a link, which is how Home gets there', () => {
+    stubDirectories();
+    stub('GET', '/v1/payments', () => json(200, { items: [], nextCursor: null }));
+    stubAging();
+    renderScreen('/money?view=aging');
+    expect(screen.getByRole('heading', { name: 'Aging', level: 1 })).toBeVisible();
+  });
 
   it('shows unapplied credit as a negative row of its own, last, and never netted', async () => {
     const user = userEvent.setup();

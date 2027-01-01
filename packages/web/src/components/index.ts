@@ -13,6 +13,17 @@ export type { ButtonProps, ButtonSize, ButtonVariant } from './button';
 export { ActionMenu } from './action-menu';
 export type { ActionMenuItem, ActionMenuProps } from './action-menu';
 
+export { BarList, ChartLegend, ColumnChart, LineChart } from './charts';
+export type {
+  BarListProps,
+  BarListRow,
+  ChartColor,
+  ChartPoint,
+  ChartSeries,
+  ColumnChartProps,
+  LineChartProps,
+} from './charts';
+
 export { Combobox } from './combobox';
 export type { ComboboxCreateAction, ComboboxOption, ComboboxProps } from './combobox';
 
@@ -75,4 +86,10 @@ export type { ToastApi, ToastOptions } from './toast';
  * screen importing from `../components` has no reason to reach for arithmetic of its own
  * (D-13 — the module header in `src/money/format.ts` explains what that arithmetic costs).
  */
-export { formatMinorUnits, formatMoney, toMinorUnits, tryToMinorUnits } from '../money/format';
+export {
+  formatMinorUnits,
+  formatMoney,
+  formatMoneyCompact,
+  toMinorUnits,
+  tryToMinorUnits,
+} from '../money/format';

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { daysBetween, formatDate, formatDateRange, formatTimestamp, todayLocal } from './dates';
+import {
+  daysBetween,
+  formatDate,
+  formatDateRange,
+  formatDayShort,
+  formatMonth,
+  formatTimestamp,
+  todayLocal,
+} from './dates';
 
 describe('formatDate', () => {
   it('formats a calendar date without a timezone shift', () => {
@@ -60,5 +68,14 @@ describe('daysBetween', () => {
   });
   it('spans leap days', () => {
     expect(daysBetween('2028-02-28', '2028-03-01')).toBe(2);
+  });
+});
+
+describe('chart labels', () => {
+  it('names a month and a day without a zone shifting either', () => {
+    expect(formatMonth('2026-10-01')).toBe('October');
+    expect(formatMonth('2026-10-01', 'short')).toBe('Oct');
+    expect(formatDayShort('2026-12-31')).toBe('Dec 31');
+    expect(formatMonth('not a date')).toBe('—');
   });
 });

@@ -136,6 +136,26 @@ Widths are a **closed set of semantic tokens**. Tailwind's size-named widths (`m
 - **DS-P5** Empty states say what the thing is and offer the action that creates the first one.
   "No X match these filters" appears **only** when a filter is active.
 
+**Charts (DS-G).** A chart earns its place when the shape says something the number cannot: a
+trend, a gap, a distribution. Otherwise show the number.
+
+- **DS-G1** Every chart card has a title, the **one figure** that matters, a line saying what it
+  is, the chart, and a link to the full report. The report is the chart's table view, so nothing is
+  readable only by colour or hover.
+- **DS-G2** Colours are the `chart-*` roles, never `accent` or a status role. `chart-1` is the
+  first series (income, cash, not yet due), `chart-2` the second (expenses), and `chart-late` is
+  overdue money only. Each is ≥3:1 on the surface in both themes, and 1 and 2 are far enough
+  apart for every common colour-blindness. A third series needs a measured colour, not a guess.
+- **DS-G3** Text in and around a chart uses text roles, never a series colour. Two or more series
+  get a legend; one series does not.
+- **DS-G4** One y-axis, always including zero. Ticks are round and compact (`$4K`); every other
+  amount is exact. A partial period says so in its label ("Nov 1–6").
+- **DS-G5** A chart is drawn at its real pixel width, not scaled, so its 12px labels stay 12px on a
+  phone. Hovering or tapping shows exact amounts.
+- **DS-G6** State what a projection leaves out, on the card. With nothing to plot, say so in a
+  sentence; never draw an empty axis.
+- **DS-G7** Chart components live in `components/charts/`, are plain SVG, and add no dependency.
+
 ## 5. Actions (DS-A)
 
 - **DS-A1** **One primary button per view.** Other actions are `secondary`, or live in a "More"

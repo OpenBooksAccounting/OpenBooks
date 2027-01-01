@@ -3973,7 +3973,7 @@ export interface paths {
         };
         /**
          * Forward cash-flow projection
-         * @description Forecasts cash forward from `asOf`: opening cash — this org’s cash and bank account balances at the close of that date — plus outstanding invoices (money in) and bills (money out) bucketed by **due date** rather than by how overdue they are, projected across `horizon` buckets of `granularity` width. An amount already overdue lands in the earliest bucket instead of being excluded — it is money expected now, not money a stale due date should hide. `includesRecurringCommitments` is always `false`: recurring journals do not exist yet, so this forecast only knows about money already sitting in the AR/AP subledgers as an invoice or a bill. Takes `reports.read` and only that.
+         * @description Forecasts cash forward from `asOf`: opening cash — this org’s cash and bank account balances at the close of that date — plus outstanding invoices (money in) and bills (money out) bucketed by **due date** rather than by how overdue they are, projected across `horizon` buckets of `granularity` width. An amount already overdue lands in the earliest bucket instead of being excluded — it is money expected now, not money a stale due date should hide. `includesRecurringCommitments` is always `false`: the forecast does not include recurring journals or recurring invoices, only money already sitting in the AR/AP subledgers as an invoice or a bill. Takes `reports.read` and only that.
          */
         get: operations["getCashFlowProjection"];
         put?: never;
@@ -4056,6 +4056,26 @@ export interface paths {
          * @description Revenue and expense over an inclusive date range, with hierarchy subtotals and net income. Amounts are signed to their section — a positive revenue figure is money earned, a positive expense figure is money spent — and the flip keys off the account’s `type` and never its `normalBalance`, so a contra-revenue account subtracts from revenue as a discount should. Every account of the type appears, including those with no postings in the period. There is no `types` filter: a profit and loss is revenue and expense by definition. Accrual basis only in M2 (D-22), and the response says so rather than leaving it to be assumed.
          */
         get: operations["getProfitAndLoss"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/profit-and-loss/monthly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Profit and loss totals by month
+         * @description Revenue, expenses and net income for each of the last `months` calendar months, ending at `asOf`. Each entry equals the profit and loss `totals` for its `from` and `to`, on the org’s default reporting basis. Takes `reports.read`.
+         */
+        get: operations["getMonthlyProfitAndLoss"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10674,6 +10694,42 @@ export interface components {
          * @example 0
          */
         MinorUnitsInput: string;
+        /** @description Revenue, expenses and net income per calendar month, oldest first, ending with the month containing `asOf`. Amounts are signed as the profit and loss `totals` are, and a month with no postings is present at zero. */
+        MonthlyProfitAndLoss: {
+            asOf: components["schemas"]["CalendarDate"];
+            /**
+             * @description The recognition basis: `accrual` (a document counts when raised) or `cash` (when a payment settles it, proportionally for partials). On a request it overrides the org’s default for this one run; on a response it states which basis produced the numbers.
+             * @enum {string}
+             */
+            basis: "accrual" | "cash";
+            months: components["schemas"]["MonthlyProfitAndLossMonth"][];
+        };
+        /** @description Revenue, expenses and net income per calendar month, oldest first, ending with the month containing `asOf`. Amounts are signed as the profit and loss `totals` are, and a month with no postings is present at zero. */
+        MonthlyProfitAndLossInput: {
+            asOf: components["schemas"]["CalendarDateInput"];
+            /**
+             * @description The recognition basis: `accrual` (a document counts when raised) or `cash` (when a payment settles it, proportionally for partials). On a request it overrides the org’s default for this one run; on a response it states which basis produced the numbers.
+             * @enum {string}
+             */
+            basis: "accrual" | "cash";
+            months: components["schemas"]["MonthlyProfitAndLossMonthInput"][];
+        };
+        /** @description One calendar month’s profit and loss totals, both bounds inclusive. `to` is the month’s last day, except in the final entry, where it is `asOf`. */
+        MonthlyProfitAndLossMonth: {
+            expenses: components["schemas"]["MinorUnits"];
+            from: components["schemas"]["CalendarDate"];
+            netIncome: components["schemas"]["MinorUnits"];
+            revenue: components["schemas"]["MinorUnits"];
+            to: components["schemas"]["CalendarDate"];
+        };
+        /** @description One calendar month’s profit and loss totals, both bounds inclusive. `to` is the month’s last day, except in the final entry, where it is `asOf`. */
+        MonthlyProfitAndLossMonthInput: {
+            expenses: components["schemas"]["MinorUnitsInput"];
+            from: components["schemas"]["CalendarDateInput"];
+            netIncome: components["schemas"]["MinorUnitsInput"];
+            revenue: components["schemas"]["MinorUnitsInput"];
+            to: components["schemas"]["CalendarDateInput"];
+        };
         /** @description The client name and requested scopes the consent screen shows, plus whether the user has already granted a superset of them. */
         OAuthAuthorizationDetails: {
             alreadyConsented: boolean;
@@ -23910,6 +23966,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfitAndLoss"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getMonthlyProfitAndLoss: {
+        parameters: {
+            query: {
+                asOf: components["schemas"]["CalendarDateInput"];
+                /** @description How many months to return, counting the one containing `asOf`, at most 12. Defaults to 6. */
+                months?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthlyProfitAndLoss"];
                 };
             };
             /** @description Default Response */
