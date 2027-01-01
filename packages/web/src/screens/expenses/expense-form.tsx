@@ -231,7 +231,7 @@ function ExpenseFormContent({
   return (
     <DialogContent
       title={expense === null ? 'New expense' : 'Edit expense'}
-      description="Approved expenses are paid from Pay bills."
+      description="Approved expenses are paid from Bills."
       footer={
         <>
           <DialogClose asChild>

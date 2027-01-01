@@ -124,11 +124,7 @@ export function SummaryCards({ can }: { readonly can: ReadonlySet<string> }): Re
               'Nothing late'
             )
           }
-          to={
-            (bills.data?.openCount ?? 0) > 0 && can.has('pending_payments.read')
-              ? '/pay-bills'
-              : '/purchases'
-          }
+          to={(bills.data?.openCount ?? 0) > 0 ? '/purchases?state=open' : '/purchases'}
           linkLabel={
             (bills.data?.openCount ?? 0) > 0
               ? `${plural(bills.data?.openCount ?? 0, 'bill', 'bills')} to pay`

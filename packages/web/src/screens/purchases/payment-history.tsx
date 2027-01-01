@@ -12,7 +12,7 @@ import type { Allocation, DocumentSettlement } from './queries';
  * The settlement summary and applied-allocations list for an approved AP document.
  *
  * Everything here is read, never computed: `settlement` arrives from the server (D-34,
- * D-38) the same as `document-list.tsx`'s outstanding column does, and each allocation's
+ * D-38) the same as the lists' outstanding column does, and each allocation's
  * `amount` is copied straight from the wire. There is no second sum anywhere in this file —
  * a component that added the rows itself would be a second implementation of `allocated`
  * that could disagree with it at the rounding.
@@ -73,10 +73,10 @@ export function PaymentHistory({
         <ul className="flex flex-col gap-2">
           {pending !== null && (
             <li>
-              {/* Links to the disbursements page: the payment is already built and only needs
+              {/* Links to the Payments tab: the payment is already built and only needs
                   issuing (D-68), which is where that happens. */}
               <Link
-                to="/disbursements"
+                to="/purchases?tab=payments"
                 className="flex items-center justify-between gap-3 rounded-md border border-dashed border-border p-3 hover:bg-surface-hover"
               >
                 <div className="min-w-0">
@@ -121,7 +121,7 @@ export function PaymentHistory({
                   <td className="p-2 text-sm">
                     {/* Links to disbursements — the payment is built and only needs issuing (D-68). */}
                     <Link
-                      to="/disbursements"
+                      to="/purchases?tab=payments"
                       className="inline-flex items-center gap-2 text-accent-text underline-offset-2 hover:underline"
                     >
                       Payment <Pill tone="neutral">Pending</Pill>
@@ -219,7 +219,7 @@ function labelFor(sourceType: Allocation['sourceType']): string {
 /**
  * A payment carries no number of its own (D-36 numbers only the four document types), so
  * `sourceNumber` is null and this falls back to the target's number, then to the label
- * alone. A credit's own number is prefixed `#` — the same convention `document-list.tsx`
+ * alone. A credit's own number is prefixed `#` — the same convention `vendor-credit-list.tsx`
  * uses for "our number" — a payment reference is not a document number and gets none.
  */
 function referenceFor(allocation: Allocation): string {

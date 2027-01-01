@@ -10,6 +10,7 @@ import { useCallback, useRef } from 'react';
 
 import { ApiError, api, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
+import { invalidateBillsPage } from '../purchases/invalidate';
 
 /**
  * Everything OB-070 calls, and the keys it caches it under.
@@ -70,7 +71,8 @@ export const moneyInKeys = {
 
 async function invalidateAfterWrite(queryClient: QueryClient): Promise<void> {
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: moneyInKeys.payments }),
+    // A payment made is on the Bills page too, and voiding one changes what its bills owe.
+    invalidateBillsPage(queryClient),
     queryClient.invalidateQueries({ queryKey: moneyInKeys.agingScope }),
     queryClient.invalidateQueries({ queryKey: moneyInKeys.openDocumentsScope }),
   ]);

@@ -17,8 +17,10 @@ export {
   createPendingPaymentRequestSchema,
   issueOutcomeSchema,
   issuePendingPaymentRequestSchema,
+  VENDOR_PAYMENT_SORTS,
   issuePendingPaymentsRequestSchema,
   issueResultSchema,
+  listVendorPaymentsQuerySchema,
   payBillsRequestSchema,
   payableBillListSchema,
   payableBillSchema,
@@ -34,6 +36,9 @@ export {
   updatePendingPaymentRequestSchema,
   updateVendorDisbursementDetailsRequestSchema,
   vendorDisbursementDetailsSchema,
+  vendorPaymentPageSchema,
+  vendorPaymentSchema,
+  vendorPaymentSortSchema,
 } from './pay-bills';
 export type {
   CreatePendingPaymentRequest,
@@ -41,6 +46,7 @@ export type {
   IssuePendingPaymentRequest,
   IssuePendingPaymentsRequest,
   IssueResult,
+  ListVendorPaymentsQuery,
   PayBillsRequest,
   PayableBill,
   PayableBillList,
@@ -56,4 +62,6 @@ export type {
   UpdatePendingPaymentRequest,
   UpdateVendorDisbursementDetailsRequest,
   VendorDisbursementDetails,
+  VendorPayment,
+  VendorPaymentPage,
 } from './pay-bills';

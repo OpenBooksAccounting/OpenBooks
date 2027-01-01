@@ -135,7 +135,7 @@ green), and **OB-094** is subsumed. Nothing on this list remains outstanding.
 ledger asset-account picker (D-46) and deactivates/reactivates it, with `deactivateBankAccount`
 refusing an account that has an open reconciliation session (`bank_account_has_open_session`).
 
-### Initiative UX — UI usability & design system (BUILT — gate-green; OB-257…OB-292 + OB-295, D-UX-1…D-UX-15; OB-293/294 open)
+### Initiative UX — UI usability & design system (BUILT — gate-green; OB-257…OB-292 + OB-295 + OB-297, D-UX-1…D-UX-16; OB-293/294 open)
 
 **UX is BUILT (2026-11-06): `yarn check` green with 3,408 tests across 336 files (up from 3,230), and all 18 e2e narratives pass, mobile-smoke included.** It is 34 commits on `develop` (`47adaef`…`0cfca4e`), not pushed or deployed yet. Every ticket OB-257…OB-292 landed. The orchestration model held: an Opus orchestrator pinned the contracts, owned tokens, barrel, shell and integration, and ran the gate. Twenty-eight Sonnet streams worked in the main tree, never more than about 10 at once. Each owned a disjoint `screens/<dir>`, self-verified with `tsc`, per-file eslint and `vitest`, and was committed per ticket after the orchestrator re-ran its tests and lint.
 
@@ -195,6 +195,19 @@ not compile. What each mode proves is written down in `src/config/database-ssl.t
   server has the password cached and fails after a restart.
 - **Still open, and older than this ticket:** the task definitions' other database variables are named
   `DB_*`, which the config does not read (`infra/terraform/README.md`, "What to expect to break", 2).
+
+**Added after the build: OB-297, one Bills page with Pay now (D-UX-16, 2027-01-01).** It also fixed
+three faults found on the way:
+
+- **A failed payment in a batch stayed half-posted.** `POST /v1/disbursements/issue` runs inside
+  `withIdempotency`'s transaction, which every nested `transaction()` joins, so "atomic per payment"
+  (G2) did not hold over HTTP: a payment refused at its allocation left its journal, its `payments`
+  row and a used check number behind, and stayed open to be issued again. Each one now runs behind
+  `TenantDatabase.savepoint`. Any other loop that catches and continues inside a request needs it too.
+- **Aging and the bills summary ignored settlement discounts** (D-106), so a bill paid short by its
+  discount still counted as owed by that amount.
+- **Part-used vendor credits were never offered** when paying, because the query asked for
+  `status=approved` and a part-used credit is `part_paid`.
 
 **Open: OB-293, server gaps the UI routes around (D-UX-14):**
 
@@ -329,6 +342,19 @@ their ticket starts.
   covers, so nothing is on the page twice. Drafts and agent proposals are **one** row, because
   `GET /v1/agent-proposals` returns every draft in the org. Charts are hand-drawn SVG under DS-G,
   with no charting dependency.
+- **[D-UX-16] Everything about bills is one page** (owner, 2027-01-01, from a clickable mockup).
+  Bills, Bill capture, Vendor credits and Payments are tabs of `/purchases` and one menu entry;
+  Purchases in the menu goes from seven entries to four, and the old URLs redirect. Paying is an act
+  on the bills list, in a side panel, not a page to visit. **"Pay now"** queues and issues in one
+  click for anyone holding `disbursements.issue`, through the two endpoints that already did each,
+  so D-64, D-65 and D-109 stand unchanged: without that permission the same panel offers "Send to
+  be issued". A discount and a vendor credit are on by default and apply only to a bill settled in
+  full, because the server applies a credit as "whatever the bill still owes".
+  **Lists:** bills (`GET /v1/bill-register`) and payments made (`GET /v1/vendor-payments`) are
+  searched, sorted and paged on the server, by keyset on the chosen column. They are separate from
+  `GET /v1/bills` and `GET /v1/payments`, whose immutable order D-21 promises to anything that must
+  read every row once. The waiting queue is still one response, because a selection to issue spans
+  pages; it is sorted and paged in the browser.
 - **[D-UX-13] The browser scanner is a script, not a spec.** D-26 keeps e2e to one narrative per
   milestone, so the audit's contrast, size and target scanner lives at
   `packages/e2e/scripts/ui-scan.mjs`. It emits a JSON report per route in both themes at

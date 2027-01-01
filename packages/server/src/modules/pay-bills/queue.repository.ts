@@ -235,13 +235,16 @@ export async function updatePendingPaymentRow(
 // ---------------------------------------------------------------------------
 
 const PENDING_PAYMENT_INTENT_COLUMNS = [
-  'id',
-  'pending_payment_id',
-  'bill_id',
-  'pay_amount_minor',
-  'discount_amount_minor',
-  'discount_account_id',
-  'applied_vendor_credit_id',
+  'pending_payment_intents.id',
+  'pending_payment_intents.pending_payment_id',
+  'pending_payment_intents.bill_id',
+  'pending_payment_intents.pay_amount_minor',
+  'pending_payment_intents.discount_amount_minor',
+  'pending_payment_intents.discount_account_id',
+  'pending_payment_intents.applied_vendor_credit_id',
+  'ap_documents.reference as bill_reference',
+  'ap_documents.sequence_number as bill_number',
+  'ap_documents.due_date as bill_due_date',
 ] as const;
 
 export interface PendingPaymentIntentRow {
@@ -252,6 +255,9 @@ export interface PendingPaymentIntentRow {
   readonly discount_amount_minor: bigint | null;
   readonly discount_account_id: Buffer | null;
   readonly applied_vendor_credit_id: Buffer | null;
+  readonly bill_reference: string | null;
+  readonly bill_number: bigint | null;
+  readonly bill_due_date: string | null;
 }
 
 export interface NewPendingPaymentIntentRow {
@@ -285,14 +291,24 @@ export async function insertPendingPaymentIntents(
     .execute();
 }
 
+/** An intent and the bill it names, which the queue lists and sorts by. */
+function intentsWithBill(db: TenantDatabase) {
+  return db
+    .selectFrom('pending_payment_intents')
+    .innerJoin('ap_documents', (join) =>
+      join
+        .onRef('ap_documents.id', '=', 'pending_payment_intents.bill_id')
+        .onRef('ap_documents.org_id', '=', 'pending_payment_intents.org_id'),
+    )
+    .select(PENDING_PAYMENT_INTENT_COLUMNS);
+}
+
 export async function selectPendingPaymentIntents(
   db: TenantDatabase,
   pendingPaymentId: Buffer,
 ): Promise<readonly PendingPaymentIntentRow[]> {
-  return db
-    .selectFrom('pending_payment_intents')
-    .select(PENDING_PAYMENT_INTENT_COLUMNS)
-    .where('pending_payment_id', '=', pendingPaymentId)
+  return intentsWithBill(db)
+    .where('pending_payment_intents.pending_payment_id', '=', pendingPaymentId)
     .execute();
 }
 
@@ -304,10 +320,8 @@ export async function selectIntentsForPendingPayments(
   const byPendingPayment = new Map<string, PendingPaymentIntentRow[]>();
   if (pendingPaymentIds.length === 0) return byPendingPayment;
 
-  const rows = await db
-    .selectFrom('pending_payment_intents')
-    .select(PENDING_PAYMENT_INTENT_COLUMNS)
-    .where('pending_payment_id', 'in', pendingPaymentIds)
+  const rows = await intentsWithBill(db)
+    .where('pending_payment_intents.pending_payment_id', 'in', pendingPaymentIds)
     .execute();
 
   for (const row of rows) {

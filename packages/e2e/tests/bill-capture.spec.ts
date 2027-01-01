@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { chooseInCombobox, currentMonth, newRegistration } from './support/books';
 
@@ -30,10 +31,8 @@ import { chooseInCombobox, currentMonth, newRegistration } from './support/books
  * returns (`capture.service.ts` stages the capture as `extracting` before the job that reads
  * it has run), so there is no HTTP-observable "extraction is done" signal for a browser test
  * to await in-page. `page.reload()` is the deterministic way to force the review queue's
- * TanStack query to refetch; reloading also resets this screen's own `status` filter state
- * back to its default (`extracted`, "Needs review"), which happens to be exactly the signal
- * this narrative is waiting for — so the reload is both the trigger and, once the row
- * appears filtered to that status, the proof.
+ * TanStack query to refetch. The upload leaves the tab showing every status, so the
+ * row's own "Needs review" is the signal this narrative waits for.
  */
 
 const VENDOR = 'Acme Supplies';
@@ -48,6 +47,13 @@ function bill(text: string): { name: string; mimeType: string; buffer: Buffer } 
   // regardless of the declared type — this is what makes a plain-text fixture a working E2E
   // input for a screen whose real documents are scanned PDFs.
   return { name: 'bill.pdf', mimeType: 'application/pdf', buffer: Buffer.from(text, 'utf-8') };
+}
+
+/** The menu's "Bills", not the tab of the same name on the page it opens. */
+function billsMenu(page: Page): Locator {
+  return page
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('link', { name: 'Bills', exact: true });
 }
 
 test('a bill is captured, extracted, reviewed and turned into a draft bill in Purchases', async ({
@@ -94,13 +100,20 @@ line: Consulting | 1 | 120000
   });
 
   await test.step('upload the bill for extraction', async () => {
-    await page.getByRole('link', { name: 'Bill capture' }).click();
-    await expect(page.getByRole('heading', { name: 'Bill capture', level: 1 })).toBeVisible();
+    await billsMenu(page).click();
+    await expect(page.getByRole('heading', { name: 'Bills', level: 1 })).toBeVisible();
 
     // The hidden native file input carries the accessible name — the visible "Upload a
     // bill" button only opens it — exactly the `setInputFiles`-on-`getByLabel` pattern
     // `quickbooks-import.spec.ts` uses for its three CSV exports.
     await page.getByLabel('Bill file').setInputFiles(bill(BILL_TEXT));
+    // The next step reloads, which would abandon an upload still on its way.
+    await expect(page.getByText('Bill uploaded. Reading it now.')).toBeVisible();
+    // Uploaded from the Bills tab, which hands over to the one that shows it being read.
+    await expect(page.getByRole('link', { name: /^Bill capture/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
 
     // The transient `extracting` state is deliberately not asserted. With
     // QUEUE_PROVIDER=in-process and the deterministic extraction provider (the e2e
@@ -112,16 +125,15 @@ line: Consulting | 1 | 120000
   });
 
   await test.step('wait for extraction to settle, then find the matched vendor in the review queue', async () => {
-    // See the file header: a reload is what forces the query to refetch, and it also
-    // resets the Status filter to its default (`extracted`), which is the state this step
-    // is waiting to observe — so the same reload is the trigger and the retry.
+    // See the file header: a reload is what forces the query to refetch, so the same reload
+    // is the trigger and the retry.
     const matched = page
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: VENDOR, exact: true }) });
 
     await expect(async () => {
       await page.reload();
-      await expect(page.getByRole('heading', { name: 'Bill capture', level: 1 })).toBeVisible();
+      await expect(page.getByLabel('Bill file')).toBeAttached();
       await expect(matched.getByText('Needs review')).toBeVisible();
     }).toPass({ timeout: 15_000 });
   });
@@ -155,21 +167,15 @@ line: Consulting | 1 | 120000
   });
 
   await test.step('the draft bill exists in Purchases, unposted', async () => {
-    await page.getByRole('link', { name: 'Bills', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Bills', level: 1 })).toBeVisible();
+    await billsMenu(page).click();
 
     const row = page
       .getByRole('row')
-      .filter({ has: page.getByRole('cell', { name: VENDOR, exact: true }) });
+      .filter({ has: page.getByRole('link', { name: VENDOR, exact: true }) });
 
-    // Columns, in order (`document-list.tsx`): our number, the vendor's number, vendor,
-    // issued, due, status, total, outstanding. "Draft" appears twice on this row for two
-    // different reasons — no number is allocated until approval (D-36, D-38), so the
-    // number column reads "Draft" too, same as the status pill — which is exactly why the
-    // columns are read by position rather than by a single ambiguous text match.
-    const cells = row.locator('td');
-    await expect(cells.nth(0)).toHaveText('Draft');
-    await expect(cells.nth(1)).toHaveText(REFERENCE);
-    await expect(cells.nth(5)).toHaveText('Draft');
+    // No number is allocated until approval (D-36, D-38), so the draft says so beside the
+    // vendor's own number as well as in its status.
+    await expect(row).toContainText(`${REFERENCE} · Draft`);
+    await expect(row.locator('td').filter({ hasText: /^Draft$/ })).toBeVisible();
   });
 });

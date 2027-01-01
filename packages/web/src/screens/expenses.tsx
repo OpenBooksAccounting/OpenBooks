@@ -50,7 +50,7 @@ import type { BillSummary, ExpenseStatus } from './expenses/queries';
  * per `(operation, expenseId)` (`expenseIntentKey`) so a double click is one intent rather
  * than two journals. Both are confirmed first (`ConfirmDialog`, DS-F3): approving is D-38's
  * irreversible step, and the error from a refused one renders inside the dialog (DS-F4).
- * Once approved the row says reimbursement happens in Pay bills, so nobody goes looking
+ * Once approved the row says reimbursement happens from Bills, so nobody goes looking
  * here for an action that lives elsewhere.
  *
  * ## The editor stays a dialog (D-UX open question, DS-L2)
@@ -265,7 +265,7 @@ export function ExpensesScreen(): ReactElement {
           approving === null
             ? ''
             : `Approve this ${formatMoney(approving.totals.gross)} expense from ${nameOf(approving)}? ` +
-              'Once approved it can’t be edited, only voided, and it becomes payable in Pay bills.'
+              'Once approved it can’t be edited, only voided, and it appears in Bills, ready to pay.'
         }
         confirmLabel="Approve expense"
         onConfirm={confirmApprove}

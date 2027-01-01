@@ -6881,6 +6881,264 @@
         ],
         "type": "object"
       },
+      "BillRegisterPage": {
+        "additionalProperties": false,
+        "description": "One page of the bill register, in the order asked for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillRegisterRow"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many bills match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "BillRegisterPageInput": {
+        "additionalProperties": false,
+        "description": "One page of the bill register, in the order asked for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillRegisterRowInput"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many bills match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "BillRegisterRow": {
+        "additionalProperties": false,
+        "description": "One bill as the Bills page lists it.",
+        "properties": {
+          "availableToPay": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "outstanding − committed."
+          },
+          "committed": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "What open pending payments already cover (D-68)."
+          },
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "documentNumber": {
+            "anyOf": [
+              {
+                "description": "The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dueDate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gross": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "isExpense": {
+            "description": "The payee is an employee, so this bill is an expense claim (D-M2).",
+            "type": "boolean"
+          },
+          "issueDate": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "outstanding": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "Total minus allocations. Zero on a draft or a void bill (D-34)."
+          },
+          "payeeName": {
+            "type": "string"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "unpaid",
+              "part_paid",
+              "overdue",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "documentNumber",
+          "reference",
+          "contactId",
+          "payeeName",
+          "isExpense",
+          "issueDate",
+          "dueDate",
+          "state",
+          "gross",
+          "outstanding",
+          "committed",
+          "availableToPay"
+        ],
+        "type": "object"
+      },
+      "BillRegisterRowInput": {
+        "additionalProperties": false,
+        "description": "One bill as the Bills page lists it.",
+        "properties": {
+          "availableToPay": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "outstanding − committed."
+          },
+          "committed": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "What open pending payments already cover (D-68)."
+          },
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "documentNumber": {
+            "anyOf": [
+              {
+                "description": "The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dueDate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDateInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gross": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "isExpense": {
+            "description": "The payee is an employee, so this bill is an expense claim (D-M2).",
+            "type": "boolean"
+          },
+          "issueDate": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "outstanding": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "Total minus allocations. Zero on a draft or a void bill (D-34)."
+          },
+          "payeeName": {
+            "type": "string"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "unpaid",
+              "part_paid",
+              "overdue",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "documentNumber",
+          "reference",
+          "contactId",
+          "payeeName",
+          "isExpense",
+          "issueDate",
+          "dueDate",
+          "state",
+          "gross",
+          "outstanding",
+          "committed",
+          "availableToPay"
+        ],
+        "type": "object"
+      },
       "BillSummary": {
         "additionalProperties": false,
         "description": "A bill in a list, without its lines.",
@@ -24465,10 +24723,33 @@
                     }
                   ]
                 },
+                "billDueDate": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CalendarDate"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "billId": {
                   "format": "uuid",
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
                   "type": "string"
+                },
+                "billNumber": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "billReference": {
+                  "description": "The vendor’s own invoice number on the bill, denormalized for the queue.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "discountAccountId": {
                   "anyOf": [
@@ -24507,7 +24788,10 @@
                 "payAmount",
                 "discountAmount",
                 "discountAccountId",
-                "appliedVendorCreditId"
+                "appliedVendorCreditId",
+                "billReference",
+                "billNumber",
+                "billDueDate"
               ],
               "type": "object"
             },
@@ -24620,10 +24904,33 @@
                     }
                   ]
                 },
+                "billDueDate": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CalendarDateInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "billId": {
                   "format": "uuid",
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
                   "type": "string"
+                },
+                "billNumber": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "billReference": {
+                  "description": "The vendor’s own invoice number on the bill, denormalized for the queue.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "discountAccountId": {
                   "anyOf": [
@@ -24662,7 +24969,10 @@
                 "payAmount",
                 "discountAmount",
                 "discountAccountId",
-                "appliedVendorCreditId"
+                "appliedVendorCreditId",
+                "billReference",
+                "billNumber",
+                "billDueDate"
               ],
               "type": "object"
             },
@@ -35424,6 +35734,296 @@
         ],
         "type": "object"
       },
+      "VendorPayment": {
+        "additionalProperties": false,
+        "description": "One payment made, as the Bills page lists it.",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "bills": {
+            "description": "The bills it paid. A voided payment still names the ones it was issued for; one recorded by hand names none once voided, because voiding removes its allocations.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "billId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "documentNumber": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "billId",
+                "reference",
+                "documentNumber"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "date": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "payeeName": {
+            "type": "string"
+          },
+          "rail": {
+            "anyOf": [
+              {
+                "description": "How the disbursement is executed. `check` is handled in-app (a number and a printable check); `ach`/`wire` are tags for an external system, which returns the trace onto the payment reference — no NACHA or wire file is generated (D-110).",
+                "enum": [
+                  "check",
+                  "ach",
+                  "wire"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it was paid; null when it was recorded by hand rather than issued."
+          },
+          "reference": {
+            "description": "The check number, or the trace or confirmation of a transfer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Computed, never stored: `void` once a reversing journal exists, `recorded` otherwise. How much has been applied is `settlement`, not a status.",
+            "enum": [
+              "recorded",
+              "void"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "contactId",
+          "payeeName",
+          "date",
+          "amount",
+          "rail",
+          "reference",
+          "status",
+          "bills"
+        ],
+        "type": "object"
+      },
+      "VendorPaymentInput": {
+        "additionalProperties": false,
+        "description": "One payment made, as the Bills page lists it.",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "bills": {
+            "description": "The bills it paid. A voided payment still names the ones it was issued for; one recorded by hand names none once voided, because voiding removes its allocations.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "billId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "documentNumber": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "billId",
+                "reference",
+                "documentNumber"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "date": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "payeeName": {
+            "type": "string"
+          },
+          "rail": {
+            "anyOf": [
+              {
+                "description": "How the disbursement is executed. `check` is handled in-app (a number and a printable check); `ach`/`wire` are tags for an external system, which returns the trace onto the payment reference — no NACHA or wire file is generated (D-110).",
+                "enum": [
+                  "check",
+                  "ach",
+                  "wire"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it was paid; null when it was recorded by hand rather than issued."
+          },
+          "reference": {
+            "description": "The check number, or the trace or confirmation of a transfer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Computed, never stored: `void` once a reversing journal exists, `recorded` otherwise. How much has been applied is `settlement`, not a status.",
+            "enum": [
+              "recorded",
+              "void"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "contactId",
+          "payeeName",
+          "date",
+          "amount",
+          "rail",
+          "reference",
+          "status",
+          "bills"
+        ],
+        "type": "object"
+      },
+      "VendorPaymentPage": {
+        "additionalProperties": false,
+        "description": "One page of payments made, in the order asked for.",
+        "properties": {
+          "hasVoided": {
+            "description": "Whether any matching payment is void, and so missing from `totalAmount`.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VendorPayment"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many payments match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalAmount": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total",
+          "totalAmount",
+          "hasVoided"
+        ],
+        "type": "object"
+      },
+      "VendorPaymentPageInput": {
+        "additionalProperties": false,
+        "description": "One page of payments made, in the order asked for.",
+        "properties": {
+          "hasVoided": {
+            "description": "Whether any matching payment is void, and so missing from `totalAmount`.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VendorPaymentInput"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many payments match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalAmount": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total",
+          "totalAmount",
+          "hasVoided"
+        ],
+        "type": "object"
+      },
       "VendorTaxProfile": {
         "additionalProperties": false,
         "description": "A vendor's 1099/W-9 profile.",
@@ -39194,6 +39794,135 @@
         "summary": "One statement import, at whatever stage it has reached",
         "tags": [
           "bank-imports"
+        ]
+      }
+    },
+    "/v1/bill-register": {
+      "get": {
+        "description": "What the Bills page shows: who is owed, the state with the due date applied, and what is still payable. Sorted by a heading a user picked, so a row can move between pages when it changes — a client that must see every bill exactly once reads `GET /v1/bills`.",
+        "operationId": "listBillRegister",
+        "parameters": [
+          {
+            "description": "Matches the payee’s name, the vendor’s invoice number, or our bill number.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contactId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`open` is every bill with something still owed.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "draft",
+                "unpaid",
+                "part_paid",
+                "overdue",
+                "paid",
+                "void",
+                "open"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "description": "`priority` is the order someone paying bills works in: payable now, then drafts, then bills with a payment waiting, then paid, then void. It ignores `order`.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "priority",
+                "payee",
+                "due",
+                "state",
+                "owed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many bills to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PageCursorInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillRegisterPage"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "The bills list, searched, sorted and paged",
+        "tags": [
+          "bills"
         ]
       }
     },
@@ -54799,6 +55528,141 @@
         "summary": "Void an approved vendor credit",
         "tags": [
           "vendor-credits"
+        ]
+      }
+    },
+    "/v1/vendor-payments": {
+      "get": {
+        "description": "Every payment made, issued from the queue or recorded by hand, newest first unless asked otherwise. `total` and `totalAmount` cover every page. The list a screen sorts; `GET /v1/payments` is the one to read in full.",
+        "operationId": "listVendorPayments",
+        "parameters": [
+          {
+            "description": "Matches the payee’s name, a check number or trace, or a bill’s invoice number.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "How the disbursement is executed. `check` is handled in-app (a number and a printable check); `ach`/`wire` are tags for an external system, which returns the trace onto the payment reference — no NACHA or wire file is generated (D-110).",
+            "in": "query",
+            "name": "rail",
+            "required": false,
+            "schema": {
+              "enum": [
+                "check",
+                "ach",
+                "wire"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Computed, never stored: `void` once a reversing journal exists, `recorded` otherwise. How much has been applied is `settlement`, not a status.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "recorded",
+                "void"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "date",
+                "payee",
+                "rail",
+                "status",
+                "amount"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many payments to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PageCursorInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorPaymentPage"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Payments made, searched, sorted and paged",
+        "tags": [
+          "disbursements"
         ]
       }
     },

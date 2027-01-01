@@ -72,8 +72,10 @@ import {
  * ## Atomic per payment, not per run (G2/D-63)
  *
  * `issuePendingPayments` loops the ids and calls `issuePendingPayment` once per id,
- * each in its own transaction, catching a per-vendor failure rather than letting it
- * abort the batch. One bad ACH detail leaves every other vendor issued and that one
+ * each behind its own savepoint, catching a per-vendor failure rather than letting it
+ * abort the batch. A savepoint and not a transaction, because the route runs the whole
+ * loop inside `withIdempotency`'s transaction and a nested one joins it: the failed
+ * vendor's posted journal would be committed with everyone else's. One bad ACH detail leaves every other vendor issued and that one
  * `open` with its outcome recorded as `failed` — never a rollback of the batch.
  */
 
@@ -217,10 +219,9 @@ export async function issuePendingPayment(
 
 /**
  * Issues several pending payments in one call. **Atomic per payment, not per run**
- * (G2/D-63): each vendor is materialised in its own transaction via
- * `issuePendingPayment`, so a failure on one is caught here, recorded as a `failed`
- * outcome, and does not touch the others — none of which is rolled back, because
- * none of their transactions ever shared a connection with the failing one.
+ * (G2/D-63): each vendor is materialised behind its own savepoint via
+ * `issuePendingPayment`, so a failure on one is undone, recorded as a `failed`
+ * outcome, and does not touch the others.
  */
 export async function issuePendingPayments(
   input: IssuePendingPaymentsRequest,
@@ -233,7 +234,11 @@ export async function issuePendingPayments(
 
   for (const pendingPaymentId of request.pendingPaymentIds) {
     try {
-      outcomes.push(await issuePendingPayment(pendingPaymentId, { date: request.date }, ctx));
+      outcomes.push(
+        await orgScope(ctx).savepoint(() =>
+          issuePendingPayment(pendingPaymentId, { date: request.date }, ctx),
+        ),
+      );
     } catch (error) {
       outcomes.push({
         pendingPaymentId,

@@ -39,6 +39,7 @@ import {
   getBillAttachment,
   getCapture,
   getVendorCredit,
+  listBillRegister,
   listBills,
   listCaptures,
   listVendorCredits,
@@ -302,6 +303,7 @@ import {
   listDisbursementsByRail,
   listPayableBills,
   listPendingPayments,
+  listVendorPayments,
   payBills,
   updatePendingPayment,
   updateVendorDisbursementDetails,
@@ -1908,6 +1910,12 @@ const OPERATIONS: readonly Operation[] = [
     call: (s) => billsSummary({}, s.ctx),
   },
   {
+    name: 'listBillRegister',
+    operationId: 'listBillRegister',
+    permission: 'bills.read',
+    call: (s) => listBillRegister({}, s.ctx),
+  },
+  {
     name: 'updateBill',
     operationId: 'updateBill',
     permission: 'bills.write',
@@ -3167,6 +3175,12 @@ const OPERATIONS: readonly Operation[] = [
     operationId: 'listPendingPayments',
     permission: 'pending_payments.read',
     call: (s) => listPendingPayments(s.ctx),
+  },
+  {
+    name: 'listVendorPayments',
+    operationId: 'listVendorPayments',
+    permission: 'payments_made.read',
+    call: (s) => listVendorPayments({}, s.ctx),
   },
   {
     name: 'getPendingPayment',

@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { QueryClient, UseMutationResult, UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
 
 import { api, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
+import { invalidateBillsPage } from '../purchases/invalidate';
 
 /**
  * Everything OB-116 calls, and the keys it caches it under (ROADMAP D-63…D-68, D-109,
@@ -16,7 +17,6 @@ import type { IdempotentVariables, components } from '../../api';
  * Types come from `components['schemas'][…]` and are never restated by hand.
  */
 
-export type PayableBill = components['schemas']['PayableBill'];
 export type PendingPayment = components['schemas']['PendingPayment'];
 export type PendingPaymentStatus = PendingPayment['status'];
 export type Rail = PendingPayment['rail'];
@@ -72,7 +72,6 @@ const ROOT = 'pay-bills';
  * so a refetch is the whole answer, not a page of it.
  */
 export const payBillsKeys = {
-  payableBills: [ROOT, 'payable-bills'] as const,
   pendingPayments: (status: PendingPaymentStatus | null) =>
     [ROOT, 'pending-payments', status] as const,
   pendingPaymentsScope: [ROOT, 'pending-payments'] as const,
@@ -83,24 +82,7 @@ export const payBillsKeys = {
     [ROOT, 'discount-suggestion', billId, asOfDate] as const,
 };
 
-async function invalidateAfterWrite(queryClient: QueryClient): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: payBillsKeys.payableBills }),
-    queryClient.invalidateQueries({ queryKey: payBillsKeys.pendingPaymentsScope }),
-  ]);
-}
-
-/**
- * The Pay Bills window's source list — every approved, non-void, not-fully-paid bill, with
- * payability computed on read (D-34, D-68). Not paged: `PayableBillList` is a plain array.
- */
-export function usePayableBills(): UseQueryResult<readonly PayableBill[], Error> {
-  return useQuery({
-    queryKey: payBillsKeys.payableBills,
-    queryFn: async (): Promise<readonly PayableBill[]> =>
-      unwrap(await api.GET('/v1/payable-bills', {})).bills,
-  });
-}
+const invalidateAfterWrite = invalidateBillsPage;
 
 /**
  * The queue. `status` narrows server-side — `open` is what building and issuing usually
@@ -108,8 +90,10 @@ export function usePayableBills(): UseQueryResult<readonly PayableBill[], Error>
  */
 export function usePendingPayments(
   status: PendingPaymentStatus | null,
+  enabled = true,
 ): UseQueryResult<readonly PendingPayment[], Error> {
   return useQuery({
+    enabled,
     queryKey: payBillsKeys.pendingPayments(status),
     queryFn: async (): Promise<readonly PendingPayment[]> =>
       unwrap(
@@ -371,68 +355,88 @@ export function useUpdateVendorDisbursementDetails(): UseMutationResult<
 }
 
 /**
- * A vendor's spendable credits — approved, with something left on them (D-39's payables
+ * A vendor's spendable credits: approved, with something left on them (D-39's payables
  * mirror). Loaded to the end for the same reason every picker here is: an operator cannot
- * apply a credit they cannot see. Scoped per vendor and fetched only once a vendor group is
- * open, not for every payable bill up front.
+ * apply a credit they cannot see. `unappliedOnly` and no `status`, because `status` is
+ * computed and a credit that has been partly used is no longer `approved`, it is `part_paid`.
  */
-export function useVendorCredits(
-  contactId: string | null,
-): UseQueryResult<readonly VendorCredit[], Error> {
-  return useQuery({
-    queryKey: payBillsKeys.vendorCredits(contactId ?? ''),
-    queryFn: async (): Promise<readonly VendorCredit[]> => {
-      const items: VendorCredit[] = [];
-      let cursor: string | undefined;
-      for (;;) {
-        const page = unwrap(
-          await api.GET('/v1/vendor-credits', {
-            params: {
-              query: {
-                contactId: contactId ?? '',
-                status: 'approved',
-                unappliedOnly: 'true',
-                limit: PICKER_PAGE_LIMIT,
-                ...(cursor === undefined ? {} : { cursor }),
-              },
-            },
-          }),
-        );
-        items.push(...page.items);
-        if (page.nextCursor === null) return items;
-        cursor = page.nextCursor;
-      }
-    },
-    enabled: contactId !== null,
-  });
+async function fetchVendorCredits(contactId: string): Promise<readonly VendorCredit[]> {
+  const items: VendorCredit[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = unwrap(
+      await api.GET('/v1/vendor-credits', {
+        params: {
+          query: {
+            contactId,
+            unappliedOnly: 'true',
+            limit: PICKER_PAGE_LIMIT,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+        },
+      }),
+    );
+    items.push(...page.items);
+    if (page.nextCursor === null) return items;
+    cursor = page.nextCursor;
+  }
 }
 
 /**
- * The terms-driven discount preview (D-79), asked for a bill this screen is about to pay —
- * the payables side of `money-in/queries.ts`'s own `useDiscountSuggestion`, whose comment
- * explains the `204` handling this copies verbatim: not an error, the ordinary case for a
- * bill with no term, a simple term, or one whose window has passed relative to `asOfDate`.
- *
- * Unlike the money-in receipt screen — which has nowhere to post a manual-receipt discount
- * yet — this one does: `discountAmount`/`discountAccountId` are real fields on
- * `CreatePendingPaymentRequest.intents[]`, so "Apply discount" here fills them rather than
- * only narrating the suggestion.
+ * The terms-driven discount preview (D-79). A `204` is not an error: it is the ordinary answer
+ * for a bill with no term, a simple term, or one whose window has passed by `asOfDate`.
  */
-export function useDiscountSuggestion(
-  billId: string | null,
+async function fetchDiscountSuggestion(
+  billId: string,
   asOfDate: string,
-): UseQueryResult<DiscountSuggestion | null, Error> {
-  return useQuery({
-    queryKey: payBillsKeys.discountSuggestion(billId ?? '', asOfDate),
-    queryFn: async (): Promise<DiscountSuggestion | null> => {
-      const result = await api.GET('/v1/payment-terms/discount-suggestion', {
-        params: { query: { targetType: 'bill', targetId: billId ?? '', asOfDate } },
-      });
-      if (result.response.status === 204) return null;
-      return unwrap(result);
-    },
-    enabled: billId !== null && asOfDate !== '',
+): Promise<DiscountSuggestion | null> {
+  const result = await api.GET('/v1/payment-terms/discount-suggestion', {
+    params: { query: { targetType: 'bill', targetId: billId, asOfDate } },
   });
+  if (result.response.status === 204) return null;
+  return unwrap(result);
+}
+
+export interface Offers {
+  readonly creditsByVendor: ReadonlyMap<string, readonly VendorCredit[]>;
+  readonly discountsByBill: ReadonlyMap<string, DiscountSuggestion>;
+  /** Still asking. The total can change until this is false, so nothing is sent before then. */
+  readonly isPending: boolean;
+}
+
+/**
+ * What could come off a run of payments. A read that fails counts as "nothing on offer": a
+ * user without `vendor_credits.read` can still pay the bill, in full.
+ */
+export function useOffers(
+  contactIds: readonly string[],
+  billIds: readonly string[],
+  asOfDate: string,
+): Offers {
+  const credits = useQueries({
+    queries: contactIds.map((contactId) => ({
+      queryKey: payBillsKeys.vendorCredits(contactId),
+      queryFn: () => fetchVendorCredits(contactId),
+    })),
+  });
+  const discounts = useQueries({
+    queries: billIds.map((billId) => ({
+      queryKey: payBillsKeys.discountSuggestion(billId, asOfDate),
+      queryFn: () => fetchDiscountSuggestion(billId, asOfDate),
+      enabled: asOfDate !== '',
+    })),
+  });
+
+  return {
+    creditsByVendor: new Map(contactIds.map((id, index) => [id, credits[index]?.data ?? []])),
+    discountsByBill: new Map(
+      billIds.flatMap((id, index) => {
+        const offer = discounts[index]?.data;
+        return offer === undefined || offer === null ? [] : [[id, offer] as const];
+      }),
+    ),
+    isPending: [...credits, ...discounts].some((query) => query.isLoading),
+  };
 }
 
 /**

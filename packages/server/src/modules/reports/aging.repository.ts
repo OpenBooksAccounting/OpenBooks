@@ -440,15 +440,21 @@ function counterpartPosted(
 ): RawBuilder<boolean> {
   const receivable = allocations === 'ar_allocations';
 
-  // A document is reduced by either a payment or a credit, so either far end posting
-  // makes the allocation count; a credit is reduced only by the document it was applied
-  // to, which is the single case below.
+  // A document is reduced by a payment, a credit, or a settlement discount, so any of
+  // those far ends posting makes the allocation count; a credit is reduced only by the
+  // document it was applied to, which is the single case below. A discount's far end is
+  // its own journal (D-106) — left out, a bill paid short by one stayed open for it.
   if (link === 'invoice_id' || link === 'bill_id') {
     return sql<boolean>`(${postedCounterpart('payments', 'payment_id', asOf)} OR ${postedCounterpart(
       receivable ? 'ar_documents' : 'ap_documents',
       receivable ? 'credit_note_id' : 'vendor_credit_id',
       asOf,
-    )})`;
+    )} OR EXISTS (
+      SELECT 1 FROM journals AS discount_journal
+      WHERE discount_journal.id = ${sql.ref('alloc.discount_journal_id')}
+        AND discount_journal.org_id = ${sql.ref('alloc.org_id')}
+        AND discount_journal.entry_date <= ${asOf}
+    ))`;
   }
 
   return postedCounterpart(

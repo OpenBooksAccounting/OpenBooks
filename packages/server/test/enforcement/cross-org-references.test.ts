@@ -28,6 +28,7 @@ import {
   createBill,
   createDraftFromCapture,
   createVendorCredit,
+  listBillRegister,
   listBills,
   listVendorCredits,
   updateBill,
@@ -4018,6 +4019,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'listInvoices.contactId': 'a filter over the caller’s own org, asserted separately',
   'listCreditNotes.contactId': 'a filter over the caller’s own org, asserted separately',
   'listBills.contactId': 'a filter over the caller’s own org, asserted separately',
+  'listBillRegister.contactId': 'a filter over the caller’s own org, asserted separately',
   'listVendorCredits.contactId': 'a filter over the caller’s own org, asserted separately',
   'listPayments.contactId': 'a filter over the caller’s own org, asserted separately',
   // Procure-to-pay (M): the same contact filter, one on each pre-document/expense list.
@@ -4291,6 +4293,10 @@ describe('B11 — a cross-org id in a body or a query answers as a nonexistent o
           list: (id) => listCreditNotes({ contactId: id }, s.caller.ctx),
         },
         { field: 'listBills.contactId', list: (id) => listBills({ contactId: id }, s.caller.ctx) },
+        {
+          field: 'listBillRegister.contactId',
+          list: (id) => listBillRegister({ contactId: id }, s.caller.ctx),
+        },
         {
           field: 'listVendorCredits.contactId',
           list: (id) => listVendorCredits({ contactId: id }, s.caller.ctx),

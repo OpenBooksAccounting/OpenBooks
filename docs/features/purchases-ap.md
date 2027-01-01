@@ -62,10 +62,10 @@ Tables: `document_captures`, `bill_attachments`.
 
 ## Pay Bills — disbursements
 
-> **⚠️ Status: partial.** The cheque-printing plumbing and the schema/permissions exist. The
-> pending-payment queue service that ties them together **is not yet written** — there is no
-> `pending-payments.service.ts`. Treat this section as "the shape that's coming," and check the code
-> before relying on it.
+Paying starts from the Bills page (`/purchases`): tick bills, and a side panel works out the cash
+after any discount and vendor credit. **Pay now** queues the payments and issues them; **Issue
+later** leaves them under Payments, where someone with `disbursements.issue` releases them
+(decision **D-UX-16**). One payment per vendor either way.
 
 The design (decisions **D-109…D-112**):
 
@@ -92,9 +92,13 @@ flowchart LR
 - The settlement discount **reuses the cash-application primitive** (decision **D-112**) so AP and AR
   discounts can't drift.
 
-What exists in code today: `check-register.repository.ts` (gapless cheque numbers) and
-`check-output.ts` (cheque+stub PDF via pdfmake, retained via `StorageProvider`, swappable via
-`setCheckOutput`). Tables: `pending_payments`, `pending_payment_intents`, `check_number_sequences`.
+Where it lives: `queue.service.ts` (build, edit, cancel), `issue.service.ts` (the payment, its
+journal, discount and credit; each payment in a batch behind its own savepoint),
+`vendor-payments.service.ts` (every payment made, searched, sorted and paged),
+`check-register.repository.ts` (gapless check numbers) and `check-output.ts` (check and stub PDF,
+swappable via `setCheckOutput`). On the web, `screens/pay-bills/plan.ts` is the arithmetic and
+`pay-panel.tsx` the panel. Tables: `pending_payments`, `pending_payment_intents`,
+`check_number_sequences`.
 
 ---
 

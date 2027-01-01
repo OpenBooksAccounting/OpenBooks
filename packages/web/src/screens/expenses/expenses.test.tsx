@@ -156,9 +156,12 @@ describe('ExpensesScreen', () => {
     expect(screen.getByRole('heading', { name: 'Expenses' })).toBeInTheDocument();
     expect(screen.getByText('Unpaid')).toBeInTheDocument();
     expect(screen.getByText('$125.00')).toBeInTheDocument();
-    // Once approved, the row says reimbursement lives in Pay Bills — no expense-specific
+    // Once approved, the row says reimbursement happens from Bills — no expense-specific
     // reimbursement action exists on this screen at all (D-M2).
-    expect(screen.getByRole('link', { name: 'Pay bills' })).toHaveAttribute('href', '/pay-bills');
+    expect(screen.getByRole('link', { name: 'Bills' })).toHaveAttribute(
+      'href',
+      '/purchases?state=open',
+    );
     // Draft-only actions do not appear on an approved row.
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });

@@ -531,5 +531,8 @@ function toPendingPaymentIntent(row: PendingPaymentIntentRow): PendingPaymentInt
       row.discount_account_id === null ? null : bufferToUuid(row.discount_account_id),
     appliedVendorCreditId:
       row.applied_vendor_credit_id === null ? null : bufferToUuid(row.applied_vendor_credit_id),
+    billReference: row.bill_reference,
+    billNumber: row.bill_number === null ? null : row.bill_number.toString(),
+    billDueDate: row.bill_due_date,
   };
 }

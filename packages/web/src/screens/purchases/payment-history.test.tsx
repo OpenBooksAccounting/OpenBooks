@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { PaymentHistory } from './payment-history';
 import type { Allocation, DocumentSettlement } from './queries';
 
-/** The pending row is a `Link` (to `/disbursements`), so every render needs a router. */
+/** The pending row is a `Link` (to the Payments tab), so every render needs a router. */
 function renderHistory(ui: ReactElement): void {
   render(<MemoryRouter>{ui}</MemoryRouter>);
 }
@@ -96,7 +96,7 @@ describe('PaymentHistory', () => {
     expect(screen.queryByText('Nothing has been applied yet.')).toBeNull();
     expect(screen.getByText('Pending')).toBeInTheDocument();
     expect(screen.getByText('$300.00')).toBeInTheDocument();
-    expect(screen.getByRole('link')).toHaveAttribute('href', '/disbursements');
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/purchases?tab=payments');
   });
 
   it('renders no pending entry when there is nothing committed', () => {

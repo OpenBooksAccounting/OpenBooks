@@ -61,8 +61,12 @@ export interface ListResult<T> {
 /** How often to re-ask while a capture is still being read (P-8). */
 const EXTRACTION_POLL_MS = 3000;
 
-export function useBillCaptures(status: CaptureStatus | null): ListResult<DocumentCapture> {
+export function useBillCaptures(
+  status: CaptureStatus | null,
+  enabled = true,
+): ListResult<DocumentCapture> {
   const query = useQuery({
+    enabled,
     queryKey: billCapturesKeys.list(status),
     // Poll only while something is `extracting`: an idle queue costs no requests, and the
     // row flips to "Needs review" on its own once extraction lands (P-8).

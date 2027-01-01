@@ -162,7 +162,10 @@ describe('Home', () => {
 
     const owe = within(screen.getByRole('region', { name: 'You owe' }));
     expect(await owe.findByText('Nothing late')).toBeVisible();
-    expect(owe.getByRole('link', { name: '1 bill to pay' })).toHaveAttribute('href', '/pay-bills');
+    expect(owe.getByRole('link', { name: '1 bill to pay' })).toHaveAttribute(
+      'href',
+      '/purchases?state=open',
+    );
 
     // The last complete month, not the one in progress.
     const net = within(await screen.findByRole('region', { name: 'Net income, October' }));
@@ -218,6 +221,14 @@ describe('Home', () => {
     const waiting = within(await screen.findByRole('region', { name: 'Needs attention' }));
     expect(await waiting.findByText('Payments waiting to be issued')).toBeVisible();
     expect(await waiting.findByText('Scanned bills to check')).toBeVisible();
+    expect(waiting.getByRole('link', { name: 'Open payments' })).toHaveAttribute(
+      'href',
+      '/purchases?tab=payments',
+    );
+    expect(waiting.getByRole('link', { name: 'Check scanned bills' })).toHaveAttribute(
+      'href',
+      '/purchases?tab=capture',
+    );
     // No drafts in the fixture, and the rest is on the cards above.
     expect(waiting.queryByText('Journal entries not posted')).not.toBeInTheDocument();
     expect(waiting.queryByText(/overdue/i)).not.toBeInTheDocument();

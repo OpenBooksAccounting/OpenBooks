@@ -36,9 +36,12 @@ import type { NavItem, NavSection } from './nav-types';
  * Filtering is still per-leaf: a section renders when any item survives the permission
  * filter, and drops out entirely when none do.
  */
-interface PermissionedNavItem extends NavItem {
-  readonly permission: string;
-}
+/**
+ * One permission, or `anyOf` several for a page whose tabs read on different ones: holding
+ * any of them makes the page worth linking to.
+ */
+type PermissionedNavItem = NavItem &
+  ({ readonly permission: string } | { readonly anyOf: readonly string[] });
 
 interface NavGroupSpec {
   readonly label: string;
@@ -91,21 +94,15 @@ const NAV_GROUPS: readonly NavGroupSpec[] = [
   {
     label: 'Purchases',
     children: [
-      { to: '/purchases', label: 'Bills', permission: 'bills.read' },
+      // One item for bills, bill capture, vendor credits and payments: they are tabs of one
+      // page (D-UX-16), so anyone who can read any of them needs the way in.
+      {
+        to: '/purchases',
+        label: 'Bills',
+        anyOf: ['bills.read', 'vendor_credits.read', 'pending_payments.read', 'payments_made.read'],
+      },
       { to: '/expenses', label: 'Expenses', permission: 'expenses.read' },
       { to: '/purchase-orders', label: 'Purchase orders', permission: 'purchase_orders.read' },
-      // `bills.read`: the capture review screen reads on it; its writes (upload, create-draft)
-      // want `bills.write`, but naming that would hide the link from a caller who can view the
-      // review queue (D-25, initiative O).
-      { to: '/bill-captures', label: 'Bill capture', permission: 'bills.read' },
-      /**
-       * `pending_payments.read` (OB-116, initiative PB) for both Pay Bills and Payments made —
-       * the service is the real gate (`buildPendingPayment`, `issuePendingPayment`,
-       * `cancelPendingPayment` each enforce their own release-authority permission per D-109),
-       * and this filter only drops a link that would always fail to load its queue.
-       */
-      { to: '/pay-bills', label: 'Pay bills', permission: 'pending_payments.read' },
-      { to: '/disbursements', label: 'Payments made', permission: 'pending_payments.read' },
       {
         to: '/vendors',
         label: 'Vendors',
@@ -241,7 +238,9 @@ function surviving(
   permissions: ReadonlySet<string>,
 ): NavItem[] {
   return items
-    .filter((item) => permissions.has(item.permission))
+    .filter((item) =>
+      ('anyOf' in item ? item.anyOf : [item.permission]).some((code) => permissions.has(code)),
+    )
     .map(({ to, label, matches }) => ({ to, label, ...(matches ? { matches } : {}) }));
 }
 

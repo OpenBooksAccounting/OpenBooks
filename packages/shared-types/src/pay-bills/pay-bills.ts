@@ -1,7 +1,20 @@
 import { z } from 'zod';
 
-import { calendarDateSchema, minorUnitsSchema, whenNoPriorIssues } from '../wire';
-import { documentMemoSchema, documentReferenceSchema } from '../subledger/documents';
+import {
+  calendarDateSchema,
+  minorUnitsSchema,
+  pageCursorSchema,
+  pageQueryShape,
+  whenNoPriorIssues,
+} from '../wire';
+import { sortOrderSchema } from '../subledger/bills';
+import {
+  documentDateRangeShape,
+  documentMemoSchema,
+  documentReferenceSchema,
+  isOrderedRange,
+} from '../subledger/documents';
+import { paymentStatusSchema } from '../subledger/payments';
 
 /**
  * Pay Bills (initiative G, OB-109…118; ROADMAP D-63…D-69, D-109…D-112).
@@ -100,6 +113,11 @@ export const pendingPaymentIntentSchema = z.strictObject({
   discountAmount: minorUnitsSchema.nullable(),
   discountAccountId: z.uuid().nullable(),
   appliedVendorCreditId: z.uuid().nullable(),
+  billReference: z.string().nullable().meta({
+    description: 'The vendor’s own invoice number on the bill, denormalized for the queue.',
+  }),
+  billNumber: z.string().nullable(),
+  billDueDate: calendarDateSchema.nullable(),
 });
 
 export type PendingPaymentIntent = z.infer<typeof pendingPaymentIntentSchema>;
@@ -384,6 +402,87 @@ export const railDisbursementListSchema = z
   });
 
 export type RailDisbursementList = z.infer<typeof railDisbursementListSchema>;
+
+/**
+ * Every payment made, as the Bills page lists it: searched, sorted and paged on the
+ * server. `GET /v1/payments` stays the feed (D-21); `bills.ts`'s register header says
+ * why the two are separate.
+ *
+ * It includes payments recorded by hand, which were never queued: those have no
+ * `rail`, because nothing ever asked which one it was.
+ */
+export const VENDOR_PAYMENT_SORTS = ['date', 'payee', 'rail', 'status', 'amount'] as const;
+
+export const vendorPaymentSortSchema = z.enum(VENDOR_PAYMENT_SORTS);
+
+export const listVendorPaymentsQuerySchema = z
+  .strictObject({
+    ...pageQueryShape,
+    ...documentDateRangeShape,
+    q: z.string().trim().min(1).max(200).optional(),
+    rail: railSchema.optional(),
+    status: paymentStatusSchema.optional(),
+    sort: vendorPaymentSortSchema.optional(),
+    order: sortOrderSchema.optional(),
+  })
+  .refine(isOrderedRange, { error: 'The range ends before it starts.', path: ['to'] });
+
+export type ListVendorPaymentsQuery = z.input<typeof listVendorPaymentsQuerySchema>;
+
+export const vendorPaymentSchema = z
+  .strictObject({
+    id: z.uuid(),
+    contactId: z.uuid(),
+    payeeName: z.string(),
+    date: calendarDateSchema,
+    amount: minorUnitsSchema,
+    rail: railSchema.nullable().meta({
+      description: 'How it was paid; null when it was recorded by hand rather than issued.',
+    }),
+    reference: z.string().nullable().meta({
+      description: 'The check number, or the trace or confirmation of a transfer.',
+    }),
+    status: paymentStatusSchema,
+    bills: z
+      .array(
+        z.strictObject({
+          billId: z.uuid(),
+          reference: z.string().nullable(),
+          documentNumber: z.string().nullable(),
+        }),
+      )
+      .meta({
+        description:
+          'The bills it paid. A voided payment still names the ones it was issued for; one ' +
+          'recorded by hand names none once voided, because voiding removes its allocations.',
+      }),
+  })
+  .meta({ id: 'VendorPayment', description: 'One payment made, as the Bills page lists it.' });
+
+export type VendorPayment = z.infer<typeof vendorPaymentSchema>;
+
+export const vendorPaymentPageSchema = z
+  .strictObject({
+    items: z.array(vendorPaymentSchema),
+    nextCursor: pageCursorSchema.nullable(),
+    total: z.int().nonnegative().meta({
+      description: 'How many payments match the filters, across every page.',
+    }),
+    totalAmount: minorUnitsSchema.meta({
+      description:
+        'What the matching payments come to. Voided ones are left out, unless the filter asks ' +
+        'for voided ones only.',
+    }),
+    hasVoided: z.boolean().meta({
+      description: 'Whether any matching payment is void, and so missing from `totalAmount`.',
+    }),
+  })
+  .meta({
+    id: 'VendorPaymentPage',
+    description: 'One page of payments made, in the order asked for.',
+  });
+
+export type VendorPaymentPage = z.infer<typeof vendorPaymentPageSchema>;
 
 /**
  * A vendor's disbursement details, kept on the contact (D-67). Sensitive: the ACH

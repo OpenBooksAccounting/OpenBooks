@@ -1,5 +1,5 @@
-import type { ChangeEvent, ReactElement } from 'react';
-import { useRef, useState } from 'react';
+import type { ReactElement } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { newIdempotencyKey } from '../api';
@@ -10,7 +10,6 @@ import {
   Field,
   FieldLabel,
   FilterPanel,
-  PageHeader,
   Select,
   useToast,
 } from '../components';
@@ -21,33 +20,29 @@ import { UPLOAD_HINT } from './bill-captures/capture-errors';
 import { CaptureList } from './bill-captures/capture-list';
 import {
   useBillCaptures,
-  useCreateBillCapture,
   useDismissBillCapture,
   useInboundBillEmailAddress,
   useReferenceData,
 } from './bill-captures/queries';
 import type { Bill, CaptureStatus, DocumentCapture } from './bill-captures/queries';
 import { ReviewDialog } from './bill-captures/review-dialog';
-import {
-  isCaptureContentType,
-  readCaptureFileAsBase64,
-  UnsupportedCaptureTypeError,
-} from './bill-captures/upload';
+import { useCaptureUpload } from './bill-captures/use-capture-upload';
+import { BillsPageHeader } from './purchases/page-header';
 import { Notice } from './settings/section';
 
 /**
- * Bill capture review (OB-189) — the front end for the extraction backend built ahead of
+ * The Bills page's Bill capture tab (OB-189) — the front end for the extraction backend built ahead of
  * it: upload a bill or forward one to the org's inbound address, let extraction read it,
  * then turn what it found into a draft bill in `purchases` (`POST .../draft`, "the same
  * shape as `CreateBillRequest`" per the schema's own description).
  *
- * ## What this screen is not
+ * ## What this tab is not
  *
  * It does not post anything to the ledger. `createDraftFromBillCapture` returns a `draft`
  * bill (D-38's status, unposted) exactly as `purchases`' own "New bill" does — this is a
  * faster way to start that same draft from a document instead of a blank form, and
- * everything after the draft exists (edit further, approve, void) is `purchases`' screen,
- * not this one's. `CaptureList`'s "View in Purchases" link and the notice after a
+ * everything after the draft exists (edit further, approve, void) is the bill's own screen,
+ * not this tab's. `CaptureList`'s "View in Purchases" link and the notice after a
  * successful review both point at the draft rather than duplicating any of it here.
  *
  * ## An upload gives a visible result (P-8)
@@ -58,7 +53,7 @@ import { Notice } from './settings/section';
  *
  * ## The review stays a dialog (DS-L2)
  *
- * Its line table scrolls inside `ResponsiveTable`; a routed `/bill-captures/:id` page would
+ * Its line table scrolls inside `ResponsiveTable`; a routed page per capture would
  * be the cleaner home if review grows, but costs a route and a reload of the capture.
  *
  * ## Write controls are not hidden by permission (D-25)
@@ -88,58 +83,31 @@ const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
   { value: 'all', label: 'All statuses' },
 ];
 
-// `extracted` by default — the review queue, which is the reason this screen exists
+// `extracted` by default — the review queue, which is the reason this tab exists
 // (the ticket's own framing: "the ones needing review").
 const FILTER_DEFAULTS = { status: 'extracted' };
 
-export function BillCapturesScreen(): ReactElement {
+export function BillCaptureTab(): ReactElement {
   const toast = useToast();
   const [params, setParams] = useUrlFilters(FILTER_DEFAULTS);
   const status = params.status === 'all' ? null : asCaptureStatus(params.status);
   const [reviewing, setReviewing] = useState<DocumentCapture | null>(null);
   const [dismissing, setDismissing] = useState<DocumentCapture | null>(null);
   const [justCreated, setJustCreated] = useState<Bill | null>(null);
-  const [uploadError, setUploadError] = useState<unknown>(null);
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const captures = useBillCaptures(status);
   const reference = useReferenceData();
   const inboundAddress = useInboundBillEmailAddress();
-  const uploadCapture = useCreateBillCapture();
   const dismissCapture = useDismissBillCapture();
 
-  async function handleFile(event: ChangeEvent<HTMLInputElement>): Promise<void> {
-    const file = event.target.files?.[0];
-    // Cleared immediately so choosing the same file twice in a row still fires `onChange`.
-    event.target.value = '';
-    if (file === undefined) return;
-
-    setUploadError(null);
-    setJustCreated(null);
-
-    const contentType = file.type;
-    if (!isCaptureContentType(contentType)) {
-      setUploadError(new UnsupportedCaptureTypeError(contentType));
-      return;
-    }
-
-    try {
-      const content = await readCaptureFileAsBase64(file);
-      await uploadCapture.mutateAsync({
-        filename: file.name,
-        contentType,
-        content,
-        idempotencyKey: newIdempotencyKey(),
-      });
+  const upload = useCaptureUpload({
+    onUploaded: () => {
+      setJustCreated(null);
       // The new item is `extracting`, which the default filter hides — show everything so
-      // it is visible, and say what happens next (P-8).
+      // it is visible (P-8).
       setParams({ status: 'all' });
-      toast.success('Receipt uploaded — reading it now');
-    } catch (error) {
-      setUploadError(error);
-    }
-  }
+    },
+  });
 
   async function confirmDismiss(): Promise<void> {
     if (dismissing === null) return;
@@ -150,51 +118,34 @@ export function BillCapturesScreen(): ReactElement {
     toast.success('Capture dismissed');
   }
 
-  function chooseFile(): void {
-    fileInputRef.current?.click();
-  }
+  const address = inboundAddress.data?.address;
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Bill capture"
-        subtitle="Upload or email bills and review what we read from them."
+      <BillsPageHeader
+        tab="capture"
         actions={
           <>
             <span className="text-sm text-text-subtle">{UPLOAD_HINT}</span>
-            <Button variant="primary" loading={uploadCapture.isPending} onClick={chooseFile}>
+            <Button variant="primary" loading={upload.isPending} onClick={upload.choose}>
               Upload a bill
             </Button>
           </>
         }
       />
-      <input
-        ref={fileInputRef}
-        type="file"
-        aria-label="Bill file"
-        accept="application/pdf,image/png,image/jpeg"
-        className="hidden"
-        onChange={(event) => {
-          void handleFile(event);
-        }}
-      />
+      {upload.input}
 
-      {inboundAddress.data !== undefined && (
-        <Notice tone="info">
-          Bills can also be forwarded to{' '}
-          <span className="font-mono text-text">{inboundAddress.data.address}</span> and they appear
-          here once we have read them.
-        </Notice>
-      )}
+      <Notice tone="info">
+        Upload a bill
+        {address !== undefined && (
+          <>
+            , or forward it to <span className="font-mono text-text">{address}</span>
+          </>
+        )}
+        . We read it, you check it, and it becomes a draft bill.
+      </Notice>
 
-      {uploadError !== null && (
-        <ErrorBanner
-          error={uploadError}
-          onRetry={() => {
-            setUploadError(null);
-          }}
-        />
-      )}
+      {upload.error !== null && <ErrorBanner error={upload.error} onRetry={upload.clearError} />}
 
       {justCreated !== null && (
         <Notice
@@ -242,7 +193,7 @@ export function BillCapturesScreen(): ReactElement {
           isPending={captures.isPending}
           reference={reference.data}
           filtered={status === null ? undefined : { onClear: () => setParams({ status: 'all' }) }}
-          onUpload={chooseFile}
+          onUpload={upload.choose}
           onReview={(capture) => {
             setJustCreated(null);
             setReviewing(capture);

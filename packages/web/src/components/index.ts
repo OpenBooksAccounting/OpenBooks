@@ -64,6 +64,9 @@ export type { MoneyInputProps } from './money-input';
 export { PageHeader } from './page-header';
 export type { PageHeaderProps } from './page-header';
 
+export { PAGE_SIZES, Pager } from './pager';
+export type { PagerProps } from './pager';
+
 export { Pill } from './pill';
 export type { PillTone } from './pill';
 
@@ -77,6 +80,9 @@ export { ROW_LINK_ROW_CLASSES, RowLink } from './row-link';
 
 export { Select } from './select';
 export type { SelectOption, SelectProps } from './select';
+
+export { SortHeader } from './sort-header';
+export type { SortHeaderProps, SortOrder } from './sort-header';
 
 export { Toaster, ToastProvider, useToast } from './toast';
 export type { ToastApi, ToastOptions } from './toast';

@@ -1,19 +1,25 @@
 import {
+  calendarDateSchema,
   createPendingPaymentRequestSchema,
   issuePendingPaymentRequestSchema,
   issuePendingPaymentsRequestSchema,
   issueOutcomeSchema,
   issueResultSchema,
   payBillsRequestSchema,
+  pageCursorSchema,
   payableBillListSchema,
+  paymentStatusSchema,
   pendingPaymentListSchema,
   pendingPaymentSchema,
   pendingPaymentStatusSchema,
   railDisbursementListSchema,
   railSchema,
+  sortOrderSchema,
   updatePendingPaymentRequestSchema,
   updateVendorDisbursementDetailsRequestSchema,
   vendorDisbursementDetailsSchema,
+  vendorPaymentPageSchema,
+  vendorPaymentSortSchema,
 } from '@openbooks/shared-types';
 import type {
   IssueOutcome,
@@ -23,6 +29,7 @@ import type {
   PendingPaymentList,
   RailDisbursementList,
   VendorDisbursementDetails,
+  VendorPaymentPage,
 } from '@openbooks/shared-types';
 import { z } from 'zod';
 
@@ -38,6 +45,7 @@ import {
   listDisbursementsByRail,
   listPayableBills,
   listPendingPayments,
+  listVendorPayments,
   payBills,
   updatePendingPayment,
   updateVendorDisbursementDetails,
@@ -48,6 +56,7 @@ import {
   ORG_SCOPED_WRITE_HOOKS,
   idempotencyKeyHeaderSchema,
   idempotentBody,
+  pageLimitQuery,
   requireOrgScope,
 } from './support';
 
@@ -113,7 +122,40 @@ const listDisbursementsWireQuerySchema = z.strictObject({
   rail: railSchema,
 });
 
+const listVendorPaymentsWireQuerySchema = z.strictObject({
+  q: z.string().min(1).max(200).optional().meta({
+    description: 'Matches the payee’s name, a check number or trace, or a bill’s invoice number.',
+  }),
+  rail: railSchema.optional(),
+  status: paymentStatusSchema.optional(),
+  from: calendarDateSchema.optional(),
+  to: calendarDateSchema.optional(),
+  sort: vendorPaymentSortSchema.optional(),
+  order: sortOrderSchema.optional(),
+  limit: pageLimitQuery('payments'),
+  cursor: pageCursorSchema.optional(),
+});
+
 export function registerPayBillsRoutes(app: App): void {
+  app.get(
+    '/v1/vendor-payments',
+    {
+      onRequest: requireOrgScope,
+      schema: {
+        operationId: 'listVendorPayments',
+        summary: 'Payments made, searched, sorted and paged',
+        description:
+          'Every payment made, issued from the queue or recorded by hand, newest first unless ' +
+          'asked otherwise. `total` and `totalAmount` cover every page. The list a screen sorts; ' +
+          '`GET /v1/payments` is the one to read in full.',
+        tags: [DISBURSEMENTS_TAG],
+        querystring: listVendorPaymentsWireQuerySchema,
+        response: { 200: vendorPaymentPageSchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (request): Promise<VendorPaymentPage> => listVendorPayments(request.query, getContext()),
+  );
+
   app.post(
     '/v1/pending-payments',
     {

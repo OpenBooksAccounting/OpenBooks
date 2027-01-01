@@ -22,7 +22,7 @@ import type { BillSummary, ExpenseReferenceData } from './queries';
  * One page of expenses.
  *
  * `status` and `totals` are read off the response, never derived — computed server-side
- * (D-38) exactly as `purchases/document-list.tsx` reads them for a vendor bill, which an
+ * (D-38) exactly as `purchases/bills-tab.tsx` reads them for a vendor bill, which an
  * expense is (D-M1). Approve and Discard are offered only on a draft: approving is the
  * one-way step that posts the journal and turns this into a payable (D-38), and there is
  * no expense-specific void here at all — a correction after approval is the existing bill
@@ -149,10 +149,10 @@ export function ExpenseList({
                     <span className="mt-1 block text-sm text-text-subtle">
                       Payable from{' '}
                       <Link
-                        to="/pay-bills"
+                        to="/purchases?state=open"
                         className="relative z-10 text-accent-text hover:underline"
                       >
-                        Pay bills
+                        Bills
                       </Link>
                       .
                     </span>

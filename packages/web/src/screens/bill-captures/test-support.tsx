@@ -9,7 +9,7 @@ import { Toaster, ToastProvider } from '../../components';
  * The harness OB-189's tests use, copied from `settings/test-support.tsx` rather than
  * imported from it: screens in this package are self-contained (`sales/queries.ts`'s own
  * reason — a shared module makes one screen's change another screen's problem), and this
- * ticket's scope is `screens/bill-captures*` only. The content below is generic — nothing
+ * ticket's scope was `screens/bill-captures*` only. The content below is generic — nothing
  * in it is settings-specific — so the duplication is the harness itself, not a second
  * design. `dunning/test-support.tsx` and `recurring-invoices/test-support.tsx` are the
  * same copy for the same reason.
@@ -41,8 +41,8 @@ import { Toaster, ToastProvider } from '../../components';
  *
  * ## `MemoryRouter`
  *
- * `BillCapturesScreen` renders a `react-router-dom` `<Link>` (to `/purchases`, on a
- * drafted capture's row and on the post-review success notice), which throws outside a
+ * `BillCaptureTab` renders `react-router-dom` `<Link>`s (the page's tabs, a drafted
+ * capture's row and the post-review success notice), which throw outside a
  * router context. `MemoryRouter` supplies one without touching browser history, matching
  * `banking/banking.test.tsx`'s reason for the same wrapper.
  */
@@ -50,6 +50,7 @@ import { Toaster, ToastProvider } from '../../components';
 export interface StubCall {
   readonly method: string;
   readonly path: string;
+  readonly query: URLSearchParams;
   readonly idempotencyKey: string | null;
   readonly body: unknown;
 }
@@ -122,6 +123,7 @@ async function dispatch(input: RequestInfo | URL, init?: RequestInit): Promise<R
   currentCalls.push({
     method: request.method,
     path: url.pathname,
+    query: url.searchParams,
     idempotencyKey: request.headers.get('idempotency-key'),
     body,
   });
@@ -176,7 +178,7 @@ export function installApiStub(routes: readonly StubRoute[]): ApiStub {
  * multi-second wait, and a shared cache would let one test's list satisfy the next test's
  * query before its own stub was ever consulted.
  */
-export function renderWithQueryClient(ui: ReactElement, route = '/bill-captures'): void {
+export function renderWithQueryClient(ui: ReactElement, route = '/purchases?tab=capture'): void {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },

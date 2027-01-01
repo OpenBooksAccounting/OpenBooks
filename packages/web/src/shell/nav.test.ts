@@ -29,7 +29,7 @@ describe('visibleNavSections', () => {
     ]);
     expect(
       sections.find((section) => section.label === 'Purchases')?.items.map((i) => i.label),
-    ).toEqual(['Bills', 'Bill capture', 'Vendors']);
+    ).toEqual(['Bills', 'Vendors']);
   });
 
   it('keeps destinations at their old URLs', () => {
@@ -39,10 +39,17 @@ describe('visibleNavSections', () => {
     const to = (label: string): string | undefined => items.find((i) => i.label === label)?.to;
     expect(to('Invoices')).toBe('/sales');
     expect(to('Payment reminders')).toBe('/dunning');
-    expect(to('Payments made')).toBe('/disbursements');
+    expect(to('Bills')).toBe('/purchases');
     expect(to('Journal entries')).toBe('/journals');
     expect(to('Close')).toBe('/settings#fiscal-periods');
   });
+
+  it.each(['bills.read', 'vendor_credits.read', 'pending_payments.read', 'payments_made.read'])(
+    'offers one Bills item to someone who holds only %s',
+    (permission) => {
+      expect(labels([permission])).toEqual(['Home', 'Purchases', 'Bills']);
+    },
+  );
 
   it('nests Integrations and Automation under Settings and filters them per leaf', () => {
     const settings = visibleNavSections(new Set(['api_keys.read', 'workflows.read'])).find(
@@ -87,6 +94,20 @@ describe('activeNavItem', () => {
   it('prefers the hash item over the bare path it shares', () => {
     expect(at('/settings', '', '#fiscal-periods')?.to).toBe('/settings#fiscal-periods');
     expect(at('/settings')?.to).toBe('/settings');
+  });
+
+  it('keeps Bills selected on every tab and document of the page', () => {
+    const bills = visibleNavSections(new Set(['bills.read']));
+    for (const [pathname, search] of [
+      ['/purchases', ''],
+      ['/purchases', '?tab=capture'],
+      ['/purchases', '?tab=credits'],
+      ['/purchases', '?tab=payments'],
+      ['/purchases/bills/abc', ''],
+      ['/purchases/vendor-credits/abc', ''],
+    ] as const) {
+      expect(activeNavItem(bills, { pathname, search, hash: '' })?.to).toBe('/purchases');
+    }
   });
 
   it('follows the Customers redirect by its role query', () => {

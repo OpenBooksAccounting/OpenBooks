@@ -19,7 +19,7 @@ import { apiError, installApiStub, renderWithQueryClient } from './test-support'
  * amount carried through untouched — under its own, separate idempotency key from the
  * upload's.
  */
-const { BillCapturesScreen } = await import('../bill-captures');
+const { BillCaptureTab } = await import('../bill-captures');
 
 interface CaptureFixture {
   id: string;
@@ -89,8 +89,28 @@ const EXPENSE_ACCOUNT = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
 
+const IDENTITY = {
+  user: { id: 'u-1', email: 'ian@example.test', displayName: 'Ian' },
+  activeOrgId: 'org-1',
+  permissions: ['bills.read', 'vendor_credits.read', 'pending_payments.read'],
+  memberships: [],
+};
+
+/** What the page header asks for on every tab: who is looking, and what is waiting. */
+function headerRoutes(): StubRoute[] {
+  return [
+    { method: 'GET', path: '/v1/auth/me', reply: () => ({ status: 200, body: IDENTITY }) },
+    {
+      method: 'GET',
+      path: '/v1/pending-payments',
+      reply: () => ({ status: 200, body: { pendingPayments: [] } }),
+    },
+  ];
+}
+
 function referenceRoutes(): StubRoute[] {
   return [
+    ...headerRoutes(),
     {
       method: 'GET',
       path: '/v1/contacts',
@@ -130,13 +150,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('BillCapturesScreen', () => {
-  it('shows the review queue with what extraction found, and the forward-to address', async () => {
+describe('BillCaptureTab', () => {
+  it('shows the review queue with what extraction found', async () => {
     installApiStub([
       listRoute([capture(), capture({ id: 'capture-2', status: 'drafted' })]),
       ...referenceRoutes(),
     ]);
-    renderWithQueryClient(<BillCapturesScreen />);
+    renderWithQueryClient(<BillCaptureTab />);
 
     const row = (await screen.findByText('acme-invoice.pdf')).closest('tr');
     expect(row).not.toBeNull();
@@ -148,10 +168,29 @@ describe('BillCapturesScreen', () => {
     // The default filter is `extracted`, so the drafted capture the stub also returns for
     // an unfiltered request must not appear on this screen.
     expect(screen.getAllByRole('row')).toHaveLength(2); // the header row, and this one.
+  });
 
-    // The mailbox a bill can be forwarded to, shown before anyone has captured anything by
-    // hand — this is the hint that the queue is not upload-only.
-    expect(screen.getByText('bills-acme@inbound.openbooks.test')).toBeInTheDocument();
+  it('tells the user the address a bill can be forwarded to', async () => {
+    installApiStub([listRoute([]), ...referenceRoutes()]);
+    renderWithQueryClient(<BillCaptureTab />);
+
+    // Shown before anything has been captured: the hint that the queue is not upload-only.
+    const address = await screen.findByText('bills-acme@inbound.openbooks.test');
+    expect(address.parentElement).toHaveTextContent(
+      'Upload a bill, or forward it to bills-acme@inbound.openbooks.test. We read it, you check it, and it becomes a draft bill.',
+    );
+  });
+
+  it('notes on its tab how many captures are waiting for review', async () => {
+    installApiStub([
+      listRoute([capture(), capture({ id: 'capture-2', status: 'drafted' })]),
+      ...referenceRoutes(),
+    ]);
+    renderWithQueryClient(<BillCaptureTab />);
+
+    const tab = await screen.findByRole('link', { name: /Bill capture.*1 to review/ });
+    expect(tab).toHaveAttribute('aria-current', 'page');
+    expect(tab).toHaveAttribute('href', '/purchases?tab=capture');
   });
 
   it('uploads a file as its own bytes and content type, base64-encoded, under one key', async () => {
@@ -168,7 +207,7 @@ describe('BillCapturesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<BillCapturesScreen />);
+    renderWithQueryClient(<BillCaptureTab />);
 
     await screen.findByRole('button', { name: 'Upload a bill' });
 
@@ -205,7 +244,7 @@ describe('BillCapturesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<BillCapturesScreen />);
+    renderWithQueryClient(<BillCaptureTab />);
 
     await user.click(await screen.findByRole('button', { name: 'Review' }));
 
@@ -282,7 +321,7 @@ describe('BillCapturesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<BillCapturesScreen />);
+    renderWithQueryClient(<BillCaptureTab />);
 
     await screen.findByRole('button', { name: 'Upload a bill' });
     await user.upload(
@@ -290,7 +329,7 @@ describe('BillCapturesScreen', () => {
       new File(['%PDF'], 'new.pdf', { type: 'application/pdf' }),
     );
 
-    expect(await screen.findByText('Receipt uploaded — reading it now')).toBeInTheDocument();
+    expect(await screen.findByText('Bill uploaded. Reading it now.')).toBeInTheDocument();
     // The default filter (`extracted`) would hide an `extracting` item; it is All now.
     expect(await screen.findByText('Reading…')).toBeInTheDocument();
   });
@@ -309,10 +348,15 @@ describe('BillCapturesScreen', () => {
       },
       ...referenceRoutes(),
     ]);
+    // Only the tab's own unfiltered list: the header separately asks for what needs review.
     const listCalls = (): number =>
-      stub.calls.filter((call) => call.method === 'GET' && call.path === '/v1/bills/captures')
-        .length;
-    renderWithQueryClient(<BillCapturesScreen />, '/bill-captures?status=all');
+      stub.calls.filter(
+        (call) =>
+          call.method === 'GET' &&
+          call.path === '/v1/bills/captures' &&
+          call.query.get('status') === null,
+      ).length;
+    renderWithQueryClient(<BillCaptureTab />, '/purchases?tab=capture&status=all');
 
     expect(await screen.findByText('Reading…')).toBeInTheDocument();
     const initial = listCalls();
@@ -337,7 +381,7 @@ describe('BillCapturesScreen', () => {
       ]),
       ...referenceRoutes(),
     ]);
-    renderWithQueryClient(<BillCapturesScreen />, '/bill-captures?status=failed');
+    renderWithQueryClient(<BillCaptureTab />, '/purchases?tab=capture&status=failed');
 
     expect(
       await screen.findByText('Couldn’t read this file. Dismiss it, or upload a clearer copy.'),
@@ -347,10 +391,10 @@ describe('BillCapturesScreen', () => {
 
   it('states the accepted file types and size next to Upload', async () => {
     installApiStub([listRoute([]), ...referenceRoutes()]);
-    renderWithQueryClient(<BillCapturesScreen />);
+    renderWithQueryClient(<BillCaptureTab />);
 
     expect(await screen.findByText('PDF, PNG or JPEG, up to 10 MB.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Bill capture' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Bills', level: 1 })).toBeInTheDocument();
   });
 
   it('links a drafted row to the draft bill itself', async () => {
@@ -358,7 +402,7 @@ describe('BillCapturesScreen', () => {
       listRoute([capture({ status: 'drafted', draftedBillId: 'bill-9' })]),
       ...referenceRoutes(),
     ]);
-    renderWithQueryClient(<BillCapturesScreen />, '/bill-captures?status=drafted');
+    renderWithQueryClient(<BillCaptureTab />, '/purchases?tab=capture&status=drafted');
 
     expect(await screen.findByRole('link', { name: 'acme-invoice.pdf' })).toHaveAttribute(
       'href',
@@ -377,7 +421,7 @@ describe('BillCapturesScreen', () => {
       },
     ]);
     const user = userEvent.setup();
-    renderWithQueryClient(<BillCapturesScreen />);
+    renderWithQueryClient(<BillCaptureTab />);
 
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
     const dialog = await screen.findByRole('dialog', { name: 'Dismiss this capture?' });

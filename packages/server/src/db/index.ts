@@ -124,6 +124,7 @@ export {
   calendarDateKey,
   counterKey,
   instantKey,
+  integerKey,
   resolvePageLimit,
   textKey,
   toKeysetPage,

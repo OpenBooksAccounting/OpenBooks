@@ -51,6 +51,15 @@ import { bufferToUuid, tryUuidToBuffer } from './uuid';
  * requirement is a property of the column, not a property this file can check:
  * nothing here fails if a mutable column is passed, which is why the requirement
  * is stated at every ordering rather than only here.
+ *
+ * ## The one sanctioned exception: a list the user sorts
+ *
+ * The bill register and the vendor-payments list sort by whatever column heading was
+ * clicked, and "still owed" and "status" move whenever a bill is paid. Those two are
+ * screens a person re-reads, not feeds a program drains: a row that moves between two
+ * pages is a row somebody just acted on, and the list is re-read from its first page
+ * after every write. Anything that must see every row exactly once uses `listBills`
+ * and `listPayments`, whose keys are immutable.
  */
 
 /**
@@ -65,6 +74,12 @@ import { bufferToUuid, tryUuidToBuffer } from './uuid';
 export interface KeysetColumn<Row> {
   /** Qualified reference, e.g. `journals.entry_date`. Qualified so a joined query is unambiguous. */
   readonly column: string;
+  /**
+   * What to order and compare by when the key is computed rather than stored — a
+   * bill's outstanding, a payment's method. `column` is then only its name. Stated in
+   * full because a `WHERE` cannot see a `SELECT` alias.
+   */
+  readonly expression?: Expression<unknown>;
   /** The row's value for this column, as a cursor segment. */
   readonly encode: (row: Row) => string;
   /** A cursor segment back to a bindable value. Throws `ValidationError` on anything else. */
@@ -149,7 +164,7 @@ export function applyKeyset<Row, Builder>(
   let query = cursor === undefined ? builder : keysetWhere(builder, ordering, cursor, direction);
 
   for (const column of ordering) {
-    query = (query as Pageable<Builder>).orderBy(sql.ref(column.column), direction);
+    query = (query as Pageable<Builder>).orderBy(referenceOf(column), direction);
   }
 
   return (query as Pageable<Builder>).limit(limit + 1);
@@ -260,6 +275,24 @@ export function counterKey<Row>(column: string, of: (row: Row) => bigint): Keyse
   };
 }
 
+/** A computed whole number, which unlike a stored counter may be negative. */
+export function integerKey<Row>(
+  name: string,
+  expression: Expression<unknown>,
+  of: (row: Row) => bigint,
+): KeysetColumn<Row> {
+  const INTEGER = /^(?:0|-?[1-9][0-9]{0,18})$/;
+  return {
+    column: name,
+    expression,
+    encode: (row) => of(row).toString(),
+    decode: (segment) => {
+      if (!INTEGER.test(segment)) throw malformedCursor();
+      return BigInt(segment);
+    },
+  };
+}
+
 /**
  * A `BINARY(16)` id, carried as its UUID text.
  *
@@ -291,6 +324,10 @@ interface Pageable<Self> {
   limit(limit: number): Self;
 }
 
+function referenceOf<Row>(column: KeysetColumn<Row>): Expression<unknown> {
+  return column.expression ?? sql.ref(column.column);
+}
+
 /**
  * `(a, b) > (?, ?)` — a row-value comparison rather than the expanded
  * `a > ? OR (a = ? AND b > ?)`.
@@ -315,7 +352,7 @@ function keysetWhere<Row, Builder>(
     return column.decode(segment);
   });
 
-  const references = ordering.map((column) => sql.ref(column.column));
+  const references = ordering.map(referenceOf);
   const predicate = sql<SqlBool>`(${sql.join(references)}) ${sql.raw(direction === 'asc' ? '>' : '<')} (${sql.join(values)})`;
 
   return (builder as Pageable<Builder>).where(predicate);

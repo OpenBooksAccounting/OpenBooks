@@ -45,12 +45,9 @@ import {
  * the discount landing in the nominated account — best read off
  * `GET /v1/reports/general-ledger` and `GET /v1/bills/{id}` exactly as a person
  * would read them, not scraped off a screen that repeats the same figures in
- * several places. `screens/pay-bills.tsx` and its dialogs (queue, issue, batch-
- * issue, cancel, disbursement-details) are a real screen, but driving them through
- * two bills, a discount, a vendor credit and two rails to reach the same
- * cents-exact assertions would be a second narrative wearing this one's clothes
- * (D-26) — that screen's own component/integration coverage is where its clicks
- * are proven. What is new here, and what nothing else covers, is the seam: that
+ * several places. The page's own clicks are the second, shorter test at the end of
+ * this file: it exists because this one drives the single-payment endpoint, and the
+ * page uses the batch one. What is new here, and what nothing else covers, is the seam: that
  * building a queue truly posts nothing, that issuing posts exactly one balanced
  * journal per vendor with the discount and the credit landing correctly beside
  * it, and that the resulting disbursement is real enough to match against a bank
@@ -461,5 +458,142 @@ test('a Pay Bills queue carries a discount and a vendor credit, issues across a 
     // it read at the end of the previous step.
     const bankLedger = await getGeneralLedger(page.request, bankLedgerAccountId);
     expect(bankLedger.closing.credits).toBe('143000');
+  });
+});
+
+/**
+ * The same settlement, by hand: the Bills page from ticking bills to voiding the check
+ * (D-UX-16). It is here and not only in the component tests because "Pay now" is two
+ * requests whose second runs every payment inside one idempotent transaction — a path no
+ * stubbed server has, and the one a partly failed batch used to go wrong on.
+ */
+test('bills are picked, paid now with a discount and a credit taken off, and a voided payment gives all of it back', async ({
+  page,
+}) => {
+  const registration = newRegistration();
+  const month = currentMonth();
+  const today = month.day(new Date().getDate());
+
+  await test.step('an org with a bank account, a discount account and a 2/10 term', async () => {
+    const response = await page.request.post('/v1/auth/register', {
+      headers: { 'idempotency-key': randomUUID() },
+      data: {
+        email: registration.email,
+        password: registration.password,
+        displayName: registration.displayName,
+        org: { name: registration.orgName, chartTemplateId: 'general_small_business' },
+      },
+    });
+    expect(response.ok(), `POST /v1/auth/register → ${String(response.status())}`).toBeTruthy();
+
+    const chart = await chartByCode(page.request);
+    const account = (code: string): string => {
+      const id = chart.get(code);
+      if (id === undefined) throw new Error(`The starter chart has no account ${code}.`);
+      return id;
+    };
+    await seedBankAccount(page.request, {
+      accountId: account('1010'),
+      name: 'Operating Checking',
+      institutionName: 'Meridian Bank',
+      externalAccountId: 'CHK-9913',
+    });
+    await nominateDiscountReceivedAccount(
+      page.request,
+      await createAccount(page.request, {
+        code: '4095',
+        name: 'Early payment discounts received',
+        type: 'revenue',
+        normalBalance: 'credit',
+      }),
+    );
+    const paymentTermId = await createPaymentTerm(page.request, {
+      name: '2/10 Net 30',
+      netDays: NET_DAYS,
+      discountRatePpm: DISCOUNT_RATE_PPM,
+      discountWindowDays: DISCOUNT_WINDOW_DAYS,
+    });
+
+    const fixture = await createVendor(page.request, VENDOR);
+    const courier = await createVendor(page.request, 'Bluebird Couriers');
+    const bill = { issueDate: today, expenseAccountId: account('6010'), description: 'Supplies' };
+    await createAndApproveBill(page.request, {
+      ...bill,
+      contactId: fixture,
+      grossMinor: BILL_A_GROSS_MINOR,
+      reference: 'FX-100',
+      paymentTermId,
+    });
+    await createAndApproveBill(page.request, {
+      ...bill,
+      contactId: fixture,
+      grossMinor: BILL_B_GROSS_MINOR,
+      reference: 'FX-101',
+    });
+    await createAndApproveBill(page.request, {
+      ...bill,
+      contactId: courier,
+      grossMinor: '7550',
+      reference: 'BB-7',
+    });
+    await createAndApproveVendorCredit(page.request, {
+      ...bill,
+      contactId: fixture,
+      grossMinor: VENDOR_CREDIT_MINOR,
+    });
+  });
+
+  const row = (text: string) => page.getByRole('row').filter({ hasText: text });
+
+  await test.step('tick every bill and pay them: two checks, less the discount and the credit', async () => {
+    await page.goto('/purchases');
+    await page.getByLabel('Select every bill on this page you can pay').check();
+    await expect(page.getByText(/3 bills selected from 2 vendors/)).toContainText('$1,675.50');
+
+    await page.getByRole('button', { name: 'Pay 3 bills' }).click();
+    const panel = page.getByRole('dialog', { name: 'Pay 3 bills' });
+    await expect(panel.getByRole('checkbox', { name: /Take the discount/ })).toBeChecked();
+    await expect(panel.getByRole('checkbox', { name: /Use vendor credit/ })).toBeChecked();
+    // 1,675.50 − 20.00 − 150.00
+    await expect(panel.getByText('$1,505.50')).toBeVisible();
+    await panel.getByRole('button', { name: 'Pay now' }).click();
+
+    await expect(page.getByText('2 payments made for $1,505.50')).toBeVisible();
+    await expect(row('FX-100').getByText('Paid', { exact: true })).toBeVisible();
+    await expect(row('FX-101').getByText('Paid', { exact: true })).toBeVisible();
+    await expect(row('BB-7').getByText('Paid', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Total unpaid/ })).toContainText('$0.00');
+  });
+
+  await test.step('find the check by one of its bills, and void it', async () => {
+    await page.getByRole('link', { name: 'Payments', exact: true }).click();
+    await page.getByRole('button', { name: 'Payments made' }).click();
+    await expect(page.getByText(/^2 payments ·/)).toContainText('$1,505.50');
+    await page.getByLabel('Search').fill('FX-101');
+    await expect(page.getByText(/^1 payment ·/)).toContainText('$1,430.00');
+    await row(VENDOR)
+      .getByRole('button', { name: /^Void the payment/ })
+      .click();
+    await page
+      .getByRole('dialog', { name: /^Void the/ })
+      .getByRole('button', { name: 'Void payment' })
+      .click();
+    await expect(page.getByText('Payment voided')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(row(VENDOR).getByText('Void', { exact: true }).first()).toBeVisible();
+  });
+
+  await test.step('both its bills are owed in full again, and the credit can be used again', async () => {
+    await page
+      .getByRole('navigation', { name: 'Bills' })
+      .getByRole('link', { name: 'Bills', exact: true })
+      .click();
+    await expect(row('FX-100')).toContainText('$1,000.00');
+    await expect(row('FX-101')).toContainText('$600.00');
+    await expect(row('BB-7').getByText('Paid', { exact: true })).toBeVisible();
+
+    await page.getByRole('link', { name: /^Vendor credits/ }).click();
+    await expect(row(VENDOR).getByText('Open', { exact: true })).toBeVisible();
+    await expect(row(VENDOR)).toContainText('$150.00');
   });
 });

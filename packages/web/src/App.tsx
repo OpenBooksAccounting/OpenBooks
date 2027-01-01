@@ -6,6 +6,7 @@ import type { CallerIdentity } from './auth/identity';
 import { OrgSelectionScreen } from './auth/org-selection';
 import { SignOutButton } from './auth/sign-out';
 import { ErrorBanner } from './components';
+import { documentRoute } from './lib/routes';
 import { AccountsScreen } from './screens/accounts';
 import { AgentProposalsScreen } from './screens/agent-proposals';
 import { ApiKeysScreen } from './screens/api-keys';
@@ -13,18 +14,15 @@ import { AuthScreen } from './screens/auth';
 import { AutomationsScreen } from './screens/automations';
 import { BankFeedsScreen } from './screens/bank-feeds';
 import { BankingScreen } from './screens/banking';
-import { BillCapturesScreen } from './screens/bill-captures';
 import { BudgetsScreen } from './screens/budgets';
 import { ConnectedAppsScreen } from './screens/connected-apps';
 import { ContactsScreen } from './screens/contacts';
-import { DisbursementsScreen } from './screens/disbursements';
 import { DunningScreen } from './screens/dunning';
 import { EstimatesScreen } from './screens/estimates';
 import { ExpensesScreen } from './screens/expenses';
 import { JournalEntryScreen } from './screens/journal-entry';
 import { JournalsScreen } from './screens/journals';
 import { MoneyInScreen } from './screens/money-in';
-import { PayBillsScreen } from './screens/pay-bills';
 import { OAuthClientsScreen } from './screens/oauth-clients';
 import { OAuthConsentScreen } from './screens/oauth-consent';
 import { ProcessingScreen } from './screens/processing';
@@ -224,9 +222,11 @@ function SignedInRoutes({ identity }: { readonly identity: CallerIdentity }): Re
         <Route path="/purchase-orders/*" element={<PurchaseOrdersScreen />} />
         <Route path="/purchases/*" element={<PurchasesScreen />} />
         <Route path="/expenses" element={<ExpensesScreen />} />
-        <Route path="/bill-captures" element={<BillCapturesScreen />} />
-        <Route path="/pay-bills" element={<PayBillsScreen />} />
-        <Route path="/disbursements" element={<DisbursementsScreen />} />
+        {/* Bill capture, Pay bills and Payments made are now parts of the Bills page. Their old
+            URLs redirect so bookmarks and links already sent keep working. */}
+        <Route path="/bill-captures" element={<BillCapturesRedirect />} />
+        <Route path="/pay-bills" element={<PayBillsRedirect />} />
+        <Route path="/disbursements" element={<Navigate to="/purchases?tab=payments" replace />} />
         <Route path="/money" element={<MoneyInScreen />} />
         <Route path="/banking/*" element={<BankingScreen />} />
         <Route path="/bank-feeds" element={<BankFeedsScreen />} />
@@ -252,4 +252,19 @@ function SignedInRoutes({ identity }: { readonly identity: CallerIdentity }): Re
       </Routes>
     </AppShell>
   );
+}
+
+/** Keeps the capture queue's status filter across the move to its tab. */
+function BillCapturesRedirect(): ReactElement {
+  const status = new URLSearchParams(useLocation().search).get('status');
+  const query = new URLSearchParams({ tab: 'capture', ...(status === null ? {} : { status }) });
+  return <Navigate to={`/purchases?${query.toString()}`} replace />;
+}
+
+/** "Pay bill" used to preselect a bill on its own screen; paying now starts from the bill. */
+function PayBillsRedirect(): ReactElement {
+  const bill = new URLSearchParams(useLocation().search).get('bill');
+  const to =
+    bill === null || bill === '' ? '/purchases' : documentRoute('bill', encodeURIComponent(bill));
+  return <Navigate to={to} replace />;
 }

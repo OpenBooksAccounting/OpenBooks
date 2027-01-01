@@ -158,6 +158,36 @@ export class TenantDatabase {
   }
 
   /**
+   * Runs `body` so that its failure undoes only its own writes, whatever transaction
+   * it is inside.
+   *
+   * `transaction()` joins an open transaction, which is right until a caller catches
+   * the error and carries on: the joined work is then half-done *and* still pending,
+   * and the outer commit keeps it. A batch that promises "one failure leaves the rest"
+   * is exactly that caller, and every batch route is inside `withIdempotency`'s
+   * transaction. With nothing open this is an ordinary transaction.
+   *
+   * One fixed name is enough: MySQL replaces a savepoint that reuses a name, and the
+   * innermost is always the one released or rolled back. If the whole transaction is
+   * already gone (a deadlock), the rollback itself throws and that reaches the
+   * caller, because there is nothing left to carry on with.
+   */
+  async savepoint<R>(body: (trx: TenantDatabase) => Promise<R>): Promise<R> {
+    const open = ambientTransaction() ?? this.#executor;
+    if (!isTransaction(open)) return this.transaction(body);
+
+    await sql`SAVEPOINT tenant_step`.execute(open);
+    try {
+      const result = await body(new TenantDatabase(open, this.#orgId));
+      await sql`RELEASE SAVEPOINT tenant_step`.execute(open);
+      return result;
+    } catch (error: unknown) {
+      await sql`ROLLBACK TO SAVEPOINT tenant_step`.execute(open);
+      throw error;
+    }
+  }
+
+  /**
    * The scoping predicate, as a typed SQL expression.
    *
    * Written with `sql` rather than `.where('org_id', '=', id)` because Kysely

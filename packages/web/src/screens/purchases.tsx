@@ -1,106 +1,34 @@
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import {
-  Button,
-  ErrorBanner,
-  Field,
-  FieldLabel,
-  FilterPanel,
-  PageHeader,
-  Select,
-  TextInput,
-} from '../components';
-import type { SelectOption } from '../components';
-import { cx } from '../lib/cx';
-import { todayLocal } from '../lib/dates';
+import { useCan } from '../auth/use-can';
+import { ErrorBanner } from '../components';
 import { documentRoute } from '../lib/routes';
-import { useUrlFilters } from '../lib/use-url-filters';
-import {
-  billAsDocument,
-  billSummaryAsDocument,
-  compareBillsForList,
-  matchesCardFilter,
-  STATUS_LABELS,
-  vendorCreditAsDocument,
-  vendorCreditSummaryAsDocument,
-  vocabularyFor,
-} from './purchases/ap-document';
-import type {
-  ApDocument,
-  ApDocumentSummary,
-  BillCardFilter,
-  DocumentKind,
-} from './purchases/ap-document';
+import { BillCaptureTab } from './bill-captures';
+import { billAsDocument, vendorCreditAsDocument, vocabularyFor } from './purchases/ap-document';
+import type { ApDocument, DocumentKind } from './purchases/ap-document';
+import { BillsTab } from './purchases/bills-tab';
 import { DocumentEditor } from './purchases/document-editor';
-import { DocumentList } from './purchases/document-list';
+import { billsTabPath } from './purchases/page-header';
+import { PaymentsTab } from './purchases/payments-tab';
 import {
   useBill,
   useBills,
-  useBillsSummary,
   useEmployees,
   useReferenceData,
   useVendorCredit,
-  useVendorCredits,
 } from './purchases/queries';
-import { BillsSummaryCards } from './purchases/summary-cards';
-import type { DocumentStatus } from './purchases/queries';
+import { VendorCreditsTab } from './purchases/vendor-credits-tab';
 
 /**
- * OB-069 — purchases: bills and vendor credits.
+ * Everything about bills, on one page (OB-069, D-UX-16).
  *
- * Two documents on one screen because they are the two halves of one question ("what do we
- * owe this vendor, and what do they owe back"), and two tabs rather than one merged list
- * because they are separate series to the people who read them: each has its own gapless
- * per-org sequence (D-36), and a vendor credit is a document in its own right rather than
- * a negative bill (D-39).
- *
- * ## The list and a document are two routes now, not one piece of state
- *
- * `/purchases` is the list; `/purchases/bills/:id` (and `…/new`, and the vendor-credit
- * mirror) is one document. Routing them rather than holding a `view` in state is what makes
- * a bill a link someone can send, a page the browser's Back button returns from, and a URL
- * that survives a refresh — the deep-link the journal-entry screen's comment deferred. The
- * document's *kind* is the path, so an approved vendor credit opened cold from its URL knows
- * it is a credit without the list having chosen a tab.
- *
- * ## What this screen is careful about
- *
- * **Whose number is whose.** A bill carries two: ours, allocated at approval, and the
- * vendor's, typed in by hand. The list gives them separate, owner-named columns and the
- * editor's field is labelled `Vendor's invoice number` — because a user who types our
- * number into that box has recorded the wrong thing and nothing downstream will complain
- * (D-36).
- *
- * **Nothing here is computed that the server computes.** Status, what is outstanding, and
- * every tax figure arrive derived (D-34, D-35, D-38). This screen displays them.
+ * `/purchases` is the lists, one tab each for bills, captured bills, vendor credits and
+ * payments, named by `?tab=`. `/purchases/bills/:id` (and `…/new`, and the vendor-credit
+ * mirror) is one document. A document is a route and not a piece of state so that a bill is a
+ * link someone can send and a page the Back button returns from; its *kind* is the path, so a
+ * vendor credit opened cold from its URL knows it is a credit.
  */
-const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
-  { value: 'all', label: 'Any status' },
-  { value: 'draft', label: STATUS_LABELS.draft },
-  { value: 'approved', label: STATUS_LABELS.approved },
-  { value: 'part_paid', label: STATUS_LABELS.part_paid },
-  { value: 'paid', label: STATUS_LABELS.paid },
-  { value: 'void', label: STATUS_LABELS.void },
-];
-
-const DOCUMENT_STATUSES: readonly DocumentStatus[] = [
-  'draft',
-  'approved',
-  'part_paid',
-  'paid',
-  'void',
-];
-
-function asStatus(value: string): DocumentStatus | null {
-  return DOCUMENT_STATUSES.find((status) => status === value) ?? null;
-}
-
-/** The list's filters live in the URL (DS-P2), so a filtered list can be linked and survives a
- * reload. `tab` is the document kind; `q` is the vendor's invoice number (bills only). */
-const FILTER_DEFAULTS = { tab: 'bills', vendor: '', status: '', q: '' };
-
 export function PurchasesScreen(): ReactElement {
   return (
     <Routes>
@@ -116,215 +44,17 @@ export function PurchasesScreen(): ReactElement {
 }
 
 function PurchasesList(): ReactElement {
-  const navigate = useNavigate();
-  const [params, setParams] = useUrlFilters(FILTER_DEFAULTS);
+  const [params] = useSearchParams();
+  const can = useCan();
 
-  const kind: DocumentKind = params.tab === 'credits' ? 'vendor_credit' : 'bill';
-  const filters = {
-    contactId: params.vendor === '' ? null : params.vendor,
-    status: asStatus(params.status),
-    reference: kind === 'bill' ? params.q : '',
-  };
-  /** The summary card tapped, if any — a client-side narrowing on top of the server
-   * filters (`matchesCardFilter`). Bills only; the vendor-credit tab shows no cards. */
-  const [cardFilter, setCardFilter] = useState<BillCardFilter | null>(null);
-
-  const reference = useReferenceData();
-  const summary = useBillsSummary();
-  /** Today, for the overdue pill — the summary's own as-at date, so the pill and the
-   * "total overdue" card draw the line on the same day. */
-  const asOf = summary.data?.asOf ?? todayLocal();
-
-  // `reference` is a bills-only server filter; a credit tab ignores `q` so a stale search
-  // does not silently narrow it.
-  const bills = useBills(filters);
-  const vendorCredits = useVendorCredits(filters.contactId, filters.status);
-  const hasNonVendorRow = (kind === 'bill' ? bills.items : vendorCredits.items).some(
-    (item) => reference.data !== null && !reference.data.vendorsById.has(item.contactId),
-  );
-  const employeesById = useEmployees(hasNonVendorRow);
-
-  const list = kind === 'bill' ? bills : vendorCredits;
-  const vocabulary = vocabularyFor(kind);
-
-  const summaries = useMemo<readonly ApDocumentSummary[]>(
-    () =>
-      kind === 'bill'
-        ? bills.items.map(billSummaryAsDocument)
-        : vendorCredits.items.map(vendorCreditSummaryAsDocument),
-    [kind, bills.items, vendorCredits.items],
-  );
-
-  /**
-   * What the list actually shows: bills default to owed-first-then-due order
-   * (`compareBillsForList`) and, when a summary card is active, narrow to the subset it
-   * counts. Vendor credits keep the server's order and take no card filter.
-   */
-  const displayedSummaries = useMemo<readonly ApDocumentSummary[]>(() => {
-    if (kind !== 'bill') return summaries;
-    const filtered =
-      cardFilter === null
-        ? summaries
-        : summaries.filter((item) => matchesCardFilter(item, cardFilter, asOf));
-    return [...filtered].sort(compareBillsForList);
-  }, [kind, summaries, cardFilter, asOf]);
-
-  /** How many server filters are set — the badge on the compact "Filters" button, so a
-   * collapsed panel still says whether the list is narrowed. The card filter is excluded:
-   * its state shows on the highlighted card itself. */
-  const activeFilterCount =
-    (filters.contactId !== null ? 1 : 0) +
-    (filters.status !== null ? 1 : 0) +
-    (filters.reference.trim() !== '' ? 1 : 0);
-
-  const filterControls = (
-    <>
-      {kind === 'bill' && (
-        /**
-         * The filter that exists on bills and on nothing else, presented as the primary
-         * search. "Have we already entered this bill" is a question someone asks with the
-         * vendor's number in their hand; nobody looks an invoice up by the customer's
-         * purchase-order number (D-36). It stays the server-side `reference` filter — and so
-         * the duplicate-recovery hook — rather than a broad text search the API does not offer.
-         */
-        <Field className="min-w-64 flex-1">
-          <div className="relative">
-            <SearchIcon />
-            <TextInput
-              className="pl-9"
-              aria-label="Vendor’s invoice number"
-              placeholder="Search by the vendor’s invoice number…"
-              value={params.q}
-              onChange={(event) => setParams({ q: event.target.value })}
-            />
-          </div>
-        </Field>
-      )}
-
-      <Field className="w-64 max-w-full">
-        <FieldLabel>Vendor</FieldLabel>
-        <Select
-          value={params.vendor === '' ? 'all' : params.vendor}
-          options={[
-            { value: 'all', label: 'Any vendor' },
-            ...(reference.data?.vendors ?? []).map((vendor) => ({
-              value: vendor.id,
-              label: vendor.displayName,
-            })),
-          ]}
-          onValueChange={(value) => setParams({ vendor: value === 'all' ? '' : value })}
-        />
-      </Field>
-
-      <Field className="w-40 max-w-full">
-        <FieldLabel>Status</FieldLabel>
-        <Select
-          value={params.status === '' ? 'all' : params.status}
-          options={STATUS_FILTER_OPTIONS}
-          onValueChange={(value) => setParams({ status: value === 'all' ? '' : value })}
-        />
-      </Field>
-    </>
-  );
-
-  const narrowed = activeFilterCount > 0 || cardFilter !== null;
-
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4">
-        <PageHeader
-          title={vocabulary.plural}
-          subtitle={
-            kind === 'bill'
-              ? 'What you owe your vendors.'
-              : 'Credits your vendors have issued to you.'
-          }
-          actions={
-            <Button variant="primary" onClick={() => void navigate(documentRoute(kind, 'new'))}>
-              New {vocabulary.singular}
-            </Button>
-          }
-        />
-
-        {/**
-         * Underlined tabs, but plain buttons with `aria-pressed` rather than the ARIA
-         * `tablist`/`tab` pattern: that pattern also owes a `tabpanel` and arrow-key roving
-         * focus, and half of it is worse than none. This is the original `role="group"`
-         * toggle restyled, so its accessible shape is unchanged.
-         */}
-        <div className="flex gap-6 border-b border-border" role="group" aria-label="Document type">
-          {(['bill', 'vendor_credit'] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={kind === option}
-              onClick={() => {
-                setParams({ tab: option === 'bill' ? 'bills' : 'credits' });
-                setCardFilter(null);
-              }}
-              className={cx(
-                '-mb-px border-b-2 px-1 pb-2 text-sm font-medium transition-colors',
-                kind === option
-                  ? 'border-text text-text'
-                  : 'border-transparent text-text-muted hover:text-text',
-              )}
-            >
-              {vocabularyFor(option).plural}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {reference.error != null && (
-        <ErrorBanner error={reference.error} onRetry={reference.refetch} />
-      )}
-
-      {reference.data === null ? (
-        <p className="text-text-subtle">Loading vendors, accounts and tax rates…</p>
-      ) : (
-        <>
-          {kind === 'bill' && (
-            <BillsSummaryCards
-              summary={summary}
-              activeFilter={cardFilter}
-              onSelectFilter={(filter) =>
-                setCardFilter((current) => (current === filter ? null : filter))
-              }
-            />
-          )}
-
-          <FilterPanel activeCount={activeFilterCount}>{filterControls}</FilterPanel>
-
-          {list.error != null ? (
-            <ErrorBanner error={list.error} onRetry={list.refetch} />
-          ) : list.isPending ? (
-            <p className="text-text-subtle">Loading {vocabulary.plural.toLowerCase()}…</p>
-          ) : (
-            <DocumentList
-              kind={kind}
-              items={displayedSummaries}
-              reference={reference.data}
-              employeesById={employeesById}
-              asOf={asOf}
-              truncated={list.truncated}
-              filtered={
-                narrowed
-                  ? {
-                      onClear: () => {
-                        // One patch (not `clear`): the tab stays, so clearing filters never
-                        // flips bills to credits.
-                        setParams({ vendor: '', status: '', q: '' });
-                        setCardFilter(null);
-                      },
-                    }
-                  : undefined
-              }
-            />
-          )}
-        </>
-      )}
-    </div>
-  );
+  const tab = params.get('tab');
+  if (tab === 'capture') return <BillCaptureTab />;
+  if (tab === 'credits') return <VendorCreditsTab />;
+  if (tab === 'payments') return <PaymentsTab />;
+  if (can('bills.read')) return <BillsTab />;
+  // The menu entry leads here for anyone who can see any of it, and someone who only handles
+  // payments or credits should land on those rather than on a refusal.
+  return can('vendor_credits.read') ? <VendorCreditsTab /> : <PaymentsTab />;
 }
 
 /**
@@ -375,7 +105,7 @@ function DocumentRoute({ kind }: { readonly kind: DocumentKind }): ReactElement 
   const documentReady = id === null || openDocument !== null;
 
   function toList(): void {
-    void navigate(kind === 'bill' ? '/purchases' : '/purchases?tab=credits');
+    void navigate(billsTabPath(kind === 'bill' ? 'bills' : 'credits'));
   }
 
   if (reference.data === null) {
@@ -417,31 +147,12 @@ function DocumentRoute({ kind }: { readonly kind: DocumentKind }): ReactElement 
       onDiscarded={toList}
       onBack={toList}
       onFindDuplicate={(contactId, vendorReference) => {
-        // The recovery the duplicate refusal offers, and the reason `GET /v1/bills` takes a
-        // `reference` filter at all (D-36): the refusal names the colliding bill, and this
-        // opens the list filtered to it — a bill is always a bill, so the default tab is right.
+        // The recovery the duplicate refusal offers (D-36): it names the colliding bill, and
+        // this opens the list searched for it.
         void navigate(
           `/purchases?${new URLSearchParams({ vendor: contactId, q: vendorReference }).toString()}`,
         );
       }}
     />
-  );
-}
-
-/** The magnifier inside the search field — `currentColor`, so it inherits the token below. */
-function SearchIcon(): ReactElement {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      aria-hidden
-      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-subtle"
-    >
-      <circle cx="9" cy="9" r="6" />
-      <path d="m14 14 3.5 3.5" />
-    </svg>
   );
 }

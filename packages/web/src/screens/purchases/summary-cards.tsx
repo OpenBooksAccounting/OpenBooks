@@ -16,7 +16,7 @@ import type { BillsSummaryResult } from './queries';
  *
  * Each card is also a **filter toggle**: tapping it narrows the list to the bills it counts
  * (`onSelectFilter`) and its border lights up (`activeFilter`), tapping again clears it. The
- * subset each card maps to is in `matchesCardFilter`.
+ * filter each card stands for is `CARD_STATE` in `bills-tab.tsx`.
  *
  * Below `sm` the cards are a horizontal-scroll strip so the third peeks and invites the
  * scroll (D-123's compact-tier polish); at `sm` and up they are a three-column grid.

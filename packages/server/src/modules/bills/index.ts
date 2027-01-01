@@ -137,6 +137,8 @@ export {
 
 export { billsSummary } from './summary.service';
 
+export { listBillRegister } from './register.service';
+
 /**
  * OCR bill capture (initiative O, OB-186/187/188/190; ROADMAP "the pinned OCR
  * contract"): the staging area between an uploaded or emailed document and a

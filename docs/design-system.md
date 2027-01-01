@@ -127,6 +127,12 @@ Widths are a **closed set of semantic tokens**. Tailwind's size-named widths (`m
 - **DS-P2** Lists: optional summary cards, then search and filters, then the table. **Every row
   opens its record when clicked anywhere** (not only the number cell). **No row-counter column.**
   Filters collapse behind a "Filters" button on compact screens, on every list.
+- **DS-P6** A list that can outgrow a page is sorted by its column headings (`SortHeader`) and paged
+  with `Pager`, with the count and total of everything that matches, not of the page. The server does
+  the sorting unless it already sends the whole list. Rows that can be acted on together get
+  checkboxes and a bar that sticks to the top while scrolling; the bar holds the view's primary.
+- **DS-P7** Use a side panel (`DialogContent placement="side"`) to act on things picked from a list
+  that should stay in view. Anything else is an ordinary dialog.
 - **DS-P3** Detail pages lead with what the user needs to act: title + one status pill + the
   balance or amount, then the state-appropriate primary action, then the document body. Status
   appears **once**.

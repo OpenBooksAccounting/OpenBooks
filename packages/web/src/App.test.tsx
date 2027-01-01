@@ -183,6 +183,32 @@ describe('the route guard', () => {
     expect(screen.getByTestId('search').textContent).toBe('?role=customer');
   });
 
+  it.each([
+    ['/bill-captures', '/purchases', '?tab=capture'],
+    ['/bill-captures?status=failed', '/purchases', '?tab=capture&status=failed'],
+    ['/disbursements', '/purchases', '?tab=payments'],
+    ['/pay-bills', '/purchases', ''],
+    ['/pay-bills?bill=bill-1', '/purchases/bills/bill-1', ''],
+  ])('redirects the old %s to its place on the Bills page', async (from, path, search) => {
+    // Only the identity is answered: what the destination then loads is not under test.
+    fetchMock.mockImplementation((input) =>
+      new URL(input instanceof Request ? input.url : String(input)).pathname === '/v1/auth/me'
+        ? Promise.resolve(
+            new Response(JSON.stringify(identity({})), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }),
+          )
+        : new Promise<Response>(() => {}),
+    );
+    renderAt(from);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('path').textContent).toBe(path);
+    });
+    expect(screen.getByTestId('search').textContent).toBe(search);
+  });
+
   it('hides what the caller may not do without making the route refuse them (D-25)', async () => {
     signedInAs(identity({ permissions: ['accounts.read'] }));
     renderAt('/reports');

@@ -2,8 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { UserEvent } from '@testing-library/user-event';
-import type { ReactElement } from 'react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PurchasesScreen } from '../purchases';
@@ -329,6 +328,29 @@ function createApiDouble(): ApiDouble {
         paidLast30Days: '0',
       });
     }
+    if (method === 'GET' && pathname === '/v1/bill-register') {
+      return json(200, {
+        items: [
+          {
+            id: bill.id,
+            documentNumber: bill.documentNumber,
+            reference: bill.reference,
+            contactId: bill.contactId,
+            payeeName: VENDOR.displayName,
+            isExpense: false,
+            issueDate: bill.issueDate,
+            dueDate: bill.dueDate,
+            state: bill.status === 'approved' ? 'unpaid' : bill.status,
+            gross: bill.totals.gross,
+            outstanding: bill.settlement.outstanding,
+            committed: bill.committed,
+            availableToPay: bill.settlement.outstanding,
+          },
+        ],
+        nextCursor: null,
+        total: 1,
+      });
+    }
     if (method === 'GET' && pathname === '/v1/bills') {
       const { lines: _lines, allocations: _allocations, ...summary } = bill;
       return page([summary]);
@@ -377,12 +399,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Stands in for the Pay bills screen: shows where "Pay bill" sent the user. */
-function PayBillsProbe(): ReactElement {
-  const location = useLocation();
-  return <p data-testid="pay-bills-location">{`${location.pathname}${location.search}`}</p>;
-}
-
 function renderScreen(): void {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: 0 } },
@@ -395,7 +411,6 @@ function renderScreen(): void {
         <MemoryRouter initialEntries={['/purchases']}>
           <Routes>
             <Route path="/purchases/*" element={<PurchasesScreen />} />
-            <Route path="/pay-bills" element={<PayBillsProbe />} />
           </Routes>
         </MemoryRouter>
         <Toaster />
@@ -407,15 +422,15 @@ function renderScreen(): void {
 /** Opens the one stored bill from the list and waits for the editor. */
 async function openBill(user: UserEvent): Promise<void> {
   renderScreen();
-  await user.click(await screen.findByRole('link', { name: /^(Draft|1)$/ }));
+  await user.click(await screen.findByRole('link', { name: VENDOR.displayName }));
   await screen.findByRole('region', { name: 'Bill editor' });
 }
 
 /** Switches to the vendor-credit tab and opens the one stored credit. */
 async function openVendorCredit(user: UserEvent): Promise<void> {
   renderScreen();
-  await user.click(await screen.findByRole('button', { name: 'Vendor credits' }));
-  await user.click(await screen.findByRole('link', { name: '7' }));
+  await user.click(await screen.findByRole('link', { name: 'Vendor credits' }));
+  await user.click(await screen.findByRole('link', { name: VENDOR.displayName }));
   await screen.findByRole('region', { name: 'Vendor credit editor' });
 }
 
@@ -462,13 +477,10 @@ describe('the reference field', () => {
     expect(screen.queryByLabelText('Reference')).toBeNull();
   });
 
-  it('offers the list filter as the vendor’s number too, not as ours', async () => {
+  it('shows both numbers in the list, the vendor’s first and ours named as ours', async () => {
+    server.setBill(approvedBill());
     renderScreen();
-    const filter = await screen.findByLabelText('Vendor’s invoice number');
-    expect(filter).toHaveAttribute(
-      'placeholder',
-      expect.stringMatching(/vendor’s invoice number/i),
-    );
+    expect(await screen.findByText(`${VENDOR_INVOICE_NUMBER} · Bill #1`)).toBeInTheDocument();
   });
 });
 
@@ -591,15 +603,24 @@ describe('an approved bill’s actions (P-23)', () => {
     );
   });
 
-  it('sends "Pay bill" to Pay bills with the bill preselected', async () => {
+  it('pays from the bill itself, without leaving it', async () => {
     const user = userEvent.setup();
     await openBill(user);
 
     await user.click(screen.getByRole('button', { name: 'Pay bill' }));
 
-    expect(await screen.findByTestId('pay-bills-location')).toHaveTextContent(
-      `/pay-bills?bill=${BILL_ID}`,
-    );
+    const panel = await screen.findByRole('dialog', { name: 'Pay bill' });
+    expect(within(panel).getByText('INV-1001')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Bill editor', hidden: true })).toBeInTheDocument();
+  });
+
+  it('points at the waiting payment instead of offering to pay twice', async () => {
+    server.setBill({ ...approvedBill(), dueDate: '2999-01-01', committed: '1000' });
+    const user = userEvent.setup();
+    await openBill(user);
+
+    expect(screen.queryByRole('button', { name: 'Pay bill' })).toBeNull();
+    expect(screen.getByText(/A payment is waiting to be issued/)).toBeInTheDocument();
   });
 
   it('records a payment already made from the menu, pre-filled for this bill’s vendor', async () => {
@@ -709,15 +730,14 @@ describe('the duplicate vendor reference refusal', () => {
 
     await user.click(within(panel).getByRole('button', { name: 'Show the bill with this number' }));
 
-    // The recovery is a real query: `GET /v1/bills` takes a `reference` filter precisely so
-    // that "have we already entered this" can be answered with the vendor's number (D-36).
+    // The recovery is a real search, by the vendor's own number (D-36).
     await waitFor(() => {
       expect(
         server.calls.some(
           (call) =>
             call.method === 'GET' &&
-            call.path === '/v1/bills' &&
-            call.query.includes(`reference=${VENDOR_INVOICE_NUMBER}`) &&
+            call.path === '/v1/bill-register' &&
+            call.query.includes(`q=${VENDOR_INVOICE_NUMBER}`) &&
             call.query.includes(`contactId=${VENDOR.id}`),
         ),
       ).toBe(true);

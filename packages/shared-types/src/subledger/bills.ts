@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   calendarDateSchema,
   minorUnitsSchema,
+  pageCursorSchema,
   pageQueryShape,
   pageSchema,
   whenNoPriorIssues,
@@ -279,6 +280,99 @@ export const billsSummarySchema = z
   });
 
 export type BillsSummary = z.infer<typeof billsSummarySchema>;
+
+/**
+ * The bill register: the bills list as the Bills page shows it — searched, sorted and
+ * paged on the server, with who is owed and what is still payable on every row.
+ *
+ * ## Why this is not `GET /v1/bills`
+ *
+ * That list is a feed: creation order, an immutable cursor, every row exactly once
+ * (D-21). A screen wants the opposite — the overdue ones first, or the largest, and a
+ * count so it can say "1–25 of 187". Both orders on one endpoint would make the
+ * cursor's guarantee depend on a parameter, so they are two endpoints.
+ *
+ * `state` is `status` with the due date applied, because it is what the page filters
+ * and sorts by: an unpaid bill past due is `overdue` here and `approved` there.
+ */
+export const BILL_REGISTER_STATES = [
+  'draft',
+  'unpaid',
+  'part_paid',
+  'overdue',
+  'paid',
+  'void',
+] as const;
+
+export type BillRegisterState = (typeof BILL_REGISTER_STATES)[number];
+
+export const billRegisterStateSchema = z.enum(BILL_REGISTER_STATES);
+
+/** `open` is every bill with something still owed, whichever state it is in. */
+export const billRegisterFilterSchema = z.enum([...BILL_REGISTER_STATES, 'open']);
+
+export const BILL_REGISTER_SORTS = ['priority', 'payee', 'due', 'state', 'owed'] as const;
+
+export const billRegisterSortSchema = z.enum(BILL_REGISTER_SORTS).meta({
+  description:
+    '`priority` is the order someone paying bills works in: payable now, then drafts, then ' +
+    'bills with a payment waiting, then paid, then void. It ignores `order`.',
+});
+
+export const sortOrderSchema = z.enum(['asc', 'desc']);
+
+export const listBillRegisterQuerySchema = z.strictObject({
+  ...pageQueryShape,
+  q: z.string().trim().min(1).max(200).optional(),
+  contactId: z.uuid().optional(),
+  state: billRegisterFilterSchema.optional(),
+  asOf: calendarDateSchema.optional(),
+  sort: billRegisterSortSchema.optional(),
+  order: sortOrderSchema.optional(),
+});
+
+export type ListBillRegisterQuery = z.input<typeof listBillRegisterQuerySchema>;
+
+export const billRegisterRowSchema = z
+  .strictObject({
+    id: z.uuid(),
+    documentNumber: documentNumberSchema.nullable(),
+    reference: z.string().nullable(),
+    contactId: z.uuid(),
+    payeeName: z.string(),
+    isExpense: z.boolean().meta({
+      description: 'The payee is an employee, so this bill is an expense claim (D-M2).',
+    }),
+    issueDate: calendarDateSchema,
+    dueDate: calendarDateSchema.nullable(),
+    state: billRegisterStateSchema,
+    gross: minorUnitsSchema,
+    outstanding: minorUnitsSchema.meta({
+      description: 'Total minus allocations. Zero on a draft or a void bill (D-34).',
+    }),
+    committed: minorUnitsSchema.meta({
+      description: 'What open pending payments already cover (D-68).',
+    }),
+    availableToPay: minorUnitsSchema.meta({ description: 'outstanding − committed.' }),
+  })
+  .meta({ id: 'BillRegisterRow', description: 'One bill as the Bills page lists it.' });
+
+export type BillRegisterRow = z.infer<typeof billRegisterRowSchema>;
+
+export const billRegisterPageSchema = z
+  .strictObject({
+    items: z.array(billRegisterRowSchema),
+    nextCursor: pageCursorSchema.nullable(),
+    total: z.int().nonnegative().meta({
+      description: 'How many bills match the filters, across every page.',
+    }),
+  })
+  .meta({
+    id: 'BillRegisterPage',
+    description: 'One page of the bill register, in the order asked for.',
+  });
+
+export type BillRegisterPage = z.infer<typeof billRegisterPageSchema>;
 
 /**
  * A vendor credit: the AP mirror of a credit note, and a document in its own right

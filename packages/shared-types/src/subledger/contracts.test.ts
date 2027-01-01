@@ -49,6 +49,8 @@ const PUBLISHED_COMPONENT_IDS = [
   'AllocationRequest',
   'Bill',
   'BillPage',
+  'BillRegisterPage',
+  'BillRegisterRow',
   'BillSummary',
   'BillsSummary',
   'CreateAllocationsRequest',

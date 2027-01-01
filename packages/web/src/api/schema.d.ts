@@ -881,6 +881,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bill-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bills list, searched, sorted and paged
+         * @description What the Bills page shows: who is owed, the state with the due date applied, and what is still payable. Sorted by a heading a user picked, so a row can move between pages when it changes — a client that must see every bill exactly once reads `GET /v1/bills`.
+         */
+        get: operations["listBillRegister"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bills": {
         parameters: {
             query?: never;
@@ -4649,6 +4669,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vendor-payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payments made, searched, sorted and paged
+         * @description Every payment made, issued from the queue or recorded by hand, newest first unless asked otherwise. `total` and `totalAmount` cover every page. The list a screen sorts; `GET /v1/payments` is the one to read in full.
+         */
+        get: operations["listVendorPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/vendor-tax-profiles": {
         parameters: {
             query?: never;
@@ -6591,6 +6631,66 @@ export interface components {
             items: components["schemas"]["BillSummaryInput"][];
             /** @description The cursor for the next page, or `null` when this is the last one. Presence is the only signal that more exists — a full page does not imply another, and a short page never means a truncated answer. */
             nextCursor: components["schemas"]["PageCursorInput"] | null;
+        };
+        /** @description One page of the bill register, in the order asked for. */
+        BillRegisterPage: {
+            items: components["schemas"]["BillRegisterRow"][];
+            nextCursor: components["schemas"]["PageCursor"] | null;
+            /** @description How many bills match the filters, across every page. */
+            total: number;
+        };
+        /** @description One page of the bill register, in the order asked for. */
+        BillRegisterPageInput: {
+            items: components["schemas"]["BillRegisterRowInput"][];
+            nextCursor: components["schemas"]["PageCursorInput"] | null;
+            /** @description How many bills match the filters, across every page. */
+            total: number;
+        };
+        /** @description One bill as the Bills page lists it. */
+        BillRegisterRow: {
+            /** @description outstanding − committed. */
+            availableToPay: components["schemas"]["MinorUnits"];
+            /** @description What open pending payments already cover (D-68). */
+            committed: components["schemas"]["MinorUnits"];
+            /** Format: uuid */
+            contactId: string;
+            documentNumber: string | null;
+            dueDate: components["schemas"]["CalendarDate"] | null;
+            gross: components["schemas"]["MinorUnits"];
+            /** Format: uuid */
+            id: string;
+            /** @description The payee is an employee, so this bill is an expense claim (D-M2). */
+            isExpense: boolean;
+            issueDate: components["schemas"]["CalendarDate"];
+            /** @description Total minus allocations. Zero on a draft or a void bill (D-34). */
+            outstanding: components["schemas"]["MinorUnits"];
+            payeeName: string;
+            reference: string | null;
+            /** @enum {string} */
+            state: "draft" | "unpaid" | "part_paid" | "overdue" | "paid" | "void";
+        };
+        /** @description One bill as the Bills page lists it. */
+        BillRegisterRowInput: {
+            /** @description outstanding − committed. */
+            availableToPay: components["schemas"]["MinorUnitsInput"];
+            /** @description What open pending payments already cover (D-68). */
+            committed: components["schemas"]["MinorUnitsInput"];
+            /** Format: uuid */
+            contactId: string;
+            documentNumber: string | null;
+            dueDate: components["schemas"]["CalendarDateInput"] | null;
+            gross: components["schemas"]["MinorUnitsInput"];
+            /** Format: uuid */
+            id: string;
+            /** @description The payee is an employee, so this bill is an expense claim (D-M2). */
+            isExpense: boolean;
+            issueDate: components["schemas"]["CalendarDateInput"];
+            /** @description Total minus allocations. Zero on a draft or a void bill (D-34). */
+            outstanding: components["schemas"]["MinorUnitsInput"];
+            payeeName: string;
+            reference: string | null;
+            /** @enum {string} */
+            state: "draft" | "unpaid" | "part_paid" | "overdue" | "paid" | "void";
         };
         /** @description A bill in a list, without its lines. */
         BillSummary: {
@@ -11316,8 +11416,12 @@ export interface components {
             id: string;
             intents: {
                 appliedVendorCreditId: string | null;
+                billDueDate: components["schemas"]["CalendarDate"] | null;
                 /** Format: uuid */
                 billId: string;
+                billNumber: string | null;
+                /** @description The vendor’s own invoice number on the bill, denormalized for the queue. */
+                billReference: string | null;
                 discountAccountId: string | null;
                 discountAmount: components["schemas"]["MinorUnits"] | null;
                 /** Format: uuid */
@@ -11356,8 +11460,12 @@ export interface components {
             id: string;
             intents: {
                 appliedVendorCreditId: string | null;
+                billDueDate: components["schemas"]["CalendarDateInput"] | null;
                 /** Format: uuid */
                 billId: string;
+                billNumber: string | null;
+                /** @description The vendor’s own invoice number on the bill, denormalized for the queue. */
+                billReference: string | null;
                 discountAccountId: string | null;
                 discountAmount: components["schemas"]["MinorUnitsInput"] | null;
                 /** Format: uuid */
@@ -14275,6 +14383,80 @@ export interface components {
             preferredPaymentRail: ("check" | "ach" | "wire") | null;
             wireInstructions: string | null;
         };
+        /** @description One payment made, as the Bills page lists it. */
+        VendorPayment: {
+            amount: components["schemas"]["MinorUnits"];
+            /** @description The bills it paid. A voided payment still names the ones it was issued for; one recorded by hand names none once voided, because voiding removes its allocations. */
+            bills: {
+                /** Format: uuid */
+                billId: string;
+                documentNumber: string | null;
+                reference: string | null;
+            }[];
+            /** Format: uuid */
+            contactId: string;
+            date: components["schemas"]["CalendarDate"];
+            /** Format: uuid */
+            id: string;
+            payeeName: string;
+            /** @description How it was paid; null when it was recorded by hand rather than issued. */
+            rail: ("check" | "ach" | "wire") | null;
+            /** @description The check number, or the trace or confirmation of a transfer. */
+            reference: string | null;
+            /**
+             * @description Computed, never stored: `void` once a reversing journal exists, `recorded` otherwise. How much has been applied is `settlement`, not a status.
+             * @enum {string}
+             */
+            status: "recorded" | "void";
+        };
+        /** @description One payment made, as the Bills page lists it. */
+        VendorPaymentInput: {
+            amount: components["schemas"]["MinorUnitsInput"];
+            /** @description The bills it paid. A voided payment still names the ones it was issued for; one recorded by hand names none once voided, because voiding removes its allocations. */
+            bills: {
+                /** Format: uuid */
+                billId: string;
+                documentNumber: string | null;
+                reference: string | null;
+            }[];
+            /** Format: uuid */
+            contactId: string;
+            date: components["schemas"]["CalendarDateInput"];
+            /** Format: uuid */
+            id: string;
+            payeeName: string;
+            /** @description How it was paid; null when it was recorded by hand rather than issued. */
+            rail: ("check" | "ach" | "wire") | null;
+            /** @description The check number, or the trace or confirmation of a transfer. */
+            reference: string | null;
+            /**
+             * @description Computed, never stored: `void` once a reversing journal exists, `recorded` otherwise. How much has been applied is `settlement`, not a status.
+             * @enum {string}
+             */
+            status: "recorded" | "void";
+        };
+        /** @description One page of payments made, in the order asked for. */
+        VendorPaymentPage: {
+            /** @description Whether any matching payment is void, and so missing from `totalAmount`. */
+            hasVoided: boolean;
+            items: components["schemas"]["VendorPayment"][];
+            nextCursor: components["schemas"]["PageCursor"] | null;
+            /** @description How many payments match the filters, across every page. */
+            total: number;
+            /** @description What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only. */
+            totalAmount: components["schemas"]["MinorUnits"];
+        };
+        /** @description One page of payments made, in the order asked for. */
+        VendorPaymentPageInput: {
+            /** @description Whether any matching payment is void, and so missing from `totalAmount`. */
+            hasVoided: boolean;
+            items: components["schemas"]["VendorPaymentInput"][];
+            nextCursor: components["schemas"]["PageCursorInput"] | null;
+            /** @description How many payments match the filters, across every page. */
+            total: number;
+            /** @description What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only. */
+            totalAmount: components["schemas"]["MinorUnitsInput"];
+        };
         /** @description A vendor's 1099/W-9 profile. */
         VendorTaxProfile: {
             /** Format: uuid */
@@ -16307,6 +16489,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankStatementImport"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listBillRegister: {
+        parameters: {
+            query?: {
+                /** @description Matches the payee’s name, the vendor’s invoice number, or our bill number. */
+                q?: string;
+                contactId?: string;
+                /** @description `open` is every bill with something still owed. */
+                state?: "draft" | "unpaid" | "part_paid" | "overdue" | "paid" | "void" | "open";
+                asOf?: components["schemas"]["CalendarDateInput"];
+                /** @description `priority` is the order someone paying bills works in: payable now, then drafts, then bills with a payment waiting, then paid, then void. It ignores `order`. */
+                sort?: "priority" | "payee" | "due" | "state" | "owed";
+                order?: "asc" | "desc";
+                /** @description How many bills to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
+                limit?: number;
+                cursor?: components["schemas"]["PageCursorInput"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillRegisterPage"];
                 };
             };
             /** @description Default Response */
@@ -25384,6 +25608,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VendorCredit"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listVendorPayments: {
+        parameters: {
+            query?: {
+                /** @description Matches the payee’s name, a check number or trace, or a bill’s invoice number. */
+                q?: string;
+                /** @description How the disbursement is executed. `check` is handled in-app (a number and a printable check); `ach`/`wire` are tags for an external system, which returns the trace onto the payment reference — no NACHA or wire file is generated (D-110). */
+                rail?: "check" | "ach" | "wire";
+                /** @description Computed, never stored: `void` once a reversing journal exists, `recorded` otherwise. How much has been applied is `settlement`, not a status. */
+                status?: "recorded" | "void";
+                from?: components["schemas"]["CalendarDateInput"];
+                to?: components["schemas"]["CalendarDateInput"];
+                sort?: "date" | "payee" | "rail" | "status" | "amount";
+                order?: "asc" | "desc";
+                /** @description How many payments to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
+                limit?: number;
+                cursor?: components["schemas"]["PageCursorInput"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorPaymentPage"];
                 };
             };
             /** @description Default Response */

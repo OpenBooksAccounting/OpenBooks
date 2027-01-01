@@ -1,5 +1,8 @@
 import {
   billPageSchema,
+  billRegisterFilterSchema,
+  billRegisterPageSchema,
+  billRegisterSortSchema,
   billSchema,
   billsSummarySchema,
   calendarDateSchema,
@@ -7,6 +10,7 @@ import {
   createVendorCreditRequestSchema,
   documentStatusSchema,
   pageCursorSchema,
+  sortOrderSchema,
   updateBillRequestSchema,
   updateVendorCreditRequestSchema,
   vendorCreditPageSchema,
@@ -16,6 +20,7 @@ import {
 import type {
   Bill,
   BillPage,
+  BillRegisterPage,
   BillsSummary,
   VendorCredit,
   VendorCreditPage,
@@ -33,6 +38,7 @@ import {
   discardVendorCredit,
   getBill,
   getVendorCredit,
+  listBillRegister,
   listBills,
   listVendorCredits,
   updateBill,
@@ -148,7 +154,43 @@ const billsSummaryWireQuerySchema = z.strictObject({
   }),
 });
 
+const listBillRegisterWireQuerySchema = z.strictObject({
+  q: z.string().min(1).max(200).optional().meta({
+    description: 'Matches the payee’s name, the vendor’s invoice number, or our bill number.',
+  }),
+  contactId: z.uuid().optional(),
+  state: billRegisterFilterSchema.optional().meta({
+    description: '`open` is every bill with something still owed.',
+  }),
+  asOf: calendarDateSchema.optional().meta({
+    description: 'The caller’s today, which is what `overdue` is measured against.',
+  }),
+  sort: billRegisterSortSchema.optional(),
+  order: sortOrderSchema.optional(),
+  limit: pageLimitQuery('bills'),
+  cursor: pageCursorSchema.optional(),
+});
+
 export function registerBillRoutes(app: App): void {
+  app.get(
+    '/v1/bill-register',
+    {
+      onRequest: requireOrgScope,
+      schema: {
+        operationId: 'listBillRegister',
+        summary: 'The bills list, searched, sorted and paged',
+        description:
+          'What the Bills page shows: who is owed, the state with the due date applied, and what ' +
+          'is still payable. Sorted by a heading a user picked, so a row can move between pages ' +
+          'when it changes — a client that must see every bill exactly once reads `GET /v1/bills`.',
+        tags: [BILL_TAG],
+        querystring: listBillRegisterWireQuerySchema,
+        response: { 200: billRegisterPageSchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (request): Promise<BillRegisterPage> => listBillRegister(request.query, getContext()),
+  );
+
   app.post(
     '/v1/bills',
     {

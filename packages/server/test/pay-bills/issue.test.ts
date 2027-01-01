@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   approveBill,
   approveVendorCredit,
+  billsSummary,
   createBill,
   createVendorCredit,
   getBill,
 } from '../../src/modules/bills';
+import { withIdempotency } from '../../src/modules/idempotency';
 import {
   buildPendingPayment,
   cancelPendingPayment,
@@ -15,6 +17,7 @@ import {
   issuePendingPayments,
   setCheckOutput,
 } from '../../src/modules/pay-bills';
+import { recordPayment } from '../../src/modules/payments';
 import { uuidToBuffer } from '../db';
 import {
   accountBalance,
@@ -185,6 +188,12 @@ describe('issuing a pending payment end to end', () => {
         true,
       );
 
+      // Nothing is left unpaid in the figure the Bills page leads with, either.
+      expect(await billsSummary({ asOf: s.date }, s.ctx)).toMatchObject({
+        totalUnpaid: '0',
+        openCount: 0,
+      });
+
       const readBill2 = await getBill(bill2.id, s.ctx);
       expect(readBill2.settlement.outstanding).toBe('0');
       expect(readBill2.status).toBe('paid');
@@ -297,6 +306,82 @@ describe('issuing a pending payment end to end', () => {
       const readBadPending = await getPendingPayment(badPending.id, s.ctx);
       expect(readBadPending.status).toBe('cancelled');
       expect(readBadPending.issuedPaymentId).toBeNull();
+    });
+  });
+});
+
+/**
+ * The batch as the route runs it. `withIdempotency` opens a transaction and every
+ * nested `transaction()` joins it, so "each in its own transaction" is not what
+ * happens over HTTP — and a caught failure used to leave its half-written payment
+ * behind to be committed with the good ones.
+ */
+describe('a batch issued through withIdempotency', () => {
+  it('undoes a vendor that fails part-way, and keeps the others', async () => {
+    const ctx = { ...s.ctx, idempotencyKey: 'issue-batch-savepoint' };
+    await withContext(ctx, async () => {
+      const approved = async (amount: string): Promise<string> => {
+        const bill = await createBill(
+          {
+            contactId: s.vendorUuid,
+            issueDate: s.date,
+            dueDate: s.date,
+            taxMode: 'exclusive',
+            lines: [
+              { description: 'Ink', quantity: '1', unitAmount: amount, accountId: s.expense.uuid },
+            ],
+          },
+          ctx,
+        );
+        await approveBill(bill.id, ctx);
+        return bill.id;
+      };
+      const queue = (billId: string, payAmount: string) =>
+        buildPendingPayment(
+          {
+            contactId: s.vendorUuid,
+            bankAccountId: s.bankAccountUuid,
+            rail: 'check',
+            intents: [{ billId, payAmount }],
+          },
+          ctx,
+        );
+
+      const badBill = await approved('20000');
+      const goodBill = await approved('15000');
+      const bad = await queue(badBill, '20000');
+      const good = await queue(goodBill, '15000');
+
+      // Paid some other way after it was queued, so issuing posts the journal and the
+      // payment and only then is refused, at the allocation.
+      await recordPayment(
+        {
+          direction: 'made',
+          contactId: s.vendorUuid,
+          date: s.date,
+          amount: '20000',
+          accountId: s.bank.uuid,
+          allocations: [{ targetType: 'bill', targetId: badBill, amount: '20000' }],
+        },
+        ctx,
+      );
+
+      const request = { pendingPaymentIds: [bad.id, good.id], date: s.date };
+      const result = await withIdempotency({ endpoint: 'issuePendingPayments', request }, () =>
+        issuePendingPayments(request, ctx),
+      );
+
+      expect(result.body).toMatchObject({
+        outcomes: [
+          { status: 'failed', error: 'document_over_allocated' },
+          // The failed check's number went back to the register with everything else.
+          { status: 'issued', checkNumber: '1' },
+        ],
+      });
+      // 200.00 recorded by hand and 150.00 issued. The refused 200.00 moved nothing.
+      expect(await accountBalance(db.app, s.bank.id)).toBe(-35_000n);
+      expect((await getPendingPayment(bad.id, ctx)).status).toBe('open');
+      expect((await getBill(goodBill, ctx)).status).toBe('paid');
     });
   });
 });

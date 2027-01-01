@@ -4,7 +4,6 @@ import { DOCUMENT_STATUS, documentListStatus } from '../../lib/vocab';
 import type {
   Allocation,
   Bill,
-  BillSummary,
   DocumentLine,
   DocumentLineRequest,
   DocumentSettlement,
@@ -92,10 +91,6 @@ export function billAsDocument(bill: Bill): ApDocument {
 
 export function vendorCreditAsDocument(credit: VendorCredit): ApDocument {
   return { ...credit, dueDate: null, committed: '0' };
-}
-
-export function billSummaryAsDocument(bill: BillSummary): ApDocumentSummary {
-  return { ...bill, dueDate: bill.dueDate, committed: bill.committed };
 }
 
 export function vendorCreditSummaryAsDocument(credit: VendorCreditSummary): ApDocumentSummary {
@@ -404,45 +399,5 @@ export function statusPresentation(
   ];
 }
 
-/**
- * The subset of bills each summary card stands for, so tapping the card narrows the list to
- * exactly what the card counts (OB-069 UI). Client-side because these are not filters the
- * `/v1/bills` query offers — "unpaid" spans two statuses and "overdue" is a due-date
- * comparison — so they narrow the page already loaded rather than refetching. `outstanding`
- * and `status` are still the server's; this only reads them.
- */
+/** The three figures above the bills list, each of which filters it. */
 export type BillCardFilter = 'unpaid' | 'overdue' | 'paid';
-
-export function matchesCardFilter(
-  item: ApDocumentSummary,
-  filter: BillCardFilter,
-  asOf: string,
-): boolean {
-  const owing = item.settlement.outstanding !== '0';
-  switch (filter) {
-    case 'unpaid':
-      return owing;
-    case 'overdue':
-      return owing && item.dueDate !== null && item.dueDate < asOf;
-    case 'paid':
-      return item.status === 'paid';
-  }
-}
-
-/**
- * The bills list's default order: what is still owed first, then by due date so the soonest
- * (and the already-overdue) rise to the top — the order someone paying bills works in. A
- * settled bill (`outstanding === '0'`, covering paid and void) sorts after every owing one,
- * whatever its date. A bill with no due date sorts last within its group. `outstanding` is
- * the server's; this only reads it to order the page, and reorders nothing on the server.
- */
-export function compareBillsForList(a: ApDocumentSummary, b: ApDocumentSummary): number {
-  const aSettled = a.settlement.outstanding === '0' ? 1 : 0;
-  const bSettled = b.settlement.outstanding === '0' ? 1 : 0;
-  if (aSettled !== bSettled) return aSettled - bSettled;
-
-  if (a.dueDate === b.dueDate) return 0;
-  if (a.dueDate === null) return 1;
-  if (b.dueDate === null) return -1;
-  return a.dueDate < b.dueDate ? -1 : 1;
-}

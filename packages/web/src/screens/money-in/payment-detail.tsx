@@ -64,9 +64,15 @@ import {
 export interface PaymentDetailProps {
   readonly paymentId: string;
   readonly onClose: () => void;
+  /** For a list's own "Void" action, which would otherwise be two clicks into the panel. */
+  readonly startVoiding?: boolean;
 }
 
-export function PaymentDetail({ paymentId, onClose }: PaymentDetailProps): ReactElement {
+export function PaymentDetail({
+  paymentId,
+  onClose,
+  startVoiding = false,
+}: PaymentDetailProps): ReactElement {
   const payment = usePayment(paymentId);
 
   return (
@@ -77,7 +83,7 @@ export function PaymentDetail({ paymentId, onClose }: PaymentDetailProps): React
       }}
     >
       {payment.isSuccess ? (
-        <PaymentPanel payment={payment.data} />
+        <PaymentPanel payment={payment.data} startVoiding={startVoiding} />
       ) : (
         <DialogContent title="Payment">
           {payment.isPending && (
@@ -99,11 +105,17 @@ export function PaymentDetail({ paymentId, onClose }: PaymentDetailProps): React
   );
 }
 
-function PaymentPanel({ payment }: { readonly payment: Payment }): ReactElement {
+function PaymentPanel({
+  payment,
+  startVoiding,
+}: {
+  readonly payment: Payment;
+  readonly startVoiding: boolean;
+}): ReactElement {
   const contacts = useContactOptions();
   const accounts = useMoneyAccountOptions();
   const [applying, setApplying] = useState(false);
-  const [voiding, setVoiding] = useState(false);
+  const [voiding, setVoiding] = useState(startVoiding && payment.status !== 'void');
 
   const contactName =
     contacts.find((contact) => contact.id === payment.contactId)?.displayName ?? 'This contact';

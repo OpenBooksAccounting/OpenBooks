@@ -35,6 +35,7 @@
  * - `vendor-details.service.ts` — a vendor's ACH/wire disbursement details (D-67).
  * - `rail-disbursements.service.ts` — the list-by-rail read an external ACH/wire
  *   system pulls (D-110).
+ * - `vendor-payments.service.ts` — every payment made, searched, sorted and paged.
  * - `queue.repository.ts` — data access.
  */
 
@@ -57,6 +58,8 @@ export {
 } from './vendor-details.service';
 
 export { listDisbursementsByRail } from './rail-disbursements.service';
+
+export { listVendorPayments } from './vendor-payments.service';
 
 /**
  * The `CheckOutput` seam (D-111), exported so a deployment can swap the default PDF

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { useId, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { presentApiError } from '../../api';
 import {
@@ -37,6 +37,7 @@ import {
 } from './ap-document';
 import type { ApDocument, DocumentKind } from './ap-document';
 import { MobileDocumentView } from './mobile-document-view';
+import { PayPanel } from '../pay-bills/pay-panel';
 import { PaymentHistory } from './payment-history';
 import {
   blankLine,
@@ -54,6 +55,7 @@ import type { LineRowProps } from './line-row';
 import { CatalogItemDialog } from '../settings/catalog-item-dialog';
 import { useCatalogItemChoices } from '../settings/catalog-queries';
 import { documentIntentKey, releaseDocumentIntentKey, useFingerprintKey } from './intent-keys';
+import { invalidateBillsPage } from './invalidate';
 import { purchasesKeys } from './queries';
 import type { BillSummary, Contact, DocumentStatus, ReferenceData } from './queries';
 import { ContactFormDialog } from '../contacts/contact-form';
@@ -115,10 +117,7 @@ const sentenceCase = (word: string): string => word.charAt(0).toUpperCase() + wo
 function invalidatePurchases(queryClient: QueryClient): void {
   // Both halves, always: an allocation written from a vendor credit changes what is
   // outstanding on a bill, and D-34 means that figure lives nowhere but a fresh read.
-  void queryClient.invalidateQueries({ queryKey: ['purchases', 'bills'] });
-  void queryClient.invalidateQueries({ queryKey: ['purchases', 'bill'] });
-  void queryClient.invalidateQueries({ queryKey: ['purchases', 'vendor-credits'] });
-  void queryClient.invalidateQueries({ queryKey: ['purchases', 'vendor-credit'] });
+  void invalidateBillsPage(queryClient);
 }
 
 export function DocumentEditor({
@@ -133,7 +132,6 @@ export function DocumentEditor({
   onFindDuplicate,
 }: DocumentEditorProps): ReactElement {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const toast = useToast();
   const vocabulary = vocabularyFor(kind);
   const noun = sentenceCase(vocabulary.singular);
@@ -155,6 +153,7 @@ export function DocumentEditor({
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [approving, setApproving] = useState(false);
   const [recordingPayment, setRecordingPayment] = useState(false);
+  const [paying, setPaying] = useState(false);
   /** Set by the first Save/Approve press, so the fields name what is missing only once the
    * user has tried — an untouched new form does not open covered in red (DS-F6, P-11). */
   const [attempted, setAttempted] = useState(false);
@@ -619,10 +618,13 @@ export function DocumentEditor({
       {kind === 'bill' &&
         (status === 'approved' || status === 'part_paid') &&
         owing &&
+        !queued &&
         saved !== null && (
           <Button
             variant="primary"
-            onClick={() => void navigate(`/pay-bills?bill=${encodeURIComponent(saved.id)}`)}
+            onClick={() => {
+              setPaying(true);
+            }}
           >
             Pay bill
           </Button>
@@ -1074,6 +1076,27 @@ export function DocumentEditor({
             allocateTo: { documentId: saved.id },
           }}
           onRecorded={() => {
+            void handlePaymentRecorded();
+          }}
+        />
+      )}
+
+      {paying && saved !== null && (
+        <PayPanel
+          bills={[
+            {
+              billId: saved.id,
+              contactId: saved.contactId,
+              payeeName: savedVendor?.displayName ?? 'this vendor',
+              reference: saved.reference,
+              documentNumber: saved.documentNumber,
+              outstanding: saved.settlement.outstanding,
+            },
+          ]}
+          onClose={() => {
+            setPaying(false);
+          }}
+          onPaid={() => {
             void handlePaymentRecorded();
           }}
         />

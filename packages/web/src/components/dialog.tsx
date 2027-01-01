@@ -34,6 +34,12 @@ export interface DialogContentProps {
    */
   readonly error?: unknown;
   readonly className?: string | undefined;
+  /**
+   * `side` opens as a full-height panel on the right, for a task worked through while the
+   * list it came from stays in view — paying the bills just ticked. Everything else about it
+   * is the same dialog, and below `md` both are the same full-width sheet.
+   */
+  readonly placement?: 'center' | 'side';
 }
 
 export function DialogContent({
@@ -43,6 +49,7 @@ export function DialogContent({
   footer,
   error,
   className,
+  placement = 'center',
 }: DialogContentProps): ReactElement {
   return (
     <DialogPrimitive.Portal>
@@ -57,8 +64,12 @@ export function DialogContent({
           'fixed inset-x-0 top-0 z-50 max-h-[90dvh] w-full rounded-b-xl',
           // md and up: the centred dialog, unchanged from D-24 — restore the anchor, width
           // cap, centring translate, full rounding and the tighter height cap.
-          'md:inset-x-auto md:top-1/2 md:left-1/2 md:max-h-[90dvh] md:w-[calc(100vw-2rem)]',
-          'md:max-w-dialog md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-t-xl',
+          placement === 'center'
+            ? [
+                'md:inset-x-auto md:top-1/2 md:left-1/2 md:max-h-[90dvh] md:w-[calc(100vw-2rem)]',
+                'md:max-w-dialog md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-t-xl',
+              ].join(' ')
+            : 'max-h-dvh md:inset-y-0 md:right-0 md:left-auto md:h-dvh md:max-w-form md:rounded-none',
           'border border-border bg-surface-overlay p-5 shadow-overlay',
           'flex flex-col gap-4',
           className,
