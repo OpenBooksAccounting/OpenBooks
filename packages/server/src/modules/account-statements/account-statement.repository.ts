@@ -1,5 +1,8 @@
-import type { TenantDatabase } from '../../db';
-import { systemDb } from '../../db';
+import { sql } from 'kysely';
+
+import type { KeysetOrdering, KeysetPage, TenantDatabase } from '../../db';
+import { applyKeyset, instantKey, systemDb, toKeysetPage, uuidKey } from '../../db';
+import { escapeLike } from '../bills/register.repository';
 
 /**
  * Data access for `customer_statements` (OB-220; migration `0022_account_statements`).
@@ -79,31 +82,64 @@ export async function insertCustomerStatement(
   return { ...row, createdAt: persisted.created_at };
 }
 
+export interface CustomerStatementFilters {
+  readonly q?: string;
+  readonly contactId?: Buffer;
+}
+
+export interface ListedCustomerStatementRow extends CustomerStatementRow {
+  readonly contactName: string;
+}
+
 /**
- * Every statement this org has rendered, newest first, optionally narrowed to one
- * contact. Unpaginated, the same convention `statementPackageListSchema` documents
- * (`statement-package.repository.ts#listStatementPackages`) — a v1 org renders a
- * handful of these per customer, not enough to justify a keyset.
- *
- * Ordered by `created_at` then `id`, both descending, for the identical reason
- * `listStatementPackages` orders that way: two statements rendered inside the same
- * millisecond are not ruled out by `DATETIME(3)`'s precision and would otherwise
- * have no defined order between them.
+ * One page of the org's rendered statements, newest first, with each contact's name.
+ * Paged because the caller recomputes a balance per row. `id` breaks the tie between
+ * two statements rendered in the same millisecond.
  */
 export async function listCustomerStatements(
   db: TenantDatabase,
-  contactId?: Buffer,
-): Promise<CustomerStatementRow[]> {
-  let query = db.selectFrom('customer_statements').selectAll();
-  if (contactId !== undefined) {
-    query = query.where('contact_id', '=', contactId);
-  }
+  filters: CustomerStatementFilters,
+  page: { readonly limit: number; readonly cursor: string | undefined },
+): Promise<KeysetPage<ListedCustomerStatementRow> & { readonly total: number }> {
+  const ordering: KeysetOrdering<ListedCustomerStatementRow> = [
+    instantKey('customer_statements.created_at', (row) => row.createdAt),
+    uuidKey('customer_statements.id', (row) => row.id),
+  ];
 
-  const rows = await query.orderBy('created_at', 'desc').orderBy('id', 'desc').execute();
+  const matching = () => {
+    let query = db
+      .selectFrom('customer_statements')
+      .innerJoin('contacts', (join) =>
+        join
+          .onRef('contacts.id', '=', 'customer_statements.contact_id')
+          .onRef('contacts.org_id', '=', 'customer_statements.org_id'),
+      );
+    if (filters.contactId !== undefined) {
+      query = query.where('customer_statements.contact_id', '=', filters.contactId);
+    }
+    if (filters.q !== undefined) {
+      query = query.where('contacts.display_name', 'like', `%${escapeLike(filters.q)}%`);
+    }
+    return query;
+  };
 
-  return rows.map((row) => ({
+  const [rows, counted] = await Promise.all([
+    applyKeyset(
+      matching().selectAll('customer_statements').select('contacts.display_name as contact_name'),
+      ordering,
+      page.limit,
+      page.cursor,
+      'desc',
+    ).execute(),
+    matching()
+      .select(sql<string>`COUNT(*)`.as('total'))
+      .executeTakeFirstOrThrow(),
+  ]);
+
+  const typed = rows.map((row): ListedCustomerStatementRow => ({
     id: row.id,
     contactId: row.contact_id,
+    contactName: row.contact_name,
     asOf: row.as_of,
     status: row.status as 'generated' | 'sent' | 'failed',
     recipientEmail: row.recipient_email,
@@ -114,31 +150,8 @@ export async function listCustomerStatements(
     generatedByUserId: row.generated_by_user_id,
     createdAt: row.created_at,
   }));
-}
 
-/**
- * Every contact name a batch of statements names, keyed by their `BINARY(16)` id.
- *
- * Batched for `statement-package.repository.ts#selectUserDisplayNames`'s exact
- * reason: a statement list can name several distinct contacts and one `IN` query
- * beats one round trip per row. A contact id with no match — structurally
- * impossible while `fk_customer_statements_contact` holds `ON DELETE RESTRICT` —
- * resolves to `undefined`, and the service treats that as the data-integrity fault
- * it would be rather than a wire-contract null.
- */
-export async function selectContactNames(
-  db: TenantDatabase,
-  contactIds: readonly Buffer[],
-): Promise<ReadonlyMap<string, string>> {
-  if (contactIds.length === 0) return new Map();
-
-  const rows = await db
-    .selectFrom('contacts')
-    .select(['id', 'display_name'])
-    .where('id', 'in', [...contactIds])
-    .execute();
-
-  return new Map(rows.map((row) => [row.id.toString('hex'), row.display_name]));
+  return { ...toKeysetPage(typed, ordering, page.limit), total: Number(counted.total) };
 }
 
 /**

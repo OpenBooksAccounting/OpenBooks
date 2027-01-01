@@ -104,7 +104,7 @@ export function SummaryCards({ can }: { readonly can: ReadonlySet<string> }): Re
               'Nothing late'
             )
           }
-          to={(invoices.data?.overdueCount ?? 0) > 0 ? '/sales?card=overdue' : '/sales'}
+          to={(invoices.data?.overdueCount ?? 0) > 0 ? '/sales?state=overdue' : '/sales'}
           linkLabel={
             (invoices.data?.overdueCount ?? 0) > 0
               ? plural(invoices.data?.overdueCount ?? 0, 'overdue invoice', 'overdue invoices')

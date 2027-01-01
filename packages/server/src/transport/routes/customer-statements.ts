@@ -2,6 +2,7 @@ import {
   createCustomerStatementRequestSchema,
   customerStatementListSchema,
   customerStatementSchema,
+  pageCursorSchema,
 } from '@openbooks/shared-types';
 import type { CustomerStatement } from '@openbooks/shared-types';
 import { z } from 'zod';
@@ -16,6 +17,7 @@ import {
   idempotencyKeyHeaderSchema,
   idempotentBody,
   requireOrgScope,
+  pageLimitQuery,
 } from './support';
 
 /**
@@ -36,7 +38,10 @@ import {
 const TAG = 'customer-statements';
 
 const listCustomerStatementsWireQuerySchema = z.strictObject({
+  q: z.string().min(1).max(200).optional().meta({ description: 'Matches the customer’s name.' }),
   contactId: z.uuid().optional(),
+  limit: pageLimitQuery('statements'),
+  cursor: pageCursorSchema.optional(),
 });
 
 export function registerCustomerStatementRoutes(app: App): void {
@@ -77,7 +82,7 @@ export function registerCustomerStatementRoutes(app: App): void {
         operationId: 'listCustomerStatements',
         summary: 'List rendered customer statements',
         description:
-          'Every customer statement this org has rendered, newest first, optionally narrowed to ' +
+          'Customer statements this org has rendered, newest first, a page at a time, optionally narrowed to ' +
           'one contact — each with a freshly signed download URL and a closing balance ' +
           'recomputed as at its own `asOf` (D-40’s reproducibility makes that the same figure the ' +
           'statement was rendered with).',
@@ -86,6 +91,6 @@ export function registerCustomerStatementRoutes(app: App): void {
         response: { 200: customerStatementListSchema, ...ERROR_RESPONSES },
       },
     },
-    async (request) => listCustomerStatements(request.query.contactId, getContext()),
+    async (request) => listCustomerStatements(request.query, getContext()),
   );
 }

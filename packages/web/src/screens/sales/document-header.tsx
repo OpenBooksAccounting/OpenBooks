@@ -85,12 +85,6 @@ export function SalesDocumentHeader({
           <ol className="flex flex-wrap items-center gap-1.5">
             <li>
               <button type="button" onClick={onNavigateList} className="hover:underline">
-                Sales
-              </button>
-            </li>
-            <li aria-hidden>›</li>
-            <li>
-              <button type="button" onClick={onNavigateList} className="hover:underline">
                 {vocabulary.plural}
               </button>
             </li>

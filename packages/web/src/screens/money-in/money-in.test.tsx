@@ -1,5 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import type { ReactElement } from 'react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,9 +25,10 @@ const { fetchMock } = vi.hoisted(() => {
 
 import { Toaster, ToastProvider } from '../../components';
 import { createQueryClient } from '../../query/client';
-import { MoneyInScreen } from '../money-in';
+import { AgingView } from './aging';
+import { PaymentDetail } from './payment-detail';
 import { RecordPaymentDialog } from './record-payment-dialog';
-import type { Aging, Payment, PaymentSummary } from './queries';
+import type { Aging, Payment } from './queries';
 
 type Route = (request: Request, url: URL) => Response | Promise<Response>;
 
@@ -124,28 +127,23 @@ function payment(overrides: Partial<Payment> = {}): Payment {
   };
 }
 
-function summaryOf(full: Payment): PaymentSummary {
-  return {
-    id: full.id,
-    direction: full.direction,
-    contactId: full.contactId,
-    date: full.date,
-    amount: full.amount,
-    accountId: full.accountId,
-    reference: full.reference,
-    status: full.status,
-    settlement: full.settlement,
-    createdAt: full.createdAt,
-  };
+/** Recording a payment opens it, as every screen that mounts the dialog does. */
+function RecordThenOpen(): ReactElement {
+  const [recorded, setRecorded] = useState<string | null>(null);
+  return recorded === null ? (
+    <RecordPaymentDialog open onOpenChange={() => {}} onRecorded={setRecorded} />
+  ) : (
+    <PaymentDetail paymentId={recorded} onClose={() => {}} />
+  );
 }
 
-function renderScreen(at = '/money'): void {
+const DETAIL = <PaymentDetail paymentId={PAYMENT} onClose={() => {}} />;
+
+function renderScreen(screenUnderTest: ReactElement): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[at]}>
-          <MoneyInScreen />
-        </MemoryRouter>
+        <MemoryRouter>{screenUnderTest}</MemoryRouter>
         <Toaster />
       </ToastProvider>
     </QueryClientProvider>,
@@ -171,7 +169,7 @@ beforeEach(() => {
   });
 });
 
-describe('MoneyInScreen — payments', () => {
+describe('Recording and applying a payment', () => {
   /**
    * D-37, end to end, and the case the whole screen is shaped around: a deposit arrives
    * before anyone has decided what it settles.
@@ -184,21 +182,15 @@ describe('MoneyInScreen — payments', () => {
   it('records a payment against no invoice and presents the whole of it as credit', async () => {
     const user = userEvent.setup();
     const recorded = payment();
-    let listed: readonly PaymentSummary[] = [];
 
     stubDirectories();
-    stub('GET', '/v1/payments', () => json(200, { items: listed, nextCursor: null }));
     stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
     stub('POST', '/v1/payments', () => {
-      listed = [summaryOf(recorded)];
       return json(201, recorded);
     });
     stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, recorded));
 
-    renderScreen();
-    expect(await screen.findByText('No payments yet')).toBeInTheDocument();
-
-    await user.click(screen.getAllByRole('button', { name: 'Record payment' })[0] as HTMLElement);
+    renderScreen(<RecordThenOpen />);
     const form = await screen.findByRole('dialog', { name: 'Record a payment' });
 
     await user.click(within(form).getByRole('combobox', { name: /Customer/ }));
@@ -249,9 +241,6 @@ describe('MoneyInScreen — payments', () => {
     const existing = payment();
 
     stubDirectories();
-    stub('GET', '/v1/payments', () =>
-      json(200, { items: [summaryOf(existing)], nextCursor: null }),
-    );
     stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, existing));
     stub('GET', '/v1/invoices', (_request, url) =>
       json(200, {
@@ -290,10 +279,7 @@ describe('MoneyInScreen — payments', () => {
       ),
     );
 
-    renderScreen();
-    await user.click(
-      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
-    );
+    renderScreen(DETAIL);
     await user.click(await screen.findByRole('button', { name: 'Apply to documents' }));
 
     const amountField = await screen.findByRole('textbox', {
@@ -334,9 +320,6 @@ describe('MoneyInScreen — payments', () => {
     const existing = payment();
 
     stubDirectories();
-    stub('GET', '/v1/payments', () =>
-      json(200, { items: [summaryOf(existing)], nextCursor: null }),
-    );
     stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, existing));
     stub('GET', '/v1/invoices', (_request, url) =>
       json(200, {
@@ -370,10 +353,7 @@ describe('MoneyInScreen — payments', () => {
       }),
     );
 
-    renderScreen();
-    await user.click(
-      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
-    );
+    renderScreen(DETAIL);
     await user.click(await screen.findByRole('button', { name: 'Apply to documents' }));
 
     const hint = await screen.findByText(/Eligible for an early-pay discount/);
@@ -383,43 +363,9 @@ describe('MoneyInScreen — payments', () => {
     // Informational only: nothing on this row claims to apply it.
     expect(screen.queryByRole('button', { name: /discount/i })).toBeNull();
   });
-
-  /**
-   * Presence of `nextCursor` is the only signal that another page exists — a full page does
-   * not imply one — and the cursor goes back verbatim (D-21).
-   */
-  it('pages on the cursor it was given, and only when it was given one', async () => {
-    const user = userEvent.setup();
-    const first = payment({ date: '2026-03-02' });
-    const second = payment({
-      id: '66666666-6666-4666-8666-666666666666',
-      date: '2026-03-09',
-      reference: 'BACS 8902',
-    });
-
-    stubDirectories();
-    stub('GET', '/v1/payments', (_request, url) =>
-      url.searchParams.get('cursor') === 'cursor-abc'
-        ? json(200, { items: [summaryOf(second)], nextCursor: null })
-        : json(200, { items: [summaryOf(first)], nextCursor: 'cursor-abc' }),
-    );
-
-    renderScreen();
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
-
-    expect(
-      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 9, 2026' }),
-    ).toBeInTheDocument();
-    expect(
-      requestsTo('GET', '/v1/payments').some(
-        (request) => new URL(request.url).searchParams.get('cursor') === 'cursor-abc',
-      ),
-    ).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
-  });
 });
 
-describe('MoneyInScreen — aging', () => {
+describe('AgingView', () => {
   /**
    * The credit note in the response is deliberately handed over **first**, ahead of the
    * overdue invoice.
@@ -494,22 +440,12 @@ describe('MoneyInScreen — aging', () => {
     );
   }
 
-  it('opens on aging from a link, which is how Home gets there', () => {
-    stubDirectories();
-    stub('GET', '/v1/payments', () => json(200, { items: [], nextCursor: null }));
-    stubAging();
-    renderScreen('/money?view=aging');
-    expect(screen.getByRole('heading', { name: 'Aging', level: 1 })).toBeVisible();
-  });
-
   it('shows unapplied credit as a negative row of its own, last, and never netted', async () => {
     const user = userEvent.setup();
     stubDirectories();
-    stub('GET', '/v1/payments', () => json(200, { items: [], nextCursor: null }));
     stubAging();
 
-    renderScreen();
-    await user.click(screen.getByRole('button', { name: 'Aging' }));
+    renderScreen(<AgingView />);
     await user.click(
       await screen.findByRole('checkbox', { name: 'Show the documents behind each row' }),
     );
@@ -542,11 +478,9 @@ describe('MoneyInScreen — aging', () => {
   it('re-asks the server when the as-at date changes', async () => {
     const user = userEvent.setup();
     stubDirectories();
-    stub('GET', '/v1/payments', () => json(200, { items: [], nextCursor: null }));
     stubAging();
 
-    renderScreen();
-    await user.click(screen.getByRole('button', { name: 'Aging' }));
+    renderScreen(<AgingView />);
     await screen.findByRole('table', { name: 'Aging by contact and bucket' });
 
     const asOf = screen.getByLabelText('As of');
@@ -660,7 +594,7 @@ describe('RecordPaymentDialog — D-UX-11 pre-application', () => {
   });
 });
 
-describe('MoneyInScreen — confirmations and feedback', () => {
+describe('PaymentDetail — confirmations and feedback', () => {
   it('asks before un-applying, and only deletes after the user confirms', async () => {
     const user = userEvent.setup();
     const applied = payment({
@@ -682,7 +616,6 @@ describe('MoneyInScreen — confirmations and feedback', () => {
     });
 
     stubDirectories();
-    stub('GET', '/v1/payments', () => json(200, { items: [summaryOf(applied)], nextCursor: null }));
     stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, applied));
     stub(
       'DELETE',
@@ -690,10 +623,7 @@ describe('MoneyInScreen — confirmations and feedback', () => {
       () => new Response(null, { status: 204 }),
     );
 
-    renderScreen();
-    await user.click(
-      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
-    );
+    renderScreen(DETAIL);
     await user.click(await screen.findByRole('button', { name: 'Remove from INV-1004' }));
 
     const confirm = await screen.findByRole('dialog', { name: 'Remove from invoice' });
@@ -717,18 +647,12 @@ describe('MoneyInScreen — confirmations and feedback', () => {
     const existing = payment();
 
     stubDirectories();
-    stub('GET', '/v1/payments', () =>
-      json(200, { items: [summaryOf(existing)], nextCursor: null }),
-    );
     stub('GET', `/v1/payments/${PAYMENT}`, () => json(200, existing));
     stub('POST', `/v1/payments/${PAYMENT}/void`, () =>
       json(200, payment({ status: 'void', voidJournalId: PAYMENT })),
     );
 
-    renderScreen();
-    await user.click(
-      await screen.findByRole('link', { name: 'Payment from Acme Supplies, Mar 2, 2026' }),
-    );
+    renderScreen(DETAIL);
     await user.click(await screen.findByRole('button', { name: /More/ }));
     await user.click(await screen.findByRole('menuitem', { name: 'Void payment…' }));
 

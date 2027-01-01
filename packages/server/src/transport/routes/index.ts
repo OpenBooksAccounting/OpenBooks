@@ -19,6 +19,7 @@ import { registerChangeFeedRoutes } from './change-feed';
 import { registerChartTemplateRoutes } from './chart-templates';
 import { registerContactRoutes } from './contacts';
 import { registerCustomerStatementRoutes } from './customer-statements';
+import { registerCustomerRoutes } from './customers';
 import { registerDimensionRoutes } from './dimensions';
 import { registerDraftRoutes } from './drafts';
 import { registerDunningRoutes } from './dunning';
@@ -626,6 +627,7 @@ export function registerV1Routes(app: App, config: Config): void {
   registerBrandingRoutes(app);
   registerChartTemplateRoutes(app);
   registerContactRoutes(app);
+  registerCustomerRoutes(app);
   registerCatalogRoutes(app);
   registerDimensionRoutes(app);
   registerJournalLineRoutes(app);

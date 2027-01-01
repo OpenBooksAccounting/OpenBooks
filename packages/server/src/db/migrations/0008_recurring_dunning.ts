@@ -155,7 +155,8 @@ export async function up(db: MigrationDb): Promise<void> {
   //
   // `offset_days` is relative to the invoice's due date: negative is a courtesy reminder
   // before the date, zero is on it, positive is a chase after. `stage_number` orders the
-  // ladder and is the stage identity `dunning_sends` guards against. `late_fee_minor` is the
+  // ladder; NULL is a stage taken off it, kept only because a `dunning_sends` row names it and
+  // RESTRICT forbids deleting evidence. NULLs do not collide in the unique key below. `late_fee_minor` is the
   // optional punitive twin of the settlement discount (D-77) — when set, reaching this stage
   // posts a fee; NULL is the ordinary case of a reminder that costs nothing.
   // ---------------------------------------------------------------------------
@@ -164,7 +165,7 @@ export async function up(db: MigrationDb): Promise<void> {
       id             BINARY(16)        NOT NULL,
       org_id         BINARY(16)        NOT NULL,
       policy_id      BINARY(16)        NOT NULL,
-      stage_number   SMALLINT UNSIGNED NOT NULL,
+      stage_number   SMALLINT UNSIGNED NULL,
       offset_days    INT               NOT NULL,
       subject        VARCHAR(255)      NOT NULL,
       body           TEXT              NOT NULL,

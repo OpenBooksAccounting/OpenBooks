@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
+import { useCan } from '../../auth/use-can';
 import {
   Button,
   EmptyState,
@@ -8,61 +9,44 @@ import {
   Field,
   FieldLabel,
   FilterPanel,
-  PageHeader,
   Select,
   useToast,
-} from '../components';
-import { useUrlFilters } from '../lib/use-url-filters';
-import { DeactivateTemplateDialog } from './recurring-invoices/deactivate-dialog';
-import { TemplateList } from './recurring-invoices/list';
+} from '../../components';
+import { useUrlFilters } from '../../lib/use-url-filters';
+import { DeactivateTemplateDialog } from '../recurring-invoices/deactivate-dialog';
+import { TemplateList } from '../recurring-invoices/list';
 import {
   useIntentKey,
   useSetTemplateActive,
   useTemplateList,
   useTemplateReferenceData,
-} from './recurring-invoices/queries';
-import type { RecurringInvoiceTemplate } from './recurring-invoices/queries';
-import { TemplateFormDialog } from './recurring-invoices/template-form';
+} from '../recurring-invoices/queries';
+import type { RecurringInvoiceTemplate } from '../recurring-invoices/queries';
+import { TemplateFormDialog } from '../recurring-invoices/template-form';
+import { InvoicesPageHeader } from './page-header';
 
 /**
- * Recurring invoices (OB-133) — templates the scheduler materialises into ordinary
- * invoices each cycle (OB-127, OB-128; ROADMAP D-75, D-76).
+ * Templates the scheduler materialises into ordinary invoices each cycle (D-75, D-76). A
+ * template holds no totals and no journal of its own; once raised, an invoice is edited on
+ * the Invoices tab like any other.
  *
- * ## What a template is not, and why this screen stays small
- *
- * A template is not a document with a repeat flag. It holds no `status`, no computed
- * `net`/`tax`/`gross` and no journal of its own — each cycle is priced and posted (or
- * landed as a draft, per `materializationMode`) exactly as if a human had started it,
- * through the same `createInvoice` path a human uses, unattended, via a system actor. This
- * screen's whole job is therefore the schedule and the inputs a cycle will use, not
- * anything about an invoice already raised — those are ordinary invoices from the moment
- * they materialise and are edited on the Sales screen, not here.
- *
- * ## Three ways a template stops running, and they are not one control
- *
- * - **Pause** — `PATCH { isActive: false }` — reversible, a toggle on the list.
- * - **Resume** — `PATCH { isActive: true }` — the same toggle, the other way.
- * - **Stop repeating** (the wire route is `deactivate`) — `POST …/deactivate` — a one-way
- *   door, confirmed in its own dialog. The API keeps one `isActive` flag for pause and stop
- *   alike (OB-293), so a template stopped in this session is remembered locally and shown
- *   as Stopped without a Resume; after a reload it reads as Paused.
- *
- * There is no dedicated pause/resume route; both are the general update carrying one
- * field. Folding stop into the same toggle would make an irreversible action one
- * accidental second click away from a reversible one, which is why it stays a separate,
- * confirmed control (`deactivate-dialog.tsx`).
+ * Pause and resume are `PATCH { isActive }` and reversible. Stop repeating is the one-way
+ * `deactivate`, confirmed in its own dialog. The API keeps one flag for both (OB-293), so a
+ * template stopped in this session is remembered here and offered no Resume.
  */
-
-const DEFAULT_FILTERS = { status: 'active' };
+// Paused ones are listed too: pausing one must not make it vanish from under the button.
+const DEFAULT_FILTERS = { status: 'all' };
 
 const FILTER_OPTIONS = [
-  { value: 'active', label: 'Active only' },
   { value: 'all', label: 'Active and paused' },
+  { value: 'active', label: 'Active only' },
 ];
 
-export function RecurringInvoicesScreen(): ReactElement {
+export function RecurringTab(): ReactElement {
   const [{ status }, setFilters] = useUrlFilters(DEFAULT_FILTERS);
-  const filter = status === 'all' ? 'all' : 'active';
+  const filter = status === 'active' ? 'active' : 'all';
+  const can = useCan();
+  const mayWrite = can('invoices.write');
   const toast = useToast();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringInvoiceTemplate | null>(null);
@@ -86,26 +70,28 @@ export function RecurringInvoicesScreen(): ReactElement {
     setFormOpen(true);
   }
 
-  return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Recurring invoices"
-        subtitle="Invoices that are created for you on a schedule, like a monthly retainer."
-        actions={
-          <Button variant="primary" disabled={reference.data === null} onClick={openNew}>
-            New recurring invoice
-          </Button>
-        }
-      />
+  const newButton = mayWrite ? (
+    <Button variant="primary" disabled={reference.data === null} onClick={openNew}>
+      New recurring invoice
+    </Button>
+  ) : null;
 
-      <FilterPanel activeCount={filter === 'all' ? 1 : 0}>
-        <Field className="w-48">
+  return (
+    <div className="flex flex-col gap-6">
+      <InvoicesPageHeader tab="recurring" {...(newButton === null ? {} : { actions: newButton })} />
+      <p className="max-w-prose text-base text-text-muted">
+        Invoices made for you on a schedule, like a monthly retainer. You choose whether each one
+        waits for your review or goes straight out as approved.
+      </p>
+
+      <FilterPanel activeCount={filter === 'active' ? 1 : 0}>
+        <Field className="w-48 max-w-full">
           <FieldLabel>Status</FieldLabel>
           <Select
             value={filter}
             options={FILTER_OPTIONS}
             onValueChange={(value) => {
-              setFilters({ status: value === 'all' ? 'all' : 'active' });
+              setFilters({ status: value === 'active' ? 'active' : 'all' });
             }}
           />
         </Field>
@@ -126,27 +112,33 @@ export function RecurringInvoicesScreen(): ReactElement {
 
       {setActive.isError && <ErrorBanner error={setActive.error} />}
 
-      {reference.data === null ? (
-        <p className="text-text-subtle">Loading customers, income accounts and tax rates…</p>
+      {reference.data === null || list.isPending ? (
+        list.error == null &&
+        reference.error == null && <p className="text-text-subtle">Loading recurring invoices…</p>
       ) : (
         <TemplateList
           templates={templates}
           reference={reference.data}
-          loading={list.isPending}
+          mayWrite={mayWrite}
           stoppedIds={stoppedIds}
           empty={
-            filter === 'active' ? (
+            filter === 'all' ? (
               <EmptyState
-                title="No active recurring invoices"
+                title="No recurring invoices yet"
                 body="Set up an invoice that is created for you on a schedule. You can pause it any time."
-                action={
-                  <Button variant="primary" onClick={openNew}>
-                    New recurring invoice
-                  </Button>
-                }
+                {...(mayWrite
+                  ? { action: <Button onClick={openNew}>New recurring invoice</Button> }
+                  : {})}
               />
             ) : (
-              <EmptyState title="No recurring invoices yet" />
+              <EmptyState
+                title="No active recurring invoices"
+                filtered={{
+                  onClear: () => {
+                    setFilters({ status: 'all' });
+                  },
+                }}
+              />
             )
           }
           togglePendingId={togglePendingId}
@@ -170,13 +162,13 @@ export function RecurringInvoicesScreen(): ReactElement {
                     template.isActive ? 'Recurring invoice paused' : 'Recurring invoice resumed',
                   );
                 },
-                onSettled: () => setTogglePendingId(null),
+                onSettled: () => {
+                  setTogglePendingId(null);
+                },
               },
             );
           }}
-          onDeactivate={(template) => {
-            setDeactivating(template);
-          }}
+          onDeactivate={setDeactivating}
         />
       )}
 

@@ -69,7 +69,8 @@ export function registerDunningRoutes(app: App): void {
         operationId: 'createDunningPolicy',
         summary: 'Create a dunning policy',
         description:
-          'Creates a policy with its full ladder of stages, active by default. Takes ' +
+          'Creates a policy with its full ladder of stages, active, and turns any other off: an org ' +
+          'has one reminder schedule at a time. Takes ' +
           '`invoices.send`: a policy governs sending, the same reason `POST …/send` on an ' +
           'invoice does.',
         tags: [DUNNING_TAG],
@@ -139,7 +140,9 @@ export function registerDunningRoutes(app: App): void {
         operationId: 'updateDunningPolicy',
         summary: 'Update a dunning policy',
         description:
-          'An absent field is left unchanged. `stages`, when present, replaces the whole ladder.',
+          'An absent field is left unchanged. `stages`, when present, replaces the whole ladder; what ' +
+          'was already sent is remembered by its day, so nobody is reminded twice for the same ' +
+          'one. Setting `isActive` to true turns every other policy off.',
         tags: [DUNNING_TAG],
         headers: idempotencyKeyHeaderSchema,
         params: dunningPolicyParamsSchema,

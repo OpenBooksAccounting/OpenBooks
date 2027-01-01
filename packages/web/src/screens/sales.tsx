@@ -1,38 +1,26 @@
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 
-import {
-  Button,
-  EmptyState,
-  ErrorBanner,
-  Field,
-  FieldLabel,
-  FilterPanel,
-  PageHeader,
-  Select,
-  TextInput,
-} from '../components';
-import type { SelectOption } from '../components';
-import { cx } from '../lib/cx';
-import { todayLocal } from '../lib/dates';
+import { useCan } from '../auth/use-can';
+import { ErrorBanner } from '../components';
 import { documentRoute } from '../lib/routes';
-import { useUrlFilters } from '../lib/use-url-filters';
-import { withArticle } from '../lib/vocab';
+import { CreditNotesTab } from './sales/credit-notes-tab';
 import { DocumentEditor } from './sales/document-editor';
-import { DocumentList } from './sales/document-list';
 import { DocumentView } from './sales/document-view';
-import { compareInvoicesForList, matchesCardFilter } from './sales/invoice-list';
-import type { InvoiceCardFilter } from './sales/invoice-list';
-import { NewDocumentDialog } from './sales/new-document-dialog';
-import {
-  useDocument,
-  useDocumentList,
-  useInvoicesSummary,
-  useSalesReferenceData,
-} from './sales/queries';
-import type { DocumentStatus, SalesDocumentKind, SalesDocumentSummary } from './sales/queries';
-import { InvoicesSummaryCards } from './sales/summary-cards';
+import { InvoicesTab } from './sales/invoices-tab';
+import { invoicesTabPath } from './sales/page-header';
+import { PaymentsTab } from './sales/payments-tab';
+import { useDocument, useSalesReferenceData } from './sales/queries';
+import type { SalesDocumentKind } from './sales/queries';
+import { RecurringTab } from './sales/recurring-tab';
 import { vocabularyFor } from './sales/vocabulary';
 
 /**
@@ -67,59 +55,20 @@ import { vocabularyFor } from './sales/vocabulary';
  *   is held against the document id so that repeated clicks are one approval; the rest are
  *   minted per submission, for the reasons in `sales/intent-keys.ts`.
  *
- * ## The list and a document are two routes now, not one piece of state
+ * ## The lists and a document are different routes
  *
- * `/sales` is the list; `/sales/invoices/:id` (and the credit-note mirror) is one open
- * document — the same move the purchases screen made (mirror of 46432a6). Routing them
- * rather than holding a `view` in state is what makes an invoice a link someone can send, a
- * page the browser's Back button returns from, and a URL that survives a refresh, and it is
- * what lets the document's breadcrumb be real. The document's *kind* is the path, so an
- * approved credit note opened cold from its URL knows it is a credit without the list
- * having chosen a tab.
+ * `/sales` is the lists, one tab each for invoices, recurring schedules, credit notes and
+ * payments, named by `?tab=` (the mirror of `purchases.tsx`). `/sales/invoices/:id` (and the
+ * credit-note mirror) is one open document. A document is a route rather than a piece of
+ * state so that an invoice is a link someone can send, a page the Back button returns from,
+ * and a URL that survives a refresh. The document's *kind* is the path, so a credit note
+ * opened cold from its URL knows it is a credit.
  *
  * Which component an open document gets is still decided by its computed status and by
  * nothing else. A draft gets the editor; anything else gets the read-only view, because
  * after approval an edit is refused with `document_approved` and a form that only ever
  * fails is worse than no form at all.
  */
-const TABS: readonly SalesDocumentKind[] = ['invoice', 'credit_note'];
-
-/** The list status filter. Labels are the shared vocabulary (DS-X5); the values are the wire
- * statuses, so "Unpaid" filters `approved` — which also holds the overdue ones. */
-const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
-  { value: 'all', label: 'Any status' },
-  { value: 'draft', label: 'Draft' },
-  { value: 'approved', label: 'Unpaid' },
-  { value: 'part_paid', label: 'Partly paid' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'void', label: 'Void' },
-];
-
-const DOCUMENT_STATUSES: readonly DocumentStatus[] = [
-  'draft',
-  'approved',
-  'part_paid',
-  'paid',
-  'void',
-];
-
-function asStatus(value: string): DocumentStatus | null {
-  return DOCUMENT_STATUSES.find((status) => status === value) ?? null;
-}
-
-function asKind(value: string): SalesDocumentKind {
-  return value === 'credit_note' ? 'credit_note' : 'invoice';
-}
-
-function asCardFilter(value: string): InvoiceCardFilter | null {
-  return value === 'unpaid' || value === 'overdue' || value === 'paid' ? value : null;
-}
-
-/** List state lives in the URL (S-21), so Back from an open invoice returns to the same
- * tab, search and filters instead of resetting them. Module-level so the object is stable
- * for `useUrlFilters`. */
-const FILTER_DEFAULTS = { kind: 'invoice', customer: 'all', status: 'all', q: '', card: '' };
-
 /** The intent an approval carries to the read-only view it lands on: an invoice's
  * approval opens the Send dialog straight away. Carried as navigation state so a refresh of
  * the resulting URL is a plain view, not a re-send prompt. */
@@ -139,229 +88,45 @@ export function SalesScreen(): ReactElement {
   );
 }
 
+/** What the summary cards called their filters before the list moved to the register. */
+const LEGACY_CARD_STATE: Readonly<Record<string, string>> = {
+  unpaid: 'open',
+  overdue: 'overdue',
+  paid: 'paid',
+};
+
+/** Links and bookmarks made before the tabs, rewritten to today's names. `null` if none. */
+function fromLegacyParams(params: URLSearchParams): string | null {
+  const kind = params.get('kind');
+  const card = params.get('card');
+  if (kind === null && card === null) return null;
+
+  const next = new URLSearchParams(params);
+  next.delete('kind');
+  next.delete('card');
+  if (kind === 'credit_note') next.set('tab', 'credits');
+  const state = card === null ? undefined : LEGACY_CARD_STATE[card];
+  if (state !== undefined) next.set('state', state);
+  return next.toString();
+}
+
 function SalesList(): ReactElement {
-  const navigate = useNavigate();
-  const [filters, setFilters] = useUrlFilters(FILTER_DEFAULTS);
-  const [creating, setCreating] = useState(false);
+  const [params] = useSearchParams();
+  const can = useCan();
 
-  const kind = asKind(filters.kind);
-  /** Invoice tab only: which summary card is tapped. Client-side, because neither "unpaid"
-   * nor "overdue" is a filter `/v1/invoices` offers, so it narrows the page already loaded. */
-  const cardFilter = kind === 'invoice' ? asCardFilter(filters.card) : null;
-  const search = filters.q;
-  const contactId = filters.customer === 'all' ? null : filters.customer;
-  const status = asStatus(filters.status);
-
-  const reference = useSalesReferenceData();
-  const summary = useInvoicesSummary();
-  /** Today, for the overdue pills and the summary cards to draw the line on the same day. */
-  const asOf = summary.data?.asOf ?? todayLocal();
-
-  const list = useDocumentList(kind, {
-    ...(contactId === null ? {} : { contactId }),
-    ...(status === null ? {} : { status }),
-  });
-
-  const words = vocabularyFor(kind);
-  const customers = reference.data?.contacts.filter((contact) => contact.isCustomer) ?? [];
-
-  /**
-   * What the list actually shows. `cardFilter` narrows to the subset the tapped summary card
-   * counts (`matchesCardFilter`); `search` is a case-insensitive substring over the document
-   * number or the customer's name, on both tabs; and the invoice order is owed-first, then by
-   * due date (`compareInvoicesForList`). Credit notes keep the server's own order.
-   */
-  const displayedDocuments = useMemo<readonly SalesDocumentSummary[]>(() => {
-    const term = search.trim().toLowerCase();
-    const filtered = list.items.filter((item) => {
-      if (cardFilter !== null && !matchesCardFilter(item, cardFilter, asOf)) return false;
-      if (term === '') return true;
-      const customerName = reference.data?.contactsById.get(item.contactId)?.displayName ?? '';
-      return (
-        (item.documentNumber ?? '').toLowerCase().includes(term) ||
-        customerName.toLowerCase().includes(term)
-      );
-    });
-    return kind === 'invoice' ? [...filtered].sort(compareInvoicesForList) : filtered;
-  }, [kind, list.items, cardFilter, search, asOf, reference.data]);
-
-  /** How many filters are narrowing the list — the count on the compact "Filters" button.
-   * The card filter shows on its highlighted card instead. */
-  const activeFilterCount =
-    (contactId !== null ? 1 : 0) + (status !== null ? 1 : 0) + (search.trim() !== '' ? 1 : 0);
-  const anyNarrowing = activeFilterCount > 0 || cardFilter !== null;
-
-  function clearFilters(): void {
-    setFilters({ customer: 'all', status: 'all', q: '', card: '' });
+  const rewritten = fromLegacyParams(params);
+  if (rewritten !== null) {
+    return <Navigate to={{ pathname: '/sales', search: rewritten }} replace />;
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Invoices"
-        subtitle="Invoices and credit notes you send to customers."
-        actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCreating(true);
-            }}
-          >
-            {`New ${words.singular.toLowerCase()}`}
-          </Button>
-        }
-      />
-
-      {/* Two series, never one list with a sign column: an invoice and a credit note are
-          different documents with different numbers (D-36, D-39). */}
-      <div
-        role="tablist"
-        aria-label="Sales documents"
-        className="flex gap-6 border-b border-border"
-      >
-        {TABS.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={tab === kind}
-            onClick={() => {
-              setFilters({ kind: tab, card: '' });
-            }}
-            className={cx(
-              '-mb-px border-b-2 px-1 pb-2 text-base font-medium transition-colors',
-              tab === kind
-                ? 'border-text text-text'
-                : 'border-transparent text-text-muted hover:text-text',
-            )}
-          >
-            {vocabularyFor(tab).plural}
-          </button>
-        ))}
-      </div>
-
-      {reference.error != null && (
-        <ErrorBanner error={reference.error} onRetry={reference.refetch} />
-      )}
-
-      {reference.data === null ? (
-        <p className="text-text-muted">Loading customers, accounts and tax rates…</p>
-      ) : customers.length === 0 ? (
-        <EmptyState
-          title="No customers yet"
-          body={`${withArticle(words.singular.toLowerCase())} is addressed to a customer. Add your first customer, then come back.`}
-          action={
-            <Button
-              variant="primary"
-              onClick={() => {
-                void navigate('/customers');
-              }}
-            >
-              New customer
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          {kind === 'invoice' && (
-            <InvoicesSummaryCards
-              summary={summary}
-              activeFilter={cardFilter}
-              onSelectFilter={(filter) => {
-                setFilters({ card: cardFilter === filter ? '' : filter });
-              }}
-            />
-          )}
-
-          <FilterPanel activeCount={activeFilterCount}>
-            <Field className="w-full md:w-80">
-              <FieldLabel>Search</FieldLabel>
-              <div className="relative">
-                <SearchIcon />
-                <TextInput
-                  className="pl-9"
-                  placeholder={`${words.numberLabel} or customer`}
-                  value={search}
-                  onChange={(event) => {
-                    setFilters({ q: event.target.value });
-                  }}
-                />
-              </div>
-            </Field>
-
-            <Field className="w-full md:w-64">
-              <FieldLabel>Customer</FieldLabel>
-              <Select
-                value={filters.customer}
-                options={[
-                  { value: 'all', label: 'Any customer' },
-                  ...customers.map((customer) => ({
-                    value: customer.id,
-                    label: customer.displayName,
-                  })),
-                ]}
-                onValueChange={(value) => {
-                  setFilters({ customer: value });
-                }}
-              />
-            </Field>
-
-            <Field className="w-full md:w-48">
-              <FieldLabel>Status</FieldLabel>
-              <Select
-                value={filters.status}
-                options={STATUS_FILTER_OPTIONS}
-                onValueChange={(value) => {
-                  setFilters({ status: value });
-                }}
-              />
-            </Field>
-          </FilterPanel>
-
-          {list.error != null ? (
-            <ErrorBanner error={list.error} onRetry={list.refetch} />
-          ) : list.isPending ? (
-            <p className="text-text-muted">Loading {words.plural.toLowerCase()}…</p>
-          ) : (
-            <DocumentList
-              documents={displayedDocuments}
-              kind={kind}
-              reference={reference.data}
-              asOf={asOf}
-              truncated={list.truncated}
-              {...(kind === 'invoice' && !anyNarrowing
-                ? {
-                    emptyAction: (
-                      <Button
-                        variant="primary"
-                        onClick={() => {
-                          setCreating(true);
-                        }}
-                      >
-                        New invoice
-                      </Button>
-                    ),
-                  }
-                : {})}
-              {...(anyNarrowing ? { filtered: { onClear: clearFilters } } : {})}
-            />
-          )}
-        </>
-      )}
-
-      {reference.data !== null && (
-        <NewDocumentDialog
-          kind={kind}
-          open={creating}
-          onOpenChange={setCreating}
-          reference={reference.data}
-          onCreated={(created) => {
-            void navigate(documentRoute(kind, created.id));
-          }}
-        />
-      )}
-    </div>
-  );
+  const tab = params.get('tab');
+  if (tab === 'recurring') return <RecurringTab />;
+  if (tab === 'credits') return <CreditNotesTab />;
+  if (tab === 'payments') return <PaymentsTab />;
+  if (can('invoices.read')) return <InvoicesTab />;
+  // The menu entry leads here for anyone who can see any of it, and someone who only handles
+  // credits or payments should land on those rather than on a refusal.
+  return can('credit_notes.read') ? <CreditNotesTab /> : <PaymentsTab />;
 }
 
 /**
@@ -381,7 +146,7 @@ function DocumentRoute({ kind }: { readonly kind: SalesDocumentKind }): ReactEle
   const words = vocabularyFor(kind);
 
   function toList(): void {
-    void navigate('/sales');
+    void navigate(invoicesTabPath(kind === 'invoice' ? 'invoices' : 'credits'));
   }
 
   if (reference.error != null) {
@@ -432,23 +197,5 @@ function DocumentRoute({ kind }: { readonly kind: SalesDocumentKind }): ReactEle
       initialSend={navState?.send === true}
       onChanged={opened.refetch}
     />
-  );
-}
-
-/** The magnifier inside the search field — `currentColor`, so it inherits the token below. */
-function SearchIcon(): ReactElement {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      aria-hidden
-      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-    >
-      <circle cx="9" cy="9" r="6" />
-      <path d="m14 14 3.5 3.5" />
-    </svg>
   );
 }

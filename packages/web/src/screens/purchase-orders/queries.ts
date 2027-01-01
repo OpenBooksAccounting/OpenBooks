@@ -222,7 +222,7 @@ export interface PurchaseOrderListFilters {
 /**
  * One capped page of purchase orders for the redesigned list — flattened and filterable,
  * unlike the infinite `usePurchaseOrderList` the old screen paged with. `truncated` is the
- * presence of a next cursor, echoed the way `sales/queries.ts`' `useDocumentList` does it, so
+ * presence of a next cursor, echoed the way `purchases/queries.ts`' `useBills` does it, so
  * the list can say "narrow the filter to reach the rest" rather than fake a second page.
  */
 export function usePurchaseOrderListItems(filters: PurchaseOrderListFilters = {}): {

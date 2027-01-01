@@ -143,7 +143,7 @@ test('a solo owner runs a month of books, unassisted, in a browser', async ({ pa
     await expect(dialog.getByLabel('Customer', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
 
-    await expect(page.getByRole('button', { name: CUSTOMER, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: CUSTOMER, exact: true })).toBeVisible();
   });
 
   await test.step('draft the first entry, save it, and post it', async () => {

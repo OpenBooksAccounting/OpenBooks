@@ -1,7 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route as RouterRoute, Routes } from 'react-router-dom';
+import type { ReactElement } from 'react';
+import { MemoryRouter, Route as RouterRoute, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -18,6 +19,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  *    with allocations against it is refused because the reversal would leave the payment
  *    reading as applied against a receivable that no longer exists; the recovery is to
  *    un-apply first, and the screen has to say so and offer it.
+ *
+ * The list tabs are stubbed out: each has its own tests, and what is held here of the list is
+ * only which tab a URL opens.
  *
  * The generated client is a module singleton that captures `globalThis.fetch` and its base
  * URL when `src/api/client.ts` is evaluated, so both stubs have to be in place *before* the
@@ -36,6 +40,21 @@ import type { Dimension, DimensionValue } from '../../dimensions';
 import { createQueryClient } from '../../query/client';
 import { SalesScreen } from '../sales';
 import type { Account, Allocation, Contact, Invoice, TaxRate } from './queries';
+
+vi.mock('./invoices-tab', () => ({ InvoicesTab: () => <Where tab="Invoices list" /> }));
+vi.mock('./recurring-tab', () => ({ RecurringTab: () => <Where tab="Recurring list" /> }));
+vi.mock('./credit-notes-tab', () => ({ CreditNotesTab: () => <Where tab="Credit notes list" /> }));
+vi.mock('./payments-tab', () => ({ PaymentsTab: () => <Where tab="Payments list" /> }));
+
+/** Stands in for a tab, and says which URL it was reached at. */
+function Where({ tab }: { readonly tab: string }): ReactElement {
+  const { search } = useLocation();
+  return (
+    <p>
+      {tab} [{search}]
+    </p>
+  );
+}
 
 type Route = (request: Request, url: URL) => Response | Promise<Response>;
 
@@ -69,7 +88,6 @@ const ACCOUNT_ID = '22222222-2222-4222-8222-222222222222';
 const TAX_RATE_ID = '33333333-3333-4333-8333-333333333333';
 const INVOICE_ID = '44444444-4444-4444-8444-444444444444';
 const ALLOCATION_ID = '55555555-5555-4555-8555-555555555555';
-const NEW_INVOICE_ID = '99999999-9999-4999-8999-999999999999';
 
 const CUSTOMER: Contact = {
   id: CUSTOMER_ID,
@@ -208,27 +226,16 @@ function summaryOf(source: Invoice): Record<string, unknown> {
   return rest;
 }
 
-/**
- * The invoices-list headline figures, read by the summary cards the list now renders above
- * the filter bar. Every test opens on the invoice tab, so `useInvoicesSummary` always fires
- * — the zeros below are enough for the tests that do not care about the figures themselves;
- * `asOf` still has to be a real date, since it is also what the list's own overdue pills are
- * measured against.
- */
-function stubInvoicesSummary(): void {
-  stub('GET', '/v1/invoices/summary', () =>
-    json(200, {
-      asOf: '2026-07-01',
-      totalUnpaid: '0',
-      openCount: 0,
-      totalOverdue: '0',
-      overdueCount: 0,
-      paidLast30Days: '0',
-    }),
-  );
-}
+const EVERYTHING = [
+  'invoices.read',
+  'invoices.write',
+  'invoices.send',
+  'credit_notes.read',
+  'payments_received.read',
+  'payments_received.write',
+];
 
-function stubReferenceData(): void {
+function stubReferenceData(permissions: readonly string[] = EVERYTHING): void {
   stub('GET', '/v1/contacts', () => json(200, { items: [CUSTOMER], nextCursor: null }));
   stub('GET', '/v1/accounts', () => json(200, { items: [ACCOUNT], nextCursor: null }));
   stub('GET', '/v1/tax-rates', () => json(200, { items: [TAX_RATE], nextCursor: null }));
@@ -237,20 +244,25 @@ function stubReferenceData(): void {
   // (`useDimensionAxes`, `../../dimensions`), so every test needs a route for it even when
   // it does not care about dimensions — empty here, overridden per-test where it does.
   stub('GET', '/v1/dimensions', () => json(200, { items: [], nextCursor: null }));
-  stubInvoicesSummary();
+  stub('GET', '/v1/auth/me', () =>
+    json(200, {
+      user: { id: 'u', email: 'pat@example.test', displayName: 'Pat' },
+      activeOrgId: 'o',
+      permissions,
+      memberships: [],
+    }),
+  );
 }
 
 /**
- * The screen is routed now (`/sales` list, `/sales/invoices/:id` document), so the test
- * mounts it under a `MemoryRouter` nested exactly as `App.tsx` does — a `path="/sales/*"`
- * route — so the screen's own relative `<Routes>` resolve under `/sales`. Opening a
- * document is a real navigation, and the browser Back the routing exists for is what
- * `onBack` triggers.
+ * The screen is routed (`/sales` lists, `/sales/invoices/:id` document), so the test mounts
+ * it under a `MemoryRouter` nested exactly as `App.tsx` does — a `path="/sales/*"` route —
+ * so the screen's own relative `<Routes>` resolve under `/sales`.
  */
-function renderScreen(): void {
+function renderScreen(url = '/sales'): void {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <MemoryRouter initialEntries={['/sales']}>
+      <MemoryRouter initialEntries={[url]}>
         <Routes>
           <RouterRoute path="/sales/*" element={<SalesScreen />} />
         </Routes>
@@ -283,12 +295,9 @@ beforeEach(() => {
   });
 });
 
-/** Opens the one invoice on the list and waits for its editor or view to mount. */
-async function openTheInvoice(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  renderScreen();
-  // Rows are real links (DS-P2): the number, or "Draft" for an unnumbered one.
-  const link = await screen.findByRole('link', { name: /INV-0001|Draft/ });
-  await user.click(link);
+/** Opens the invoice by its URL and leaves its editor or view to mount. */
+function openTheInvoice(): void {
+  renderScreen(`/sales/invoices/${INVOICE_ID}`);
 }
 
 /** Void lives in the More menu (DS-A3) and opens a prompt rather than acting. */
@@ -336,7 +345,7 @@ describe('SalesScreen', () => {
       });
     });
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     await user.click(await screen.findByRole('button', { name: 'Approve' }));
     await confirmDialog(user, 'Approve');
@@ -378,7 +387,7 @@ describe('SalesScreen', () => {
       json(200, { ...draft, status: 'approved', documentNumber: 'INV-0001' }),
     );
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     await user.type(await screen.findByLabelText('Notes / Terms'), 'Q1 retainer');
     await user.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -424,7 +433,7 @@ describe('SalesScreen', () => {
     stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
     stub('PATCH', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     await screen.findByLabelText('Notes / Terms');
     await user.click(screen.getByRole('button', { name: 'Add another line' }));
@@ -458,7 +467,7 @@ describe('SalesScreen', () => {
     stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
     stub('PATCH', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     await screen.findByLabelText('Notes / Terms');
     await user.click(screen.getByRole('button', { name: 'Add another line' }));
@@ -502,7 +511,7 @@ describe('SalesScreen', () => {
       ),
     );
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     await openVoidPrompt(user);
     await confirmDialog(user, 'Void invoice');
@@ -519,94 +528,8 @@ describe('SalesScreen', () => {
   });
 
   /**
-   * The "New invoice" button is the one write this screen makes with no document open yet
-   * (D-17, D-19, D-38): a customer, today's issue date and a tax mode are all the create
-   * request needs, and the draft it returns opens straight into the editor rather than
-   * leaving the user back on the list to find it.
-   */
-  it('creates a new invoice from the New button and opens its editor', async () => {
-    const user = userEvent.setup();
-    const created = invoice({ id: NEW_INVOICE_ID, documentNumber: null });
-
-    stubReferenceData();
-    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
-    stub('GET', `/v1/invoices/${NEW_INVOICE_ID}`, () => json(200, created));
-    stub('POST', '/v1/invoices', async (request) => {
-      const body = (await bodyOf(request)) as Record<string, unknown>;
-      // Pre-filled and required, not asked for up front: the tax mode decides what
-      // `unitAmount` means and cannot be filled in later without repricing every line.
-      expect(body).toMatchObject({ contactId: CUSTOMER_ID, taxMode: 'exclusive' });
-      expect(request.headers.get('idempotency-key')).toBeTruthy();
-      return json(201, created);
-    });
-
-    renderScreen();
-
-    // The header button and the empty list's both start the same flow.
-    await user.click(
-      (await screen.findAllByRole('button', { name: 'New invoice' }))[0] as HTMLElement,
-    );
-    // The customer is a visible choice, not a silent default (S-4): the lone customer is
-    // pre-picked and the user confirms it.
-    const dialog = await screen.findByRole('dialog', { name: 'New invoice' });
-    expect(within(dialog).getByRole('combobox')).toHaveValue('Jordan Ellis');
-    await user.click(within(dialog).getByRole('button', { name: 'Create invoice' }));
-
-    // A draft with no number yet, so it opens in the editor rather than the read-only view.
-    expect(await screen.findByLabelText('Notes / Terms')).toBeInTheDocument();
-    expect(requestsTo('POST', '/v1/invoices')).toHaveLength(1);
-  });
-
-  /**
-   * D-39 as a shape: a credit note is its own series with its own list, and applying it is
-   * a separate act from approving it. The tab is what makes that visible — the screen must
-   * not present a credit as an invoice with a minus sign.
-   */
-  it('lists credit notes as their own series, not as negative invoices', async () => {
-    const user = userEvent.setup();
-
-    stubReferenceData();
-    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
-    stub('GET', '/v1/credit-notes', () =>
-      json(200, {
-        items: [
-          {
-            id: '88888888-8888-4888-8888-888888888888',
-            documentNumber: 'CN-0001',
-            reference: null,
-            contactId: CUSTOMER_ID,
-            issueDate: '2026-02-05',
-            status: 'approved',
-            totals: { net: '20000', tax: '4000', gross: '24000' },
-            settlement: { allocated: '0', outstanding: '24000' },
-            createdAt: '2026-02-05T09:00:00.000Z',
-            updatedAt: '2026-02-05T09:00:00.000Z',
-          },
-        ],
-        nextCursor: null,
-      }),
-    );
-
-    renderScreen();
-
-    await user.click(await screen.findByRole('tab', { name: 'Credit notes' }));
-
-    expect(await screen.findByRole('link', { name: 'CN-0001' })).toBeInTheDocument();
-    // Read straight off `settlement.outstanding`, and labelled as what it means on a
-    // credit note — the same arithmetic as an invoice's "still owed" (D-34, D-39).
-    expect(screen.getByRole('columnheader', { name: 'Credit available' })).toBeInTheDocument();
-    // Twice: the total and what is left of it, and they agree because nothing has been
-    // applied. Both are formatted from cents by string manipulation (D-13) — `24000 / 100`
-    // is where a rendered `239.99999999999997` would come from.
-    expect(screen.getAllByText('$240.00')).toHaveLength(2);
-    // A credit note has no due date, so the column does not exist on this tab.
-    expect(screen.queryByRole('columnheader', { name: 'Due' })).not.toBeInTheDocument();
-  });
-
-  /**
    * DS-A2 / S-1: an unpaid invoice's primary action is Record payment, and it opens the
-   * payment dialog already aimed at this invoice — the customer chosen, the invoice ticked and
-   * the amount filled in with what it still owes — instead of sending the user off to the
+   * payment panel already aimed at this invoice, the amount filled in with what it still owes — instead of sending the user off to the
    * Money screen to find it again.
    */
   it('opens Record payment pre-filled for this invoice from an unpaid invoice', async () => {
@@ -618,34 +541,24 @@ describe('SalesScreen', () => {
     });
 
     stubReferenceData();
-    stub('GET', '/v1/invoices', (_request, url) =>
-      // The open-documents picker asks once per settleable status; answer for one only.
-      json(200, {
-        items: url.searchParams.get('status') === 'part_paid' ? [] : [summaryOf(approved)],
-        nextCursor: null,
-      }),
+    stub('GET', '/v1/invoices', () =>
+      json(200, { items: [summaryOf(approved)], nextCursor: null }),
     );
     stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, approved));
-    stub('GET', '/v1/payment-terms/discount-suggestion', () => new Response(null, { status: 204 }));
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     const record = await screen.findByRole('button', { name: 'Record payment' });
     expect(record).toHaveClass('bg-accent');
     await user.click(record);
 
-    const dialog = await screen.findByRole('dialog', { name: 'Record a payment' });
-    // The customer is fixed by the invoice, so the picker is already on them.
-    await waitFor(() => {
-      expect(within(dialog).getByRole('combobox', { name: /customer/i })).toHaveValue(
-        'Jordan Ellis',
-      );
-    });
-    // And the invoice is applied for what it still owes.
-    // The payment amount and the amount applied to this invoice both start at what it owes.
-    const amounts = await within(dialog).findAllByLabelText(/^Amount\b/);
-    for (const amount of amounts) expect(amount).toHaveValue('1200.00');
-    expect(await within(dialog).findByText(/INV-0001/)).toBeInTheDocument();
+    const panel = await screen.findByRole('dialog', { name: 'Receive payment' });
+    // The invoice is the one picked: its customer, applied for all it still owes.
+    expect(await within(panel).findByLabelText('Amount received from Jordan Ellis')).toHaveValue(
+      '1200.00',
+    );
+    expect(within(panel).getByText(/INV-0001/)).toBeInTheDocument();
+    expect(within(panel).getByText('Paid in full')).toBeInTheDocument();
   });
 
   /**
@@ -673,7 +586,7 @@ describe('SalesScreen', () => {
       }),
     );
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     // No red button in the toolbar: Void is behind More.
     expect(screen.queryByRole('button', { name: /^Void/ })).not.toBeInTheDocument();
@@ -707,7 +620,7 @@ describe('SalesScreen', () => {
     stub('GET', '/v1/invoices', () => json(200, { items: [summaryOf(draft)], nextCursor: null }));
     stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
 
-    await openTheInvoice(user);
+    openTheInvoice();
 
     await screen.findByLabelText('Notes / Terms');
     // Saved figures first: nothing is dirty, so no estimate wording.
@@ -731,63 +644,52 @@ describe('SalesScreen', () => {
     });
   });
 
-  /**
-   * S-21: list state lives in the URL, so a shared or reloaded link keeps its tab.
-   */
-  it('opens on the tab the URL names', async () => {
-    stubReferenceData();
-    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
+  describe('which list a URL opens', () => {
+    it.each([
+      ['/sales', 'Invoices list []'],
+      ['/sales?tab=recurring', 'Recurring list [?tab=recurring]'],
+      ['/sales?tab=credits', 'Credit notes list [?tab=credits]'],
+      ['/sales?tab=payments&dates=30', 'Payments list [?tab=payments&dates=30]'],
+      // Links made before the tabs.
+      ['/sales?kind=credit_note', 'Credit notes list [?tab=credits]'],
+      ['/sales?card=unpaid', 'Invoices list [?state=open]'],
+      ['/sales?card=overdue', 'Invoices list [?state=overdue]'],
+      ['/sales?card=paid', 'Invoices list [?state=paid]'],
+      [`/sales?customer=${CUSTOMER_ID}`, `Invoices list [?customer=${CUSTOMER_ID}]`],
+    ])('%s', async (url, shown) => {
+      stubReferenceData();
+      renderScreen(url);
+      expect(await screen.findByText(shown)).toBeInTheDocument();
+    });
 
-    render(
-      <QueryClientProvider client={createQueryClient()}>
-        <MemoryRouter initialEntries={['/sales?kind=credit_note']}>
-          <Routes>
-            <RouterRoute path="/sales/*" element={<SalesScreen />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    it('lands someone who cannot read invoices on what they can', async () => {
+      stubReferenceData(['credit_notes.read']);
+      renderScreen();
+      expect(await screen.findByText('Credit notes list []')).toBeInTheDocument();
+    });
 
-    expect(await screen.findByRole('tab', { name: 'Credit notes' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
-  it('pre-filters the list by customer from /sales?customer=<id> (Contacts "View invoices")', async () => {
-    stubReferenceData();
-    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
-
-    render(
-      <QueryClientProvider client={createQueryClient()}>
-        <MemoryRouter initialEntries={[`/sales?customer=${CUSTOMER_ID}`]}>
-          <Routes>
-            <RouterRoute path="/sales/*" element={<SalesScreen />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    await screen.findByText('No matches for these filters');
-    await waitFor(() => {
-      expect(
-        requestsTo('GET', '/v1/invoices').some(
-          (r) => new URL(r.url).searchParams.get('contactId') === CUSTOMER_ID,
-        ),
-      ).toBe(true);
+    it('lands someone who only takes payments on the payments', async () => {
+      stubReferenceData(['payments_received.read']);
+      renderScreen();
+      expect(await screen.findByText('Payments list []')).toBeInTheDocument();
     });
   });
 
-  it('sends a user with no customers to add one instead of picking the first', async () => {
+  it('goes back from a credit note to the credit notes', async () => {
+    const user = userEvent.setup();
+    const CREDIT_ID = '88888888-8888-4888-8888-888888888888';
     stubReferenceData();
-    stub('GET', '/v1/contacts', () => json(200, { items: [], nextCursor: null }));
-    stub('GET', '/v1/invoices', () => json(200, { items: [], nextCursor: null }));
+    const { dueDate: _dueDate, ...base } = invoice({
+      id: CREDIT_ID,
+      status: 'approved',
+      documentNumber: 'CN-0001',
+    });
+    stub('GET', `/v1/credit-notes/${CREDIT_ID}`, () => json(200, base));
 
-    renderScreen();
+    renderScreen(`/sales/credit-notes/${CREDIT_ID}`);
+    await user.click(await screen.findByRole('button', { name: 'Credit notes' }));
 
-    expect(await screen.findByText('No customers yet')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New customer' })).toBeInTheDocument();
-    expect(requestsTo('POST', '/v1/invoices')).toHaveLength(0);
+    expect(await screen.findByText('Credit notes list [?tab=credits]')).toBeInTheDocument();
   });
 
   /**
@@ -811,7 +713,7 @@ describe('SalesScreen', () => {
       stub('GET', '/v1/invoices', () => json(200, { items: [summaryOf(draft)], nextCursor: null }));
       stub('GET', `/v1/invoices/${INVOICE_ID}`, () => json(200, draft));
 
-      await openTheInvoice(user);
+      openTheInvoice();
 
       const toggle = await screen.findByRole('button', { name: 'Dimensions, line 1' });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');

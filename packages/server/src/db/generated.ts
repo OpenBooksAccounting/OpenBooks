@@ -119,6 +119,7 @@ export interface ArAllocations {
   discount_journal_id: Buffer | null;
   id: Buffer;
   invoice_id: Buffer;
+  issued_with_payment_id: Buffer | null;
   org_id: Buffer;
   payment_id: Buffer | null;
   updated_at: Generated<Date>;
@@ -537,7 +538,7 @@ export interface DunningStages {
   offset_days: number;
   org_id: Buffer;
   policy_id: Buffer;
-  stage_number: number;
+  stage_number: number | null;
   subject: string;
   updated_at: Generated<Date>;
 }

@@ -199,7 +199,7 @@ export function BillsTab(): ReactElement {
       />
 
       <div className="flex flex-wrap items-end gap-3">
-        <Field className="w-64 flex-1">
+        <Field className="min-w-48 flex-1">
           <FieldLabel>Search</FieldLabel>
           <TextInput
             type="search"

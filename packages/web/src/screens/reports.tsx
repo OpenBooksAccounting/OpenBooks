@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { PageHeader, Select } from '../components';
 import { cx } from '../lib/cx';
 import { useIsCompact } from '../lib/use-viewport';
+import { AgingView } from './money-in/aging';
 import { AuditView } from './reports/audit';
 import { BalanceSheetView } from './reports/balance-sheet';
 import { BudgetVsActualView } from './reports/budget-vs-actual';
@@ -208,6 +209,8 @@ export function ReportsScreen(): ReactElement {
       {view === 'cash-flow' && <CashFlowView state={filters} />}
       {view === 'cash-flow-projection' && <CashFlowProjectionView />}
       {view === 'budget-vs-actual' && <BudgetVsActualView state={filters} />}
+      {/* Its own controls: a date, a side of the books and a contact, and no dimensions. */}
+      {view === 'aging' && <AgingView />}
       {view === 'audit' && <AuditView />}
     </div>
   );

@@ -1,16 +1,11 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  InfiniteData,
-  QueryClient,
-  UseInfiniteQueryResult,
-  UseMutationResult,
-  UseQueryResult,
-} from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient, UseMutationResult, UseQueryResult } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
 
 import { ApiError, api, idempotencyHeader, newIdempotencyKey, unwrap } from '../../api';
 import type { IdempotentVariables, components } from '../../api';
 import { invalidateBillsPage } from '../purchases/invalidate';
+import { invalidateInvoicesPage } from '../sales/invalidate';
 
 /**
  * Everything OB-070 calls, and the keys it caches it under.
@@ -55,7 +50,6 @@ const ROOT = 'money-in';
  */
 export const moneyInKeys = {
   payments: [ROOT, 'payments'] as const,
-  paymentList: (filters: PaymentFilters) => [ROOT, 'payments', 'list', filters] as const,
   payment: (paymentId: string) => [ROOT, 'payments', 'detail', paymentId] as const,
   aging: (controls: AgingControls) => [ROOT, 'aging', controls] as const,
   agingScope: [ROOT, 'aging'] as const,
@@ -73,79 +67,10 @@ async function invalidateAfterWrite(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     // A payment made is on the Bills page too, and voiding one changes what its bills owe.
     invalidateBillsPage(queryClient),
+    invalidateInvoicesPage(queryClient),
     queryClient.invalidateQueries({ queryKey: moneyInKeys.agingScope }),
     queryClient.invalidateQueries({ queryKey: moneyInKeys.openDocumentsScope }),
   ]);
-}
-
-/**
- * `null` is "no filter" rather than a value, and it is `null` rather than `undefined`
- * because this object is hashed into a query key: `JSON.stringify` drops an `undefined`
- * member and keeps a `null` one, so two filter sets differing only in which they used
- * would share a cache entry.
- */
-export interface PaymentFilters {
-  readonly direction: PaymentDirection | null;
-  readonly status: PaymentStatus | null;
-  readonly contactId: string | null;
-  /** D-37's credit balance, asked for directly: the payments with something left on them. */
-  readonly unallocatedOnly: boolean;
-  readonly from: string;
-  readonly to: string;
-}
-
-export const NO_PAYMENT_FILTERS: PaymentFilters = {
-  direction: null,
-  status: null,
-  contactId: null,
-  unallocatedOnly: false,
-  from: '',
-  to: '',
-};
-
-function toWireFilters(filters: PaymentFilters): Record<string, string> {
-  const wire: Record<string, string> = {};
-  if (filters.direction !== null) wire['direction'] = filters.direction;
-  if (filters.status !== null) wire['status'] = filters.status;
-  if (filters.contactId !== null) wire['contactId'] = filters.contactId;
-  // The route coerces this one with `z.stringbool()`, so the generated parameter is a
-  // string. Sent only when it is on: `false` is the default and asking for it explicitly
-  // would make two identical enquiries two cache entries.
-  if (filters.unallocatedOnly) wire['unallocatedOnly'] = 'true';
-  if (filters.from !== '') wire['from'] = filters.from;
-  if (filters.to !== '') wire['to'] = filters.to;
-  return wire;
-}
-
-/**
- * The list, keyset-paged over `(created_at, id)` and **not** over `date` (D-21): payments
- * are recorded in whatever order the paperwork surfaces, so a back-dated one would land
- * behind a cursor that had already passed its date and appear on no page at all.
- *
- * `getNextPageParam` returns `nextCursor` verbatim and nothing else. Presence is the only
- * signal that more exists — a full page does not imply another — so deriving it from
- * `items.length` would ask for a page that is not there, and minting a cursor from a row's
- * `createdAt` would page over an encoding this client does not own.
- */
-export function usePaymentList(
-  filters: PaymentFilters,
-): UseInfiniteQueryResult<InfiniteData<PaymentPage, string | null>, Error> {
-  return useInfiniteQuery({
-    queryKey: moneyInKeys.paymentList(filters),
-    initialPageParam: null as string | null,
-    queryFn: async ({ pageParam }) =>
-      unwrap(
-        await api.GET('/v1/payments', {
-          params: {
-            query: {
-              ...toWireFilters(filters),
-              ...(pageParam === null ? {} : { cursor: pageParam }),
-            },
-          },
-        }),
-      ),
-    getNextPageParam: (lastPage) => lastPage.nextCursor,
-  });
 }
 
 /**

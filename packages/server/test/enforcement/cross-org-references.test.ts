@@ -50,6 +50,7 @@ import {
   createCreditNote,
   createInvoice,
   listCreditNotes,
+  listInvoiceRegister,
   listInvoices,
   updateCreditNote,
   updateInvoice,
@@ -72,7 +73,9 @@ import {
   allocateCreditNote,
   allocatePayment,
   allocateVendorCredit,
+  listCustomerPayments,
   listPayments,
+  recordCustomerReceipts,
   recordPayment,
 } from '../../src/modules/payments';
 import { listBudgets, setBudgets } from '../../src/modules/budgets';
@@ -2447,6 +2450,75 @@ const REFERENCES: readonly Reference[] = [
       ),
   },
   {
+    operationId: 'recordCustomerReceipts',
+    field: 'contactId',
+    subject: (o) => o.partyId,
+    reach: (id, s) =>
+      recordCustomerReceipts(
+        {
+          date: DATE,
+          accountId: s.caller.bankId,
+          receipts: [{ contactId: id, amount: '10000', allocations: [] }],
+        },
+        s.caller.ctx,
+      ),
+  },
+  {
+    operationId: 'recordCustomerReceipts',
+    field: 'accountId',
+    subject: (o) => o.bankId,
+    reach: (id, s) =>
+      recordCustomerReceipts(
+        {
+          date: DATE,
+          accountId: id,
+          receipts: [{ contactId: s.caller.partyId, amount: '10000', allocations: [] }],
+        },
+        s.caller.ctx,
+      ),
+  },
+  {
+    operationId: 'recordCustomerReceipts',
+    field: 'invoiceId',
+    subject: (o) => o.invoiceId,
+    reach: (id, s) =>
+      recordCustomerReceipts(
+        {
+          date: DATE,
+          accountId: s.caller.bankId,
+          receipts: [
+            {
+              contactId: s.caller.partyId,
+              amount: '10000',
+              allocations: [{ invoiceId: id, amount: '10000' }],
+            },
+          ],
+        },
+        s.caller.ctx,
+      ),
+  },
+  {
+    operationId: 'recordCustomerReceipts',
+    field: 'creditNoteId',
+    subject: (o) => o.creditNoteId,
+    reach: (id, s) =>
+      recordCustomerReceipts(
+        {
+          date: DATE,
+          accountId: s.caller.bankId,
+          receipts: [
+            {
+              contactId: s.caller.partyId,
+              amount: '0',
+              allocations: [],
+              credits: [{ creditNoteId: id, invoiceId: s.caller.invoiceId, amount: '100' }],
+            },
+          ],
+        },
+        s.caller.ctx,
+      ),
+  },
+  {
     operationId: 'recordPayment',
     field: 'contactId',
     subject: (o) => o.partyId,
@@ -4022,6 +4094,8 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'listBillRegister.contactId': 'a filter over the caller’s own org, asserted separately',
   'listVendorCredits.contactId': 'a filter over the caller’s own org, asserted separately',
   'listPayments.contactId': 'a filter over the caller’s own org, asserted separately',
+  'listInvoiceRegister.contactId': 'a filter over the caller’s own org, asserted separately',
+  'listCustomerPayments.contactId': 'a filter over the caller’s own org, asserted separately',
   // Procure-to-pay (M): the same contact filter, one on each pre-document/expense list.
   'listPurchaseOrders.contactId': 'a filter over the caller’s own org, asserted separately',
   'listEstimates.contactId': 'a filter over the caller’s own org, asserted separately',
@@ -4300,6 +4374,14 @@ describe('B11 — a cross-org id in a body or a query answers as a nonexistent o
         {
           field: 'listVendorCredits.contactId',
           list: (id) => listVendorCredits({ contactId: id }, s.caller.ctx),
+        },
+        {
+          field: 'listInvoiceRegister.contactId',
+          list: (id) => listInvoiceRegister({ contactId: id }, s.caller.ctx),
+        },
+        {
+          field: 'listCustomerPayments.contactId',
+          list: (id) => listCustomerPayments({ contactId: id }, s.caller.ctx),
         },
         {
           field: 'listPayments.contactId',

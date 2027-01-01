@@ -10,8 +10,20 @@ import {
   paymentStatusSchema,
   updatePaymentRequestSchema,
   voidDocumentRequestSchema,
+  customerPaymentPageSchema,
+  customerPaymentSortSchema,
+  customerPaymentStateSchema,
+  recordCustomerReceiptsRequestSchema,
+  recordCustomerReceiptsResponseSchema,
+  sortOrderSchema,
 } from '@openbooks/shared-types';
-import type { AllocationList, Payment, PaymentPage } from '@openbooks/shared-types';
+import type {
+  AllocationList,
+  Payment,
+  PaymentPage,
+  CustomerPaymentPage,
+  CustomerReceipts,
+} from '@openbooks/shared-types';
 import { z } from 'zod';
 
 import { getContext } from '../../context';
@@ -26,6 +38,8 @@ import {
   recordPayment,
   updatePayment,
   voidPayment,
+  listCustomerPayments,
+  recordCustomerReceipts,
 } from '../../modules/payments';
 import type { App } from '../types';
 import {
@@ -131,7 +145,72 @@ const listPaymentsWireQuerySchema = z.strictObject({
   cursor: pageCursorSchema.optional(),
 });
 
+const listCustomerPaymentsWireQuerySchema = z.strictObject({
+  q: z.string().min(1).max(200).optional().meta({
+    description: 'Matches the customer’s name, the reference, or an invoice number.',
+  }),
+  contactId: z.uuid().optional(),
+  state: customerPaymentStateSchema.optional().meta({
+    description: '`to_apply` is every payment with money still to apply to an invoice.',
+  }),
+  from: calendarDateSchema.optional(),
+  to: calendarDateSchema.optional(),
+  sort: customerPaymentSortSchema.optional(),
+  order: sortOrderSchema.optional(),
+  limit: pageLimitQuery('payments'),
+  cursor: pageCursorSchema.optional(),
+});
+
 export function registerPaymentRoutes(app: App): void {
+  app.get(
+    '/v1/customer-payments',
+    {
+      onRequest: requireOrgScope,
+      schema: {
+        operationId: 'listCustomerPayments',
+        summary: 'Payments received, searched, sorted and paged',
+        description:
+          'Every payment received, newest first unless asked otherwise, with the invoices each is ' +
+          'applied to and what is left of it. `total` and `totalAmount` cover every page. The list ' +
+          'a screen sorts; `GET /v1/payments` is the one to read in full.',
+        tags: [PAYMENT_TAG],
+        querystring: listCustomerPaymentsWireQuerySchema,
+        response: { 200: customerPaymentPageSchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (request): Promise<CustomerPaymentPage> =>
+      listCustomerPayments(request.query, getContext()),
+  );
+
+  app.post(
+    '/v1/customer-receipts',
+    {
+      onRequest: ORG_SCOPED_WRITE_HOOKS,
+      schema: {
+        operationId: 'recordCustomerReceipts',
+        summary: 'Record payments received from one or more customers',
+        description:
+          'One payment per customer, each applied to the invoices named, with any credit notes ' +
+          'used alongside it. One transaction: if any part is refused, nothing is recorded. ' +
+          'Voiding a payment recorded here also gives back the credit used with it. `credits` ' +
+          'additionally needs `credit_notes.write`.',
+        tags: [PAYMENT_TAG],
+        headers: idempotencyKeyHeaderSchema,
+        body: recordCustomerReceiptsRequestSchema,
+        response: { 201: recordCustomerReceiptsResponseSchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (request, reply) => {
+      const ctx = getContext();
+      const result = await withIdempotency(
+        { endpoint: 'recordCustomerReceipts', request: request.body, successStatus: 201 },
+        () => recordCustomerReceipts(request.body, ctx),
+      );
+
+      return reply.status(result.status).send(idempotentBody<CustomerReceipts>(result));
+    },
+  );
+
   app.post(
     '/v1/payments',
     {

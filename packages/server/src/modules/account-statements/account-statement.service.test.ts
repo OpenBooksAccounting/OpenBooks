@@ -344,10 +344,55 @@ describe('listCustomerStatements', () => {
       expect(entry.publicUrl).toBeNull();
     }
 
-    const filtered = await listCustomerStatements(first, scene.ctx);
+    const filtered = await listCustomerStatements({ contactId: first }, scene.ctx);
     expect(filtered.statements).toHaveLength(1);
     expect(filtered.statements[0]?.contactId).toBe(first);
     expect(filtered.statements[0]?.closingBalanceMinor).toBe('1000');
+  });
+
+  it('pages newest first without loss or repeat, with a total across pages', async () => {
+    const { scene } = await sceneWithChart();
+    const contactId = await createParty(scene, 'Paged Co');
+    const created: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      created.push((await createCustomerStatement({ contactId, asOf: AS_OF }, scene.ctx)).id);
+    }
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listCustomerStatements(
+        { limit: 2, ...(cursor === undefined ? {} : { cursor }) },
+        scene.ctx,
+      );
+      expect(page.total).toBe(5);
+      expect(page.statements.length).toBeLessThanOrEqual(2);
+      seen.push(...page.statements.map((statement) => statement.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+
+    const all = await listCustomerStatements({}, scene.ctx);
+    expect(seen).toEqual(all.statements.map((statement) => statement.id));
+    expect([...seen].sort()).toEqual([...created].sort());
+    const times = all.statements.map((statement) => statement.createdAt);
+    expect(times).toEqual([...times].sort().reverse());
+  });
+
+  it('searches by customer name, treating wildcards as text, and combines with contactId', async () => {
+    const { scene } = await sceneWithChart();
+    const percent = await createParty(scene, 'Fifty 50% Ltd');
+    const other = await createParty(scene, 'Fifty 500 Ltd');
+    await createCustomerStatement({ contactId: percent, asOf: AS_OF }, scene.ctx);
+    await createCustomerStatement({ contactId: other, asOf: AS_OF }, scene.ctx);
+
+    const literal = await listCustomerStatements({ q: '50%' }, scene.ctx);
+    expect(literal.total).toBe(1);
+    expect(literal.statements[0]?.contactName).toBe('Fifty 50% Ltd');
+    expect((await listCustomerStatements({ q: 'fifty' }, scene.ctx)).total).toBe(2);
+    expect((await listCustomerStatements({ q: 'fifty', contactId: other }, scene.ctx)).total).toBe(
+      1,
+    );
+    expect((await listCustomerStatements({ contactId: newUuid() }, scene.ctx)).total).toBe(0);
   });
 
   it("does not return another org's statements", async () => {

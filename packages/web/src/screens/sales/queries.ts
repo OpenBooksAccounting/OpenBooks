@@ -520,37 +520,6 @@ export function useInvoicesSummary(): InvoicesSummaryResult {
   };
 }
 
-export function useDocumentList(
-  kind: SalesDocumentKind,
-  filters: { readonly contactId?: string; readonly status?: DocumentStatus } = {},
-): {
-  readonly items: readonly SalesDocumentSummary[];
-  readonly isPending: boolean;
-  readonly error: unknown;
-  readonly truncated: boolean;
-  readonly refetch: () => void;
-} {
-  const query = useQuery({
-    queryKey: [...salesKeys.list(kind), filters.contactId ?? null, filters.status ?? null],
-    queryFn: async () =>
-      apiFor(kind).list({
-        limit: PAGE_LIMIT,
-        ...(filters.contactId === undefined ? {} : { contactId: filters.contactId }),
-        ...(filters.status === undefined ? {} : { status: filters.status }),
-      }),
-  });
-
-  return {
-    items: query.data?.items ?? [],
-    isPending: query.isPending,
-    error: query.error,
-    truncated: query.data?.nextCursor != null,
-    refetch: () => {
-      void query.refetch();
-    },
-  };
-}
-
 export function useDocument(
   kind: SalesDocumentKind,
   documentId: string | null,

@@ -17,12 +17,10 @@ import { BankingScreen } from './screens/banking';
 import { BudgetsScreen } from './screens/budgets';
 import { ConnectedAppsScreen } from './screens/connected-apps';
 import { ContactsScreen } from './screens/contacts';
-import { DunningScreen } from './screens/dunning';
 import { EstimatesScreen } from './screens/estimates';
 import { ExpensesScreen } from './screens/expenses';
 import { JournalEntryScreen } from './screens/journal-entry';
 import { JournalsScreen } from './screens/journals';
-import { MoneyInScreen } from './screens/money-in';
 import { OAuthClientsScreen } from './screens/oauth-clients';
 import { OAuthConsentScreen } from './screens/oauth-consent';
 import { ProcessingScreen } from './screens/processing';
@@ -34,13 +32,12 @@ import { HomeScreen } from './screens/home';
 import { FixedAssetsScreen } from './screens/fixed-assets';
 import { InventoryItemDetail } from './screens/inventory/item-detail';
 import { InventoryScreen } from './screens/inventory/inventory';
-import { RecurringInvoicesScreen } from './screens/recurring-invoices';
 import { RecurringJournalsScreen } from './screens/recurring-journals';
 import { ReportsScreen } from './screens/reports';
 import { RolesScreen } from './screens/roles';
 import { SalesScreen } from './screens/sales';
 import { SettingsScreen } from './screens/settings';
-import { CustomerStatementsScreen } from './screens/customer-statements';
+import { CustomersScreen } from './screens/customers';
 import { StatementPackagesScreen } from './screens/statement-packages';
 import { WorkQueueScreen } from './screens/work-items';
 import { AppShell } from './shell/app-shell';
@@ -207,14 +204,23 @@ function SignedInRoutes({ identity }: { readonly identity: CallerIdentity }): Re
         <Route path="/journal-entry" element={<JournalEntryScreen />} />
         <Route path="/journals/*" element={<JournalsScreen />} />
         <Route path="/contacts" element={<ContactsScreen />} />
-        {/* Role-preset entries for the sidebar's Customers and Vendors (D-UX-8). Redirects, not
-            second mounts, so there is one Contacts screen and one URL that names its state. */}
-        <Route path="/customers" element={<Navigate to="/contacts?role=customer" replace />} />
+        {/* A role-preset entry for the sidebar's Vendors (D-UX-8): a redirect, not a second mount,
+            so there is one Contacts screen and one URL that names its state. */}
         <Route path="/vendors" element={<Navigate to="/contacts?role=vendor" replace />} />
         <Route path="/sales/*" element={<SalesScreen />} />
+        <Route path="/customers/*" element={<CustomersScreen />} />
+        {/* Recurring invoices, reminders, payments and statements are now parts of the Invoices
+            and Customers pages. Their old URLs redirect so links already sent keep working. */}
+        <Route
+          path="/recurring-invoices"
+          element={<Navigate to="/sales?tab=recurring" replace />}
+        />
+        <Route path="/dunning" element={<Navigate to="/sales?reminders=open" replace />} />
+        <Route
+          path="/customer-statements"
+          element={<Navigate to="/customers?tab=statements" replace />}
+        />
         <Route path="/estimates/*" element={<EstimatesScreen />} />
-        <Route path="/recurring-invoices" element={<RecurringInvoicesScreen />} />
-        <Route path="/dunning" element={<DunningScreen />} />
         <Route path="/recurring-journals" element={<RecurringJournalsScreen />} />
         <Route path="/fixed-assets" element={<FixedAssetsScreen />} />
         <Route path="/inventory" element={<InventoryScreen />} />
@@ -227,13 +233,12 @@ function SignedInRoutes({ identity }: { readonly identity: CallerIdentity }): Re
         <Route path="/bill-captures" element={<BillCapturesRedirect />} />
         <Route path="/pay-bills" element={<PayBillsRedirect />} />
         <Route path="/disbursements" element={<Navigate to="/purchases?tab=payments" replace />} />
-        <Route path="/money" element={<MoneyInScreen />} />
+        <Route path="/money" element={<MoneyRedirect />} />
         <Route path="/banking/*" element={<BankingScreen />} />
         <Route path="/bank-feeds" element={<BankFeedsScreen />} />
         <Route path="/processing" element={<ProcessingScreen />} />
         <Route path="/reports" element={<ReportsScreen />} />
         <Route path="/statement-packages" element={<StatementPackagesScreen />} />
-        <Route path="/customer-statements" element={<CustomerStatementsScreen />} />
         <Route path="/ten99/*" element={<Ten99CenterScreen />} />
         <Route path="/budgets" element={<BudgetsScreen />} />
         <Route path="/settings" element={<SettingsScreen />} />
@@ -252,6 +257,24 @@ function SignedInRoutes({ identity }: { readonly identity: CallerIdentity }): Re
       </Routes>
     </AppShell>
   );
+}
+
+/**
+ * `/money` held payments both ways and the aging report. Each now lives with what it is about,
+ * so the query says where a link meant to go; a payment named in it still opens.
+ */
+function MoneyRedirect(): ReactElement {
+  const from = new URLSearchParams(useLocation().search);
+  if (from.get('view') === 'aging') return <Navigate to="/reports?report=aging" replace />;
+  if (from.get('direction') === 'made') {
+    return <Navigate to="/purchases?tab=payments&view=made" replace />;
+  }
+  const query = new URLSearchParams({ tab: 'payments' });
+  const payment = from.get('payment');
+  const contact = from.get('contact');
+  if (payment !== null) query.set('payment', payment);
+  if (contact !== null) query.set('customer', contact);
+  return <Navigate to={`/sales?${query.toString()}`} replace />;
 }
 
 /** Keeps the capture queue's status filter across the move to its tab. */

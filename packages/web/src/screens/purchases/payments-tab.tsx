@@ -1,8 +1,10 @@
 import type { ReactElement } from 'react';
+import { useState } from 'react';
 
 import { useCan } from '../../auth/use-can';
 import { Button } from '../../components';
 import { useUrlFilters } from '../../lib/use-url-filters';
+import { RecordPaymentDialog } from '../money-in/record-payment-dialog';
 import { usePendingPayments } from '../pay-bills/queries';
 import { BillsPageHeader } from './page-header';
 import { PaymentsMade } from './payments-made';
@@ -21,6 +23,7 @@ export function PaymentsTab(): ReactElement {
   const seesMade = can('payments_made.read');
   const [filters, setFilters] = useUrlFilters(PAYMENT_FILTER_DEFAULTS);
   const waiting = usePendingPayments('open', seesWaiting);
+  const [recording, setRecording] = useState(false);
 
   const view: View = !seesWaiting
     ? 'made'
@@ -36,7 +39,22 @@ export function PaymentsTab(): ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <BillsPageHeader tab="payments" />
+      <BillsPageHeader
+        tab="payments"
+        {...(view === 'made' && can('payments_made.write')
+          ? {
+              actions: (
+                <Button
+                  onClick={() => {
+                    setRecording(true);
+                  }}
+                >
+                  Record a payment
+                </Button>
+              ),
+            }
+          : {})}
+      />
 
       {seesWaiting && seesMade && (
         <div role="group" aria-label="Payment view" className="flex flex-wrap gap-1">
@@ -58,6 +76,14 @@ export function PaymentsTab(): ReactElement {
       )}
 
       {view === 'waiting' ? <WaitingPayments /> : <PaymentsMade />}
+
+      {/* Money that went out with no bill behind it, like a deposit: nothing to queue. */}
+      <RecordPaymentDialog
+        open={recording}
+        onOpenChange={setRecording}
+        initial={{ direction: 'made' }}
+        onRecorded={() => undefined}
+      />
     </div>
   );
 }

@@ -874,6 +874,14 @@ export async function up(db: MigrationDb): Promise<void> {
   // below. `bank_line_clearing_entries.entry_type = 'discount'` (`0006_banking`) is
   // what writes a row here, through `applyAllocations`'s new `'discount'`
   // `AllocationSource` kind (`modules/payments/allocate.ts`).
+  //
+  // ## issued_with_payment_id — what was settled together
+  //
+  // A customer's payment and the credit note they used with it are recorded as one act
+  // (D-UX-17), and only the cash names the payment as its source. This column is how the
+  // credit says which payment it came with, so voiding that payment can give it back. It is
+  // not a source — `chk_ar_allocations_one_source` is unchanged — and it is null on anything
+  // applied on its own. `ap_allocations` has the same column for bills.
   // ---------------------------------------------------------------------------
   await sql`
     CREATE TABLE ar_allocations (
@@ -883,6 +891,7 @@ export async function up(db: MigrationDb): Promise<void> {
       payment_id         BINARY(16)  NULL,
       credit_note_id     BINARY(16)  NULL,
       discount_journal_id BINARY(16) NULL,
+      issued_with_payment_id BINARY(16) NULL,
       amount_minor       BIGINT      NOT NULL,
       allocated_on       DATE        NOT NULL,
       created_by_user_id BINARY(16)  NOT NULL,
@@ -895,6 +904,7 @@ export async function up(db: MigrationDb): Promise<void> {
       KEY idx_ar_allocations_org_payment (org_id, payment_id),
       KEY idx_ar_allocations_org_credit_note (org_id, credit_note_id),
       KEY idx_ar_allocations_org_discount_journal (org_id, discount_journal_id),
+      KEY idx_ar_allocations_org_issued_with (org_id, issued_with_payment_id),
       KEY idx_ar_allocations_org_date (org_id, allocated_on, id),
       CONSTRAINT fk_ar_allocations_org FOREIGN KEY (org_id) REFERENCES orgs (id) ON DELETE CASCADE,
       CONSTRAINT fk_ar_allocations_invoice
@@ -907,6 +917,9 @@ export async function up(db: MigrationDb): Promise<void> {
       CONSTRAINT fk_ar_allocations_discount_journal
         FOREIGN KEY (org_id, discount_journal_id) REFERENCES journals (org_id, id)
         ON DELETE RESTRICT,
+      CONSTRAINT fk_ar_allocations_issued_with_payment
+        FOREIGN KEY (org_id, issued_with_payment_id) REFERENCES payments (org_id, id)
+        ON DELETE RESTRICT,
       CONSTRAINT fk_ar_allocations_author
         FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON DELETE RESTRICT,
       CONSTRAINT chk_ar_allocations_amount CHECK (amount_minor > 0),
@@ -914,6 +927,9 @@ export async function up(db: MigrationDb): Promise<void> {
         (payment_id IS NOT NULL AND credit_note_id IS NULL AND discount_journal_id IS NULL) OR
         (payment_id IS NULL AND credit_note_id IS NOT NULL AND discount_journal_id IS NULL) OR
         (payment_id IS NULL AND credit_note_id IS NULL AND discount_journal_id IS NOT NULL)
+      ),
+      CONSTRAINT chk_ar_allocations_issued_with CHECK (
+        issued_with_payment_id IS NULL OR payment_id IS NULL
       ),
       CONSTRAINT chk_ar_allocations_not_self CHECK (
         credit_note_id IS NULL OR credit_note_id <> invoice_id
@@ -927,8 +943,8 @@ export async function up(db: MigrationDb): Promise<void> {
   // posts no journal, why it is deletable, what the schema cannot enforce, and why
   // `discount_journal_id` exists (D-106).
   //
-  // `issued_with_payment_id` has no AR twin. Pay Bills issues a payment, its
-  // settlement discounts and its vendor-credit applications as one act (D-65,
+  // `issued_with_payment_id` does here what it does on `ar_allocations`. Pay Bills issues a
+  // payment, its settlement discounts and its vendor-credit applications as one act (D-65,
   // D-112), and only the cash names the payment as its source. This column is how
   // the other two say which payment they were issued with, so voiding that payment
   // can unwind them. It is not a source — `chk_ap_allocations_one_source` is

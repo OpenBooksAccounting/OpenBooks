@@ -27,7 +27,7 @@ import { DateField } from './controls';
 import type { Allocation, Payment } from './queries';
 import {
   useAllocatePayment,
-  useContactOptions,
+  useContactNames,
   useDeleteAllocation,
   useIntentKey,
   useMoneyAccountOptions,
@@ -66,12 +66,15 @@ export interface PaymentDetailProps {
   readonly onClose: () => void;
   /** For a list's own "Void" action, which would otherwise be two clicks into the panel. */
   readonly startVoiding?: boolean;
+  /** The same for a list's "Apply". */
+  readonly startApplying?: boolean;
 }
 
 export function PaymentDetail({
   paymentId,
   onClose,
   startVoiding = false,
+  startApplying = false,
 }: PaymentDetailProps): ReactElement {
   const payment = usePayment(paymentId);
 
@@ -83,7 +86,11 @@ export function PaymentDetail({
       }}
     >
       {payment.isSuccess ? (
-        <PaymentPanel payment={payment.data} startVoiding={startVoiding} />
+        <PaymentPanel
+          payment={payment.data}
+          startVoiding={startVoiding}
+          startApplying={startApplying}
+        />
       ) : (
         <DialogContent title="Payment">
           {payment.isPending && (
@@ -108,17 +115,18 @@ export function PaymentDetail({
 function PaymentPanel({
   payment,
   startVoiding,
+  startApplying,
 }: {
   readonly payment: Payment;
   readonly startVoiding: boolean;
+  readonly startApplying: boolean;
 }): ReactElement {
-  const contacts = useContactOptions();
+  const contactNames = useContactNames();
   const accounts = useMoneyAccountOptions();
-  const [applying, setApplying] = useState(false);
+  const [applying, setApplying] = useState(startApplying && payment.status !== 'void');
   const [voiding, setVoiding] = useState(startVoiding && payment.status !== 'void');
 
-  const contactName =
-    contacts.find((contact) => contact.id === payment.contactId)?.displayName ?? 'This contact';
+  const contactName = contactNames.get(payment.contactId) ?? 'This contact';
   const account = accounts.find((candidate) => candidate.id === payment.accountId);
   const voided = payment.status === 'void';
   const credit = payment.settlement.outstanding;
@@ -545,7 +553,7 @@ function VoidPaymentForm({
   const issuedWith =
     payment.direction === 'made'
       ? ' Any discount or vendor credit issued with it is undone too.'
-      : '';
+      : ' Any credit note used with it can be used again.';
 
   function submit(): void {
     const body = { date, memo: memo.trim() === '' ? null : memo.trim() };

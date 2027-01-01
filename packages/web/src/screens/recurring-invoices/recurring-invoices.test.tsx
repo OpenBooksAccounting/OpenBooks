@@ -20,7 +20,7 @@ import { installApiStub, renderWithQueryClient } from './test-support';
  *    …/deactivate`** — there is no dedicated pause/resume endpoint, so the toggle on the
  *    list must not reach for the one-way retirement route by mistake.
  */
-const { RecurringInvoicesScreen } = await import('../recurring-invoices');
+const { RecurringTab } = await import('../sales/recurring-tab');
 // Loaded after `./test-support` for the same reason as the screen: `components` reaches the
 // API client, which captures `fetch` once, at evaluation.
 const { Toaster, ToastProvider } = await import('../../components');
@@ -28,7 +28,7 @@ const { Toaster, ToastProvider } = await import('../../components');
 function ScreenWithToasts(): ReactElement {
   return (
     <ToastProvider>
-      <RecurringInvoicesScreen />
+      <RecurringTab />
       <Toaster />
     </ToastProvider>
   );
@@ -102,6 +102,7 @@ function template(overrides: Record<string, unknown> = {}): Record<string, unkno
         taxRateId: TAX_RATE_ID,
       },
     ],
+    total: '108250',
     ...overrides,
   };
 }
@@ -109,6 +110,19 @@ function template(overrides: Record<string, unknown> = {}): Record<string, unkno
 /** The reference-data routes every render needs, regardless of what the test is about. */
 function referenceRoutes(): StubRoute[] {
   return [
+    {
+      method: 'GET',
+      path: '/v1/auth/me',
+      reply: () => ({
+        status: 200,
+        body: {
+          user: { id: 'u', email: 'pat@example.test', displayName: 'Pat' },
+          activeOrgId: 'o',
+          permissions: ['invoices.read', 'invoices.write'],
+          memberships: [],
+        },
+      }),
+    },
     {
       method: 'GET',
       path: '/v1/contacts',
@@ -135,7 +149,7 @@ function listRoute(templates: readonly Record<string, unknown>[]): StubRoute {
   };
 }
 
-describe('RecurringInvoicesScreen', () => {
+describe('RecurringTab', () => {
   it('reads cadence, customer and active state off the template rather than deriving them', async () => {
     const stub = installApiStub([
       ...referenceRoutes(),
@@ -149,7 +163,9 @@ describe('RecurringInvoicesScreen', () => {
     // it — "Every 2 months", never a bare "Monthly" that drops the multiplier.
     expect(screen.getByText('Every 2 months')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('$1,082.50')).toBeInTheDocument();
     expect(screen.getByText('Aug 1, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Draft for review')).toBeInTheDocument();
 
     // The income-account and sales-tax filters are not cosmetic (`queries.ts`' reason): a
     // line's account credits the invoice each cycle raises, and every cycle materialises
@@ -167,6 +183,17 @@ describe('RecurringInvoicesScreen', () => {
     expect(await screen.findByText('Monthly retainer')).toBeInTheDocument();
     expect(screen.getByText('Paused')).toBeInTheDocument();
     expect(screen.queryByText('Aug 1, 2026')).not.toBeInTheDocument();
+  });
+
+  it('calls a template that ran past its end date Ended, with nothing to resume', async () => {
+    installApiStub([
+      ...referenceRoutes(),
+      listRoute([template({ isActive: false, endDate: '2026-07-31' })]),
+    ]);
+    renderWithQueryClient(<ScreenWithToasts />);
+
+    expect(await screen.findByText('Ended')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resume Monthly retainer' })).toBeNull();
   });
 
   it('creates a template with one idempotency key and the exact body the contract describes', async () => {
@@ -332,7 +359,7 @@ describe('RecurringInvoicesScreen', () => {
     installApiStub([...referenceRoutes(), listRoute([])]);
     renderWithQueryClient(<ScreenWithToasts />);
 
-    expect(await screen.findByText('No active recurring invoices')).toBeVisible();
+    expect(await screen.findByText('No recurring invoices yet')).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'New recurring invoice' })).toHaveLength(2);
   });
 });

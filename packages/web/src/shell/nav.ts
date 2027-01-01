@@ -59,36 +59,23 @@ const NAV_GROUPS: readonly NavGroupSpec[] = [
   {
     label: 'Sales',
     children: [
-      { to: '/sales', label: 'Invoices', permission: 'invoices.read' },
+      // One item for invoices, recurring invoices, credit notes, reminders and payments
+      // received: they are parts of one page (D-UX-17), so anyone who can read any of them
+      // needs the way in.
+      {
+        to: '/sales',
+        label: 'Invoices',
+        anyOf: ['invoices.read', 'credit_notes.read', 'payments_received.read'],
+      },
       { to: '/estimates', label: 'Estimates', permission: 'estimates.read' },
-      // Both recurring templates and dunning policies read on `invoices.read`; their writes
-      // want `invoices.write`/`invoices.send`, but naming those would hide the link from a
-      // caller who can legitimately view the schedule or the ladder — the D-25 reasoning the
-      // whole file rests on: drop links that always fail, not links whose every action
-      // succeeds. The service enforces the write codes and the screen surfaces the refusal.
-      { to: '/recurring-invoices', label: 'Recurring invoices', permission: 'invoices.read' },
-      { to: '/dunning', label: 'Payment reminders', permission: 'invoices.read' },
-      // `/customers` redirects to the Contacts screen with the role preset, so the item also
-      // claims that destination — otherwise the sidebar would lose its place after the redirect.
+      // Statements are a tab here. A caller who can't see invoices is sent on to the plain
+      // customer list at `/contacts?role=customer`, so this item claims that place too.
       {
         to: '/customers',
         label: 'Customers',
         permission: 'contacts.read',
         matches: ['/contacts?role=customer'],
       },
-      /**
-       * `reports.read` (OB-220): a customer statement is the AR aging report scoped to one
-       * customer, rendered branded and optionally emailed — it needs no permission that
-       * report does not (`account-statement.service.ts`'s own module header).
-       */
-      { to: '/customer-statements', label: 'Customer statements', permission: 'reports.read' },
-      /**
-       * `payments_received.read`: the screen opens on the payments list, and an *unfiltered*
-       * list spans both subledgers, so the service also asks for `payments_made.read`. Naming
-       * the stricter pair here would hide the link from an AR clerk who can use most of the
-       * screen; the service refuses the unfiltered list and the screen surfaces that (D-25).
-       */
-      { to: '/money', label: 'Payments received', permission: 'payments_received.read' },
     ],
   },
   {

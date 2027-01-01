@@ -215,7 +215,7 @@ export function ReceivablesByAgeChart(): ReactElement {
         )
       }
       empty={rows.some((row) => row.amount !== '0') ? null : 'Nobody owes you anything right now.'}
-      to="/money?view=aging"
+      to="/reports?report=aging"
       linkLabel="Open aging"
     >
       <BarList label="Amount owed to you by age" rows={rows} />

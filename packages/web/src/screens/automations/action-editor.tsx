@@ -14,8 +14,8 @@ import type { ActionDraft } from './automation-state';
 
 /**
  * The repeatable action list — one row per step, in the order the engine runs them
- * (`AutomationActions`' own words: "Actions run in list order"). `dunning/stage-editor.tsx`'s
- * shape: no numbering field on a row, because the array's own position is the ordering, and
+ * (`AutomationActions`' own words: "Actions run in list order"). So
+ * no numbering field on a row, because the array's own position is the ordering, and
  * "move up" / "move down" instead of a typed number rules out the duplicate-or-gap a number
  * field could produce.
  *
@@ -65,7 +65,7 @@ export function ActionEditor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Not `FieldLabel`: that component demands a `Field` ancestor to mint the id it
             labels, and this heading names the list of action rows below it, not a single
-            control — `dunning/stage-editor.tsx`'s same reasoning. */}
+            control. */}
         <h3 className="text-sm font-medium text-text">Actions</h3>
         <div className="flex items-center gap-2">
           <Button
@@ -128,8 +128,7 @@ export function ActionEditor({
                 >
                   ↓
                 </Button>
-                {/* `ghost`, not `danger` — `dunning/stage-editor.tsx`'s "Remove stage" is
-                    the same case: this row has never been saved, so removing it from an
+                {/* `ghost`, not `danger`: this row has never been saved, so removing it from an
                     automation still being drafted destroys nothing the way deleting a
                     persisted one does (`button.tsx`'s reason `danger` is reserved). */}
                 <Button
@@ -198,8 +197,7 @@ export function ActionEditor({
 }
 
 /** `src/components` has no textarea (D-24 — a component arrives with the screen that needs
- * it), so this is the same small wrapper `dunning/stage-editor.tsx`'s `StageBodyTextArea`
- * writes: wired through `useFieldControl` rather than a bare `<textarea>`, so a `Field`
+ * it), so this is a small wrapper: wired through `useFieldControl` rather than a bare `<textarea>`, so a `Field`
  * above it behaves exactly as it does around `TextInput`. */
 function AgentTaskPromptTextArea({
   value,

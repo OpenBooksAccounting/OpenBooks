@@ -131,3 +131,5 @@ export {
 } from './credit-notes.service';
 
 export { invoicesSummary } from './summary.service';
+
+export { listInvoiceRegister } from './register.service';

@@ -15232,6 +15232,476 @@
         ],
         "type": "object"
       },
+      "CustomerAccount": {
+        "additionalProperties": false,
+        "description": "One customer and where they stand.",
+        "properties": {
+          "creditAvailable": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "Unapplied payments and credit notes, which can be used on an invoice (D-37)."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The contact id.",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "lastPaymentDate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "overdue": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "The part of `owed` past its due date."
+          },
+          "owed": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "phone",
+          "isActive",
+          "owed",
+          "overdue",
+          "creditAvailable",
+          "lastPaymentDate"
+        ],
+        "type": "object"
+      },
+      "CustomerAccountInput": {
+        "additionalProperties": false,
+        "description": "One customer and where they stand.",
+        "properties": {
+          "creditAvailable": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "Unapplied payments and credit notes, which can be used on an invoice (D-37)."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The contact id.",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "lastPaymentDate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDateInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "overdue": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "The part of `owed` past its due date."
+          },
+          "owed": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "phone",
+          "isActive",
+          "owed",
+          "overdue",
+          "creditAvailable",
+          "lastPaymentDate"
+        ],
+        "type": "object"
+      },
+      "CustomerAccountPage": {
+        "additionalProperties": false,
+        "description": "One page of customers, in the order asked for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerAccount"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CustomerAccountPageInput": {
+        "additionalProperties": false,
+        "description": "One page of customers, in the order asked for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerAccountInput"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CustomerPayment": {
+        "additionalProperties": false,
+        "description": "One payment received, as the Invoices page lists it.",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "date": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "invoices": {
+            "description": "The invoices it is applied to, each once. Empty once void: voiding removes them.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "documentNumber": {
+                  "description": "The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion.",
+                  "type": "string"
+                },
+                "invoiceId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "invoiceId",
+                "documentNumber"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "applied",
+              "to_apply",
+              "void"
+            ],
+            "type": "string"
+          },
+          "unapplied": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "What is left to apply, and so is credit for the customer. Zero once void."
+          }
+        },
+        "required": [
+          "id",
+          "contactId",
+          "customerName",
+          "date",
+          "reference",
+          "amount",
+          "unapplied",
+          "state",
+          "invoices"
+        ],
+        "type": "object"
+      },
+      "CustomerPaymentInput": {
+        "additionalProperties": false,
+        "description": "One payment received, as the Invoices page lists it.",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "date": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "invoices": {
+            "description": "The invoices it is applied to, each once. Empty once void: voiding removes them.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "documentNumber": {
+                  "description": "The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion.",
+                  "type": "string"
+                },
+                "invoiceId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "invoiceId",
+                "documentNumber"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "applied",
+              "to_apply",
+              "void"
+            ],
+            "type": "string"
+          },
+          "unapplied": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "What is left to apply, and so is credit for the customer. Zero once void."
+          }
+        },
+        "required": [
+          "id",
+          "contactId",
+          "customerName",
+          "date",
+          "reference",
+          "amount",
+          "unapplied",
+          "state",
+          "invoices"
+        ],
+        "type": "object"
+      },
+      "CustomerPaymentPage": {
+        "additionalProperties": false,
+        "description": "One page of payments received, in the order asked for.",
+        "properties": {
+          "hasVoided": {
+            "description": "Whether any matching payment is void, and so missing from `totalAmount`.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerPayment"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many payments match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalAmount": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total",
+          "totalAmount",
+          "hasVoided"
+        ],
+        "type": "object"
+      },
+      "CustomerPaymentPageInput": {
+        "additionalProperties": false,
+        "description": "One page of payments received, in the order asked for.",
+        "properties": {
+          "hasVoided": {
+            "description": "Whether any matching payment is void, and so missing from `totalAmount`.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerPaymentInput"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many payments match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalAmount": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total",
+          "totalAmount",
+          "hasVoided"
+        ],
+        "type": "object"
+      },
+      "CustomerReceipts": {
+        "additionalProperties": false,
+        "description": "The payments recorded by one request.",
+        "properties": {
+          "payments": {
+            "description": "The payments recorded, in request order. A receipt settled by credits alone has none.",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "payments"
+        ],
+        "type": "object"
+      },
+      "CustomerReceiptsInput": {
+        "additionalProperties": false,
+        "description": "The payments recorded by one request.",
+        "properties": {
+          "payments": {
+            "description": "The payments recorded, in request order. A receipt settled by credits alone has none.",
+            "items": {
+              "$ref": "#/components/schemas/PaymentInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "payments"
+        ],
+        "type": "object"
+      },
       "CustomerStatement": {
         "additionalProperties": false,
         "description": "A rendered customer statement and its artifact.",
@@ -15416,33 +15886,163 @@
       },
       "CustomerStatementList": {
         "additionalProperties": false,
-        "description": "The org’s rendered customer statements, newest first.",
+        "description": "One page of the org’s rendered customer statements, newest first.",
         "properties": {
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "statements": {
             "items": {
               "$ref": "#/components/schemas/CustomerStatement"
             },
             "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
-          "statements"
+          "statements",
+          "nextCursor",
+          "total"
         ],
         "type": "object"
       },
       "CustomerStatementListInput": {
         "additionalProperties": false,
-        "description": "The org’s rendered customer statements, newest first.",
+        "description": "One page of the org’s rendered customer statements, newest first.",
         "properties": {
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "statements": {
             "items": {
               "$ref": "#/components/schemas/CustomerStatementInput"
             },
             "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
-          "statements"
+          "statements",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CustomersSummary": {
+        "additionalProperties": false,
+        "description": "What customers owe on open invoices, by how late it is.",
+        "properties": {
+          "asOf": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "buckets": {
+            "description": "Every bucket, in order, including the empty ones.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "$ref": "#/components/schemas/MinorUnits"
+                },
+                "bucket": {
+                  "description": "How far past its due date a document is, as at the report’s `asOf`. `current` is not yet due, including due exactly today.",
+                  "enum": [
+                    "current",
+                    "days1To30",
+                    "days31To60",
+                    "days61To90",
+                    "days90Plus"
+                  ],
+                  "type": "string"
+                },
+                "customers": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bucket",
+                "amount",
+                "customers"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "buckets"
+        ],
+        "type": "object"
+      },
+      "CustomersSummaryInput": {
+        "additionalProperties": false,
+        "description": "What customers owe on open invoices, by how late it is.",
+        "properties": {
+          "asOf": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "buckets": {
+            "description": "Every bucket, in order, including the empty ones.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "$ref": "#/components/schemas/MinorUnitsInput"
+                },
+                "bucket": {
+                  "description": "How far past its due date a document is, as at the report’s `asOf`. `current` is not yet due, including due exactly today.",
+                  "enum": [
+                    "current",
+                    "days1To30",
+                    "days31To60",
+                    "days61To90",
+                    "days90Plus"
+                  ],
+                  "type": "string"
+                },
+                "customers": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bucket",
+                "amount",
+                "customers"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "buckets"
         ],
         "type": "object"
       },
@@ -21016,6 +21616,278 @@
         "required": [
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      },
+      "InvoiceRegisterPage": {
+        "additionalProperties": false,
+        "description": "One page of the invoice register, in the order asked for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InvoiceRegisterRow"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many invoices match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "InvoiceRegisterPageInput": {
+        "additionalProperties": false,
+        "description": "One page of the invoice register, in the order asked for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InvoiceRegisterRowInput"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageCursorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "How many invoices match the filters, across every page.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "type": "object"
+      },
+      "InvoiceRegisterRow": {
+        "additionalProperties": false,
+        "description": "One invoice as the Invoices page lists it.",
+        "properties": {
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "customerEmail": {
+            "description": "Where a reminder goes. Null means one cannot be sent until there is one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "documentNumber": {
+            "anyOf": [
+              {
+                "description": "The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dueDate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gross": {
+            "$ref": "#/components/schemas/MinorUnits"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "issueDate": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "lastRemindedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last email that chased this invoice: a scheduled reminder, or the invoice sent again after it fell due. The first send, before the due date, is not a reminder."
+          },
+          "outstanding": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "Total minus allocations. Zero on a draft or a void invoice (D-34)."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "unpaid",
+              "part_paid",
+              "overdue",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "documentNumber",
+          "reference",
+          "contactId",
+          "customerName",
+          "customerEmail",
+          "issueDate",
+          "dueDate",
+          "state",
+          "gross",
+          "outstanding",
+          "lastRemindedAt"
+        ],
+        "type": "object"
+      },
+      "InvoiceRegisterRowInput": {
+        "additionalProperties": false,
+        "description": "One invoice as the Invoices page lists it.",
+        "properties": {
+          "contactId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "customerEmail": {
+            "description": "Where a reminder goes. Null means one cannot be sent until there is one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "documentNumber": {
+            "anyOf": [
+              {
+                "description": "The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dueDate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDateInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gross": {
+            "$ref": "#/components/schemas/MinorUnitsInput"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "issueDate": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "lastRemindedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last email that chased this invoice: a scheduled reminder, or the invoice sent again after it fell due. The first send, before the due date, is not a reminder."
+          },
+          "outstanding": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "Total minus allocations. Zero on a draft or a void invoice (D-34)."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "unpaid",
+              "part_paid",
+              "overdue",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "documentNumber",
+          "reference",
+          "contactId",
+          "customerName",
+          "customerEmail",
+          "issueDate",
+          "dueDate",
+          "state",
+          "gross",
+          "outstanding",
+          "lastRemindedAt"
         ],
         "type": "object"
       },
@@ -28859,6 +29731,248 @@
         ],
         "type": "object"
       },
+      "RecordCustomerReceiptsRequest": {
+        "additionalProperties": false,
+        "description": "Payments received from one or more customers on one date, into one account. Recorded together: if any is refused, none is.",
+        "properties": {
+          "accountId": {
+            "description": "The bank or cash account the money went into.",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "date": {
+            "$ref": "#/components/schemas/CalendarDate"
+          },
+          "receipts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "allocations": {
+                  "description": "What the money settles. Anything left over is credit (D-37).",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "$ref": "#/components/schemas/MinorUnits"
+                      },
+                      "invoiceId": {
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "invoiceId",
+                      "amount"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "amount": {
+                  "$ref": "#/components/schemas/MinorUnits",
+                  "description": "The money received. Zero only when `credits` is not empty."
+                },
+                "contactId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "credits": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "$ref": "#/components/schemas/MinorUnits"
+                      },
+                      "creditNoteId": {
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                        "type": "string"
+                      },
+                      "invoiceId": {
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "creditNoteId",
+                      "invoiceId",
+                      "amount"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "memo": {
+                  "anyOf": [
+                    {
+                      "description": "Free text carried on the document and onto its journal. Send `null` to clear it.",
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reference": {
+                  "anyOf": [
+                    {
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "contactId",
+                "amount",
+                "allocations"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "accountId",
+          "receipts"
+        ],
+        "type": "object"
+      },
+      "RecordCustomerReceiptsRequestInput": {
+        "additionalProperties": false,
+        "description": "Payments received from one or more customers on one date, into one account. Recorded together: if any is refused, none is.",
+        "properties": {
+          "accountId": {
+            "description": "The bank or cash account the money went into.",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "date": {
+            "$ref": "#/components/schemas/CalendarDateInput"
+          },
+          "receipts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "allocations": {
+                  "description": "What the money settles. Anything left over is credit (D-37).",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "$ref": "#/components/schemas/MinorUnitsInput"
+                      },
+                      "invoiceId": {
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "invoiceId",
+                      "amount"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "amount": {
+                  "$ref": "#/components/schemas/MinorUnitsInput",
+                  "description": "The money received. Zero only when `credits` is not empty."
+                },
+                "contactId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "credits": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "$ref": "#/components/schemas/MinorUnitsInput"
+                      },
+                      "creditNoteId": {
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                        "type": "string"
+                      },
+                      "invoiceId": {
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "creditNoteId",
+                      "invoiceId",
+                      "amount"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "memo": {
+                  "anyOf": [
+                    {
+                      "description": "Free text carried on the document and onto its journal. Send `null` to clear it.",
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reference": {
+                  "anyOf": [
+                    {
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "contactId",
+                "amount",
+                "allocations"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "accountId",
+          "receipts"
+        ],
+        "type": "object"
+      },
       "RecurringInvoiceLine": {
         "additionalProperties": false,
         "description": "One line of a recurring template: the inputs `createInvoice` reprices each cycle, and none of what it computes — a template is not a posted document (D-35).",
@@ -29057,6 +30171,10 @@
               "inclusive"
             ],
             "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/MinorUnits",
+            "description": "What the next invoice will come to, tax included, priced as the cycle will price it. Computed on read: changing a tax rate changes it."
           }
         },
         "required": [
@@ -29073,7 +30191,8 @@
           "lastRunDate",
           "endDate",
           "isActive",
-          "lines"
+          "lines",
+          "total"
         ],
         "type": "object"
       },
@@ -29173,6 +30292,10 @@
               "inclusive"
             ],
             "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/MinorUnitsInput",
+            "description": "What the next invoice will come to, tax included, priced as the cycle will price it. Computed on read: changing a tax rate changes it."
           }
         },
         "required": [
@@ -29189,7 +30312,8 @@
           "lastRunDate",
           "endDate",
           "isActive",
-          "lines"
+          "lines",
+          "total"
         ],
         "type": "object"
       },
@@ -43504,11 +44628,22 @@
         ]
       }
     },
-    "/v1/customer-statements": {
+    "/v1/customer-payments": {
       "get": {
-        "description": "Every customer statement this org has rendered, newest first, optionally narrowed to one contact — each with a freshly signed download URL and a closing balance recomputed as at its own `asOf` (D-40’s reproducibility makes that the same figure the statement was rendered with).",
-        "operationId": "listCustomerStatements",
+        "description": "Every payment received, newest first unless asked otherwise, with the invoices each is applied to and what is left of it. `total` and `totalAmount` cover every page. The list a screen sorts; `GET /v1/payments` is the one to read in full.",
+        "operationId": "listCustomerPayments",
         "parameters": [
+          {
+            "description": "Matches the customer’s name, the reference, or an invoice number.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "contactId",
@@ -43517,6 +44652,211 @@
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
               "type": "string"
+            }
+          },
+          {
+            "description": "`to_apply` is every payment with money still to apply to an invoice.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "applied",
+                "to_apply",
+                "void"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "date",
+                "customer",
+                "state",
+                "amount"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many payments to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PageCursorInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerPaymentPage"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Payments received, searched, sorted and paged",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/customer-receipts": {
+      "post": {
+        "description": "One payment per customer, each applied to the invoices named, with any credit notes used alongside it. One transaction: if any part is refused, nothing is recorded. Voiding a payment recorded here also gives back the credit used with it. `credits` additionally needs `credit_notes.write`.",
+        "operationId": "recordCustomerReceipts",
+        "parameters": [
+          {
+            "description": "Required on every write (spec §12). Send one unique value per logical request and reuse it verbatim when retrying: the same key with the same request replays the original outcome, and the same key with a different request is refused with `idempotency_key_conflict`.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordCustomerReceiptsRequestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerReceipts"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Record payments received from one or more customers",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/customer-statements": {
+      "get": {
+        "description": "Customer statements this org has rendered, newest first, a page at a time, optionally narrowed to one contact — each with a freshly signed download URL and a closing balance recomputed as at its own `asOf` (D-40’s reproducibility makes that the same figure the statement was rendered with).",
+        "operationId": "listCustomerStatements",
+        "parameters": [
+          {
+            "description": "Matches the customer’s name.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contactId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many statements to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PageCursorInput"
             }
           }
         ],
@@ -43597,6 +44937,231 @@
         "summary": "Render a customer statement of account to PDF",
         "tags": [
           "customer-statements"
+        ]
+      }
+    },
+    "/v1/customers": {
+      "get": {
+        "description": "The Customers page’s list. A client that must see every contact exactly once reads `GET /v1/contacts`.",
+        "operationId": "listCustomers",
+        "parameters": [
+          {
+            "description": "Matches the name, email or phone number.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Defaults to `active`. `owes` is anyone with an open invoice, active or not.",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "owes",
+                "inactive",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only customers with an open invoice in this bucket.",
+            "in": "query",
+            "name": "age",
+            "required": false,
+            "schema": {
+              "enum": [
+                "current",
+                "days1To30",
+                "days31To60",
+                "days61To90",
+                "days90Plus"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "description": "Defaults to `overdue`.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "name",
+                "owed",
+                "overdue",
+                "lastPayment"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many customers to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PageCursorInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerAccountPage"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Customers and what they owe, searched, sorted and paged",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/v1/customers/summary": {
+      "get": {
+        "description": "Open invoices by age, with how many customers are in each. Live figures that total to the invoice list; the aging report is the reproducible one, and nets off credit.",
+        "operationId": "customersSummary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomersSummary"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "What customers owe, by how late it is",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/v1/customers/{contactId}": {
+      "get": {
+        "description": "The same figures as the list, for one contact.",
+        "operationId": "getCustomer",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "path",
+            "name": "contactId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerAccount"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "One customer and where they stand",
+        "tags": [
+          "customers"
         ]
       }
     },
@@ -44523,7 +46088,7 @@
         ]
       },
       "post": {
-        "description": "Creates a policy with its full ladder of stages, active by default. Takes `invoices.send`: a policy governs sending, the same reason `POST …/send` on an invoice does.",
+        "description": "Creates a policy with its full ladder of stages, active, and turns any other off: an org has one reminder schedule at a time. Takes `invoices.send`: a policy governs sending, the same reason `POST …/send` on an invoice does.",
         "operationId": "createDunningPolicy",
         "parameters": [
           {
@@ -44618,7 +46183,7 @@
         ]
       },
       "patch": {
-        "description": "An absent field is left unchanged. `stages`, when present, replaces the whole ladder.",
+        "description": "An absent field is left unchanged. `stages`, when present, replaces the whole ladder; what was already sent is remembered by its day, so nobody is reminded twice for the same one. Setting `isActive` to true turns every other policy off.",
         "operationId": "updateDunningPolicy",
         "parameters": [
           {
@@ -46984,6 +48549,134 @@
         "summary": "Withdraw an invitation",
         "tags": [
           "members"
+        ]
+      }
+    },
+    "/v1/invoice-register": {
+      "get": {
+        "description": "What the Invoices page shows: who owes it, the state with the due date applied, what is still owed and when it was last chased. Sorted by a heading a user picked, so a row can move between pages when it changes — a client that must see every invoice exactly once reads `GET /v1/invoices`.",
+        "operationId": "listInvoiceRegister",
+        "parameters": [
+          {
+            "description": "Matches the customer’s name, the reference, or the invoice number.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contactId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`open` is every invoice with something still owed.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "draft",
+                "unpaid",
+                "part_paid",
+                "overdue",
+                "paid",
+                "void"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarDateInput"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "priority",
+                "customer",
+                "due",
+                "state",
+                "owed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many invoices to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PageCursorInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceRegisterPage"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "The invoices list, searched, sorted and paged",
+        "tags": [
+          "invoices"
         ]
       }
     },

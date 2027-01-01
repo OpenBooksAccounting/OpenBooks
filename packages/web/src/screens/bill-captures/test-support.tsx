@@ -11,7 +11,7 @@ import { Toaster, ToastProvider } from '../../components';
  * reason — a shared module makes one screen's change another screen's problem), and this
  * ticket's scope was `screens/bill-captures*` only. The content below is generic — nothing
  * in it is settings-specific — so the duplication is the harness itself, not a second
- * design. `dunning/test-support.tsx` and `recurring-invoices/test-support.tsx` are the
+ * design. `recurring-invoices/test-support.tsx` is the
  * same copy for the same reason.
  *
  * ## What is stubbed, and what deliberately is not

@@ -115,6 +115,23 @@ Kept as its own module so future document types can reach it without an artifici
 
 ---
 
+## Receiving money, and who owes what
+
+The Invoices page (`/sales`) and the Customers page (`/customers`) are searched, sorted and paged on the
+server: `listInvoiceRegister`, `listCustomerPayments` and `listCustomers`. What each shows is derived in
+SQL (decision **D-34**), and tests hold it against the services that derive it in code.
+
+`recordCustomerReceipts` records money from one or more customers in **one transaction**: a payment each
+through `recordPayment`, then any credit notes used alongside. Those allocations carry
+`issued_with_payment_id`, so voiding the payment gives the credit back too. A receipt settled by credit
+alone has no payment.
+
+Files: `packages/server/src/modules/invoices/register.*`, `modules/payments/customer-payments.*` and
+`customer-receipts.service.ts`, `modules/customers/`. Web: `screens/receive/` (`plan.ts` is the
+arithmetic), `screens/sales/`, `screens/customers/`.
+
+---
+
 ## Statement of account
 
 A **customer statement of account** is a per-customer, branded PDF of the invoices still owing as at a
@@ -135,7 +152,8 @@ subledger, no stored balance.
   shares the invoice `/public/*` surface and its security posture.
 
 Files: `packages/server/src/modules/account-statements/` (`account-statement.service.ts`, `renderer/`,
-`token.ts`, `public-statement.service.ts`). Web screen: `/customer-statements`.
+`token.ts`, `public-statement.service.ts`). Web: the Customers page (`/customers`), where statements are
+sent to one customer or to many at once, and its Statements tab.
 Tables: `customer_statements` (append-only), reusing `org_branding`.
 
 ---
@@ -153,10 +171,14 @@ Standing instructions the **daily tick** (see [scheduling](platform-and-ai.md) /
 
 ### Dunning
 
-`dunning_policies` / `dunning_stages` define a reminder ladder for overdue invoices. The engine walks
-the ladder and sends a reminder **once per stage per invoice** (unique key on `dunning_sends`,
-decision **D-77**), optionally posting a late fee. Reminders are purely schedule-driven — there is no
-"send now" button; the dunning screen's overdue panel reuses the AR aging report.
+`dunning_policies` / `dunning_stages` hold the reminder schedule for overdue invoices. An org has **one
+active at a time** (decision **D-UX-17**): turning one on turns the others off. Each day the engine sends
+an overdue invoice at most one reminder, the latest that has come due, and never one at or before the
+latest day already sent for that invoice. It reads that from `dunning_sends`, so changing or replacing
+the schedule does not remind anyone twice for the same step. A stage that has sent cannot be deleted;
+taking it off the schedule nulls its `stage_number`. `late_fee_minor` is stored and never charged.
+
+Reminding by hand is the ordinary invoice send, from the list or the invoice.
 
 ```mermaid
 flowchart LR

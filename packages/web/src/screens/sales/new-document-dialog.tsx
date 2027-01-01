@@ -15,6 +15,7 @@ import {
 import type { ComboboxOption } from '../../components';
 import { todayLocal } from '../../lib/dates';
 import { ContactFormDialog } from '../contacts/contact-form';
+import { invalidateInvoiceLists } from './invalidate';
 import { apiFor, salesKeys } from './queries';
 import type { SalesDocument, SalesDocumentKind, SalesReferenceData } from './queries';
 import { vocabularyFor } from './vocabulary';
@@ -35,6 +36,8 @@ export interface NewDocumentDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly reference: SalesReferenceData;
+  /** Who it is for, when it was started from their page. */
+  readonly initialContactId?: string;
   /** The new draft, already in the query cache, so the editor can open straight onto it. */
   readonly onCreated: (document: SalesDocument) => void;
 }
@@ -44,6 +47,7 @@ export function NewDocumentDialog({
   open,
   onOpenChange,
   reference,
+  initialContactId,
   onCreated,
 }: NewDocumentDialogProps): ReactElement {
   return (
@@ -52,6 +56,7 @@ export function NewDocumentDialog({
         <NewDocumentForm
           kind={kind}
           reference={reference}
+          {...(initialContactId === undefined ? {} : { initialContactId })}
           onCreated={(document) => {
             onOpenChange(false);
             onCreated(document);
@@ -65,10 +70,12 @@ export function NewDocumentDialog({
 function NewDocumentForm({
   kind,
   reference,
+  initialContactId,
   onCreated,
 }: {
   readonly kind: SalesDocumentKind;
   readonly reference: SalesReferenceData;
+  readonly initialContactId?: string;
   readonly onCreated: (document: SalesDocument) => void;
 }): ReactElement {
   const queryClient = useQueryClient();
@@ -80,8 +87,8 @@ function NewDocumentForm({
   );
   // With exactly one customer there is nothing to choose between, so it is pre-picked —
   // still a visible choice the user confirms, not a silent default.
-  const [contactId, setContactId] = useState<string | null>(() =>
-    customers.length === 1 ? (customers[0]?.id ?? null) : null,
+  const [contactId, setContactId] = useState<string | null>(
+    () => initialContactId ?? (customers.length === 1 ? (customers[0]?.id ?? null) : null),
   );
   const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
 
@@ -115,7 +122,7 @@ function NewDocumentForm({
       // The editor renders from the create response rather than refetching what it was
       // just handed.
       queryClient.setQueryData(salesKeys.document(kind, created.id), created);
-      void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
+      void invalidateInvoiceLists(queryClient);
       onCreated(created);
     },
   });

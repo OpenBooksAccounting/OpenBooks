@@ -57,7 +57,7 @@ export function HomeScreen({ identity }: HomeScreenProps): ReactElement {
   }
   if (can.has('payments_received.read')) {
     quickActions.push(
-      <ActionLink key="payment" to="/money">
+      <ActionLink key="payment" to="/sales?tab=payments">
         Record payment
       </ActionLink>,
     );

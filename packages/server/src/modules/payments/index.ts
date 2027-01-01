@@ -81,6 +81,9 @@ export {
   deleteAllocation,
 } from './allocations.service';
 
+export { listCustomerPayments } from './customer-payments.service';
+export { recordCustomerReceipts } from './customer-receipts.service';
+
 /**
  * `applyAllocations` and its `AllocationSource` — the mechanism itself, exported
  * for Cash application's `'discount'` kind (ROADMAP D-106).

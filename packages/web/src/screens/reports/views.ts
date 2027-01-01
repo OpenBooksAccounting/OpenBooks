@@ -15,6 +15,7 @@ export type ReportView =
   | 'cash-flow'
   | 'cash-flow-projection'
   | 'budget-vs-actual'
+  | 'aging'
   | 'audit';
 
 /** The report the screen opens on: the one people most often want, for the current month. */
@@ -27,6 +28,7 @@ export const REPORT_VIEWS: readonly { readonly id: ReportView; readonly label: s
   { id: 'trial-balance', label: 'Trial balance' },
   { id: 'general-ledger', label: 'General ledger' },
   { id: 'cash-flow-projection', label: 'Cash-flow projection' },
+  { id: 'aging', label: 'Aging' },
   { id: 'budget-vs-actual', label: 'Budget vs actual' },
   { id: 'audit', label: 'Audit' },
 ];

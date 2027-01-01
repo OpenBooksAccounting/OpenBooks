@@ -24,7 +24,7 @@ export function Pill({
   return (
     <span
       className={cx(
-        'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium',
+        'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
         PILL_CLASSES[tone],
       )}
     >

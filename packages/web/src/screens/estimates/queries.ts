@@ -232,7 +232,7 @@ export interface EstimateListFilters {
 /**
  * One capped page of estimates for the redesigned list — flattened and filterable, unlike
  * the infinite `useEstimateList` the old screen paged with. `truncated` is the presence of a
- * next cursor, echoed the way `sales/queries.ts`' `useDocumentList` does it, so the list can
+ * next cursor, echoed the way `purchases/queries.ts`' `useBills` does it, so the list can
  * say "narrow the filter to reach the rest" rather than fake a second page.
  */
 export function useEstimateListItems(filters: EstimateListFilters = {}): {

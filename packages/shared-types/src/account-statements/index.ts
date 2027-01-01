@@ -10,6 +10,7 @@ export type {
   CustomerStatement,
   CustomerStatementList,
   CustomerStatementStatus,
+  ListCustomerStatementsQuery,
 } from './statement';
 export {
   CUSTOMER_STATEMENT_STATUSES,
@@ -17,4 +18,5 @@ export {
   customerStatementListSchema,
   customerStatementSchema,
   customerStatementStatusSchema,
+  listCustomerStatementsQuerySchema,
 } from './statement';

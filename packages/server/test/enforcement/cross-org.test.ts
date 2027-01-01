@@ -1334,6 +1334,12 @@ const SURFACES: readonly Surface[] = [
     id: (s) => s.contactId,
   },
   {
+    operationId: 'getCustomer',
+    method: 'GET',
+    path: '/v1/customers/%s',
+    id: (s) => s.contactId,
+  },
+  {
     operationId: 'updateContact',
     method: 'PATCH',
     path: '/v1/contacts/%s',

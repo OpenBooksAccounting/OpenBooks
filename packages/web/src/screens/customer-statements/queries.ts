@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
 
 import { api, idempotencyHeader, unwrap } from '../../api';
-import type { IdempotentVariables, components } from '../../api';
+import type { IdempotentVariables, components, paths } from '../../api';
 
 /**
  * Everything this screen asks of `/v1/customer-statements` (OB-220 part 1).
@@ -11,8 +11,7 @@ import type { IdempotentVariables, components } from '../../api';
  * can be handed or emailed. Rendering it is a write — it stores an artifact and records a
  * row — so `create` carries an `Idempotency-Key` exactly as `statement-packages/queries.ts`'s
  * `useCreateStatementPackage` does, and a replayed request returns the same statement
- * rather than rendering a second one. The list is unpaginated in v1, same reasoning as that
- * module: a plain `useQuery` rather than the keyset pattern the paged lists use.
+ * rather than rendering a second one.
  */
 
 export type CustomerStatement = components['schemas']['CustomerStatement'];
@@ -22,26 +21,21 @@ export type CreateCustomerStatementRequest =
 
 const CUSTOMER_STATEMENTS_QUERY_KEY = ['customer-statements', 'list'] as const;
 
-function listQueryKey(contactId: string | undefined): readonly unknown[] {
-  return [...CUSTOMER_STATEMENTS_QUERY_KEY, contactId ?? null];
-}
+export type CustomerStatementsQuery = NonNullable<
+  paths['/v1/customer-statements']['get']['parameters']['query']
+>;
 
 /**
- * Every statement this org has generated, newest first, optionally scoped to one customer.
- * Like `useStatementPackages`, each `downloadUrl` is a freshly signed URL minted on this
- * read, which is why a create refetches this list rather than merely revalidating it.
+ * One page of statements, newest first. Each `downloadUrl` is a freshly signed URL minted on
+ * this read, which is why a create refetches the list rather than merely revalidating it.
  */
 export function useCustomerStatements(
-  contactId?: string,
+  query: CustomerStatementsQuery = {},
 ): UseQueryResult<CustomerStatementList, Error> {
   return useQuery({
-    queryKey: listQueryKey(contactId),
-    queryFn: async () =>
-      unwrap(
-        await api.GET('/v1/customer-statements', {
-          params: { query: contactId === undefined ? {} : { contactId } },
-        }),
-      ),
+    queryKey: [...CUSTOMER_STATEMENTS_QUERY_KEY, query],
+    queryFn: async () => unwrap(await api.GET('/v1/customer-statements', { params: { query } })),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -63,8 +57,9 @@ export function useCreateCustomerStatement(): UseMutationResult<
           params: { header: idempotencyHeader(idempotencyKey) },
         }),
       ),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CUSTOMER_STATEMENTS_QUERY_KEY });
+    // Not awaited: several are sent at once, and none should wait on the list reloading.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: CUSTOMER_STATEMENTS_QUERY_KEY });
     },
   });
 }

@@ -380,14 +380,16 @@ export async function updatePayment(
  * is the record that this payment had once been applied to that invoice, and that
  * is the accepted cost — the payment itself remains, with its reversal beside it.
  *
- * ## What Pay Bills issued alongside it goes too
+ * ## What was recorded alongside it goes too
  *
- * A discount was earned by paying, and a vendor credit was spent to make up what
- * the cash did not; neither survives the payment failing. The discount posted a
- * journal of its own (D-112), so it is reversed as well as un-applied — removing
- * only the allocation would leave the bill fully owed in the subledger and short by
- * the discount on the control account (C2). The credit's journal is the credit
- * itself and stands: un-applying it makes it available again.
+ * Pay Bills issues a discount and a vendor credit with a payment, and a customer
+ * receipt may use a credit note: a discount was earned by paying, and a credit was
+ * spent to make up what the cash did not, so neither survives the payment failing.
+ * The discount posted a journal of its own (D-112), so it is reversed as well as
+ * un-applied — removing only the allocation would leave the bill fully owed in the
+ * subledger and short by the discount on the control account (C2). Only payables
+ * have one to reverse, since a receipt posts no discount. A credit's journal is the
+ * credit itself and stands: un-applying it makes it available again.
  *
  * The reversal takes its own date (`voidDocumentRequestSchema`) because the
  * payment's period is frequently closed by the time an error is found, and a

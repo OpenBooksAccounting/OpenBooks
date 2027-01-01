@@ -3,23 +3,20 @@ import { createAllocationsRequestSchema } from '@openbooks/shared-types';
 
 import { getContext } from '../../context';
 import type { RequestContext } from '../../context';
-import { NotFoundError, PreconditionFailedError, assertFound, parseInput } from '../../errors';
+import { PreconditionFailedError, assertFound, parseInput } from '../../errors';
 import { requirePermission } from '../permissions';
 
 import type { AllocationSource } from './allocate';
-import { applyAllocations } from './allocate';
+import { applyAllocations, creditRemaining, lockCreditSource } from './allocate';
 import {
   ALLOCATION_RESOURCE,
   DOCUMENT_RESOURCE,
-  allocatedFromDocument,
   allocatedFromPayment,
   allocationIdBytes,
   deleteAllocationById,
   documentIdBytes,
-  documentTotal,
   findAllocation,
   selectAllocations,
-  selectDocumentByIdForUpdate,
 } from './allocations.repository';
 import type { SubledgerSide } from '../settings';
 import { requireRecordingUser } from './input';
@@ -132,14 +129,7 @@ export async function allocateCreditNote(
   ctx: RequestContext = getContext('allocateCreditNote()'),
 ): Promise<readonly Allocation[]> {
   await requirePermission(ctx, 'credit_notes.write');
-  return allocateCreditDocument(
-    'receivable',
-    'credit_note',
-    'credit note',
-    creditNoteId,
-    input,
-    ctx,
-  );
+  return allocateCreditDocument('receivable', 'credit note', creditNoteId, input, ctx);
 }
 
 /** The payables mirror: a vendor credit applied to bills. */
@@ -149,14 +139,7 @@ export async function allocateVendorCredit(
   ctx: RequestContext = getContext('allocateVendorCredit()'),
 ): Promise<readonly Allocation[]> {
   await requirePermission(ctx, 'vendor_credits.write');
-  return allocateCreditDocument(
-    'payable',
-    'vendor_credit',
-    'vendor credit',
-    vendorCreditId,
-    input,
-    ctx,
-  );
+  return allocateCreditDocument('payable', 'vendor credit', vendorCreditId, input, ctx);
 }
 
 /**
@@ -207,7 +190,6 @@ export async function deleteAllocation(
 
 async function allocateCreditDocument(
   side: SubledgerSide,
-  documentType: 'credit_note' | 'vendor_credit',
   label: 'credit note' | 'vendor credit',
   documentId: string,
   input: CreateAllocationsRequest,
@@ -219,37 +201,14 @@ async function allocateCreditDocument(
 
   return db.transaction(async (trx) => {
     const id = assertFound(documentIdBytes(documentId), DOCUMENT_RESOURCE);
-    const document = assertFound(
-      await selectDocumentByIdForUpdate(trx, side, id),
-      DOCUMENT_RESOURCE,
-    );
-
-    // An id naming an invoice is not a credit note that exists elsewhere — it is
-    // no credit note at all, so it is the same 404 an unknown id gets (A7's shape,
-    // applied within an org rather than across them).
-    if (document.document_type !== documentType) throw new NotFoundError(DOCUMENT_RESOURCE);
-
-    if (document.journal_id === null) {
-      throw new PreconditionFailedError(
-        'document_not_approved',
-        `This ${label} is still a draft, so there is no credit to apply. Approving it is what ` +
-          'posts the journal the credit comes from.',
-      );
-    }
-    if (document.void_journal_id !== null) {
-      throw new PreconditionFailedError(
-        'document_void',
-        `This ${label} has been voided: its journal is reversed, so the credit no longer exists.`,
-      );
-    }
+    const document = await lockCreditSource(trx, side, id);
 
     const source: AllocationSource = {
       side,
       kind: 'credit_document',
       id,
       contactId: document.contact_id,
-      available:
-        (await documentTotal(trx, side, id)) - (await allocatedFromDocument(trx, side, id)),
+      available: await creditRemaining(trx, side, id),
       label,
     };
 

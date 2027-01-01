@@ -42,7 +42,7 @@ test('a cash-basis filer sees only the revenue that has been paid', async ({ pag
     await dialog.getByLabel('Code', { exact: true }).fill('CUST-001');
     await expect(dialog.getByLabel('Customer', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByRole('button', { name: CUSTOMER, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: CUSTOMER, exact: true })).toBeVisible();
   });
 
   await test.step('raise and approve a 1,000.00 invoice', async () => {
@@ -80,36 +80,50 @@ test('a cash-basis filer sees only the revenue that has been paid', async ({ pag
     await expect(page.getByRole('region', { name: 'Invoice 1' })).toBeVisible();
   });
 
-  await test.step('receive 400.00 against it, applied to the invoice — a partial payment', async () => {
-    await page.getByRole('link', { name: 'Payments received' }).click();
-    // The empty list offers "Record payment" twice (header and empty state).
+  await test.step('the customer now owes 1,000.00, and a statement says so', async () => {
+    await page.getByRole('link', { name: 'Customers', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: CUSTOMER });
+    await expect(row).toContainText('$1,000.00');
+    await row.getByRole('button', { name: /statement/i }).click();
+
+    const panel = page.getByRole('dialog', { name: 'Send statements' });
+    await expect(panel).toContainText('$1,000.00');
+    // They have no email on file, so it can only be downloaded.
+    await panel.getByRole('button', { name: 'Download only' }).click();
+    await expect(panel.getByRole('link', { name: /Download PDF/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+
     await page
-      .getByRole('button', { name: /Record payment|Receive/ })
-      .first()
+      .getByRole('navigation', { name: 'Customers' })
+      .getByRole('link', { name: 'Statements' })
       .click();
+    await expect(page.getByRole('row').filter({ hasText: CUSTOMER })).toContainText('Not emailed');
+  });
 
-    const dialog = page.getByRole('dialog', { name: /payment/i });
-    // A partial of the name, not the whole of it: `chooseInCombobox` proves the option was
-    // taken by asserting the committed label differs from what was typed, so the query must
-    // be a substring — "Northwind" filters to the one contact and commits "Northwind Traders".
-    await chooseInCombobox(page, 'Customer', 'Northwind');
-    await dialog.getByRole('textbox', { name: /^Amount \(required\)/ }).fill('400');
-    await chooseInCombobox(page, 'Account', '1010');
+  await test.step('receive 400.00 against it from the invoice list — a partial payment', async () => {
+    // Applied to the invoice, which is what the rest of this narrative rests on: cash basis
+    // recognises nothing from a receipt that settles no invoice (K3).
+    await page.getByRole('link', { name: 'Invoices', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: CUSTOMER });
+    await row.getByRole('checkbox').check();
+    await expect(page.getByRole('status').filter({ hasText: '1 invoice selected' })).toBeVisible();
+    await page.getByRole('button', { name: 'Receive payment', exact: true }).click();
 
-    // Apply the 400 to the invoice. A payment left unapplied is a receipt that settles no
-    // invoice — cash basis recognises nothing from it and flags it for review (K3) — so the
-    // whole claim of this narrative rests on the allocation being made here, not merely on the
-    // cash arriving. The apply section opens by itself once the customer is set and lists
-    // their open invoices (there is exactly one), so there is no "Choose documents" step.
-    await dialog.getByLabel(/Amount to apply to/).fill('400');
+    const panel = page.getByRole('dialog', { name: 'Receive payment' });
+    await panel.getByLabel(`Amount received from ${CUSTOMER}`).fill('400');
+    await expect(panel).toContainText('$600.00 left');
+    await chooseInCombobox(page, 'Deposit to', '1010');
+    await panel.getByRole('button', { name: 'Record payment' }).click();
+    await expect(page.getByText('1 payment recorded for $400.00')).toBeVisible();
 
-    await dialog.getByRole('button', { name: 'Record payment' }).click();
-
-    // Recording opens the payment's own detail (OB-270) rather than closing straight away:
-    // "Fully applied", with the 400.00 listed against the invoice. Dismiss it.
-    const receipt = page.getByRole('dialog', { name: 'Received from Northwind Traders' });
-    await expect(receipt.getByText('Fully applied.')).toBeVisible();
-    await receipt.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(row).toContainText('$600.00');
+    await page
+      .getByRole('navigation', { name: 'Invoices' })
+      .getByRole('link', { name: 'Payments' })
+      .click();
+    const payment = page.getByRole('row').filter({ hasText: CUSTOMER });
+    await expect(payment).toContainText('$400.00');
+    await expect(payment).toContainText('Applied');
   });
 
   await test.step('the accrual P&L shows the whole invoice; the cash P&L only the 400', async () => {

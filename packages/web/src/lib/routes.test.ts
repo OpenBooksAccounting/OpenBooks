@@ -13,7 +13,7 @@ describe('documentRoute', () => {
     ['purchase_order', '/purchase-orders/abc'],
     ['expense', '/purchases/bills/abc'],
     ['journal', '/journals/abc'],
-    ['payment', '/money'],
+    ['payment', '/sales?tab=payments&payment=abc'],
   ];
   it.each(cases)('%s', (kind, path) => {
     expect(documentRoute(kind, 'abc')).toBe(path);

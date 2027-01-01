@@ -21,6 +21,7 @@ import { requirePermission } from '../../permissions';
 import type { DunningPolicyRow, DunningStageRow, NewStageRow } from './dunning.repository';
 import {
   DUNNING_POLICY_RESOURCE,
+  deactivateOtherPolicies,
   insertPolicy,
   orgScope,
   replacePolicyStages,
@@ -38,6 +39,11 @@ import {
  * for writes, the same permission `sendInvoice` takes for the same reason
  * (`invoices.ts`'s header: "sending reaches a customer's inbox and editing a
  * draft does not"). Reads take `invoices.read`, matching `listInvoices`.
+ *
+ * ## One schedule at a time (D-UX-17)
+ *
+ * Creating a policy, or turning one on, turns the org's others off. Several active at once
+ * meant a late customer got an email from each.
  *
  * One transaction per write, opened here and joined ambiently by every
  * repository call inside it (`chart-templates.service.ts`'s shape): a policy
@@ -93,6 +99,26 @@ function assertUniqueStageNumbers(stages: readonly DunningStage[]): void {
   }
 }
 
+/** Two reminders on one day would mean only one is ever sent: the sweep sends one a day. */
+function assertUniqueDays(stages: readonly DunningStage[]): void {
+  const seen = new Set<number>();
+  const issues = stages.flatMap((stage, index) => {
+    const repeated = seen.has(stage.offsetDays);
+    seen.add(stage.offsetDays);
+    return repeated
+      ? [
+          {
+            path: `stages.${String(index)}.offsetDays`,
+            message: 'Another reminder is already sent on this day.',
+          },
+        ]
+      : [];
+  });
+  if (issues.length > 0) {
+    throw new ValidationError('Two reminders are set for the same day.', issues);
+  }
+}
+
 async function toWirePolicy(
   db: ReturnType<typeof orgScope>,
   row: DunningPolicyRow,
@@ -113,6 +139,7 @@ export async function createDunningPolicy(
   await requirePermission(ctx, 'invoices.send');
   const request = parseInput(createDunningPolicyRequestSchema, input);
   assertUniqueStageNumbers(request.stages);
+  assertUniqueDays(request.stages);
 
   const db = orgScope(ctx);
   const id = newUuid();
@@ -120,6 +147,7 @@ export async function createDunningPolicy(
 
   return db.transaction(async (trx) => {
     await insertPolicy(trx, { id: idBytes, name: request.name });
+    await deactivateOtherPolicies(trx, idBytes);
     await replacePolicyStages(trx, idBytes, request.stages.map(toNewStageRow));
 
     return {
@@ -167,7 +195,10 @@ export async function updateDunningPolicy(
 ): Promise<DunningPolicy> {
   await requirePermission(ctx, 'invoices.send');
   const request = parseInput(updateDunningPolicyRequestSchema, input);
-  if (request.stages !== undefined) assertUniqueStageNumbers(request.stages);
+  if (request.stages !== undefined) {
+    assertUniqueStageNumbers(request.stages);
+    assertUniqueDays(request.stages);
+  }
 
   const idBytes = policyIdBytes(policyId);
   const db = orgScope(ctx);
@@ -181,6 +212,7 @@ export async function updateDunningPolicy(
         ...(request.isActive === undefined ? {} : { isActive: request.isActive }),
       });
     }
+    if (request.isActive === true) await deactivateOtherPolicies(trx, idBytes);
     if (request.stages !== undefined) {
       await replacePolicyStages(trx, idBytes, request.stages.map(toNewStageRow));
     }

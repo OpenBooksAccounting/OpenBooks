@@ -36,6 +36,7 @@ import {
 import type { EditorLine, EditorState } from './document-state';
 import { APPROVE_DOCUMENT, idempotencyKeyFor, releaseIdempotencyKey } from './intent-keys';
 import { LineCard, LineRow, NO_TAX_RATE, applyCatalogItem } from './line-row';
+import { invalidateInvoiceLists } from './invalidate';
 import { apiFor, salesKeys } from './queries';
 import type {
   SalesDocument,
@@ -290,7 +291,7 @@ export function DocumentEditor({
     setSaved(result);
     setDirty(false);
     queryClient.setQueryData(salesKeys.document(kind, document.id), result);
-    void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
+    void invalidateInvoiceLists(queryClient);
     return result;
   }
 
@@ -330,7 +331,7 @@ export function DocumentEditor({
       // the same key would be a replay of an outcome that has already been rendered.
       releaseIdempotencyKey(APPROVE_DOCUMENT, document.id);
       queryClient.setQueryData(salesKeys.document(kind, document.id), approved);
-      void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
+      void invalidateInvoiceLists(queryClient);
       toast.success(`${words.singular} approved`);
       // A fresh invoice opens straight into Send, because raising one that is never sent
       // is the common slip; a credit note has no send step.
@@ -358,7 +359,7 @@ export function DocumentEditor({
     await discard.mutateAsync({ idempotencyKey: newIdempotencyKey() });
     releaseIdempotencyKey(APPROVE_DOCUMENT, document.id);
     queryClient.removeQueries({ queryKey: salesKeys.document(kind, document.id) });
-    void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
+    void invalidateInvoiceLists(queryClient);
     toast.success('Draft discarded');
     onDiscarded();
   }

@@ -13,7 +13,7 @@ import type {
  *
  * The trigger follows `recurring-invoices/template-state.ts`'s shape (a form-local draft,
  * converted to the wire union at submission) and the action list follows
- * `dunning/stage-state.ts`'s (an array whose own order *is* the meaning — `AutomationActions`'
+ * an ordered editor's (an array whose own order *is* the meaning — `AutomationActions`'
  * own words: "Actions run in list order").
  */
 
@@ -26,7 +26,7 @@ export type TriggerDraft =
  * One action row.
  *
  * `key` is the React identity — an action carries no id at all on the wire, only its
- * position in the list, the same reason `StageDraft.key` (`dunning/stage-state.ts`) is
+ * position in the list, and is
  * minted locally rather than read off the server: reordering must not remount a row the
  * user is mid-edit on.
  */
@@ -62,8 +62,8 @@ export function blankAgentTaskAction(): ActionDraft {
   };
 }
 
-/** A new automation starts with one blank annotate action — `dunning/stage-state.ts`'s
- * `blankStage` reasoning: a form that cannot be saved until a row is added by hand is worse
+/** A new automation starts with one blank annotate action: a
+ * form that cannot be saved until a row is added by hand is worse
  * than one seeded with something to edit or remove. */
 export function blankFormState(): AutomationFormState {
   return { name: '', trigger: { type: 'manual' }, actions: [blankAnnotateAction()] };

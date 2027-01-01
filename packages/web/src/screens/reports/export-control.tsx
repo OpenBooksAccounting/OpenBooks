@@ -94,6 +94,7 @@ export function buildExportUrl(
     // this shared toolbar does not hold — its own screen is where its export would live.
     case 'cash-flow-projection':
     case 'budget-vs-actual':
+    case 'aging':
     case 'audit':
       return null;
   }

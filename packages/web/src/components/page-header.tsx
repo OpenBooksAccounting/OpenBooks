@@ -35,7 +35,9 @@ export function PageHeader({
           {subtitle != null && <p className="max-w-prose text-base text-text-muted">{subtitle}</p>}
         </div>
         {actions != null && (
-          <div className="no-print flex flex-wrap items-center gap-2 md:justify-end">{actions}</div>
+          <div className="no-print flex shrink-0 flex-wrap items-center gap-2 md:max-w-2/3 md:justify-end">
+            {actions}
+          </div>
         )}
       </div>
       {aside != null && <div>{aside}</div>}

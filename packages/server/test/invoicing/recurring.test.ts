@@ -11,6 +11,7 @@ import {
 import type { DueRecurringTemplateRow } from '../../src/modules/invoicing/recurring/recurring.repository';
 import { selectDueTemplates } from '../../src/modules/invoicing/recurring/recurring.repository';
 import { listInvoices } from '../../src/modules/invoices';
+import { createTaxRate } from '../../src/modules/tax';
 import { SYSTEM_ROLE_UUIDS } from '../db';
 import { sceneIn, useServiceDatabase, withContext } from '../payments/support';
 import type { Scene } from '../payments/support';
@@ -68,6 +69,15 @@ describe('materializeCycle', () => {
   it('raises, approves, and advances without double-raising the cycle', async () => {
     const scene = await sceneIn(db);
     const automationCtx = automationContextFor(scene);
+    const taxPayable = await db.factories.account({
+      orgId: scene.orgId,
+      name: 'Sales tax payable',
+      type: 'liability',
+      normalBalance: 'credit',
+    });
+    const { id: taxRateId } = await withContext(scene.ctx, () =>
+      createTaxRate({ name: 'City', percentage: '8.325', accountId: taxPayable.uuid }, scene.ctx),
+    );
 
     const template = await withContext(scene.ctx, () =>
       createRecurringInvoiceTemplate(
@@ -86,6 +96,7 @@ describe('materializeCycle', () => {
               quantity: '1',
               unitAmount: '10000',
               accountId: scene.revenue.uuid,
+              taxRateId,
             },
           ],
         },
@@ -111,6 +122,9 @@ describe('materializeCycle', () => {
     // Auto-approved: the journal is posted and a document number is allocated —
     // both are `null` on a draft (D-38).
     expect(afterFirstRun.items[0]?.status).not.toBe('draft');
+    // What the list promised the cycle would come to is what it came to.
+    expect(afterFirstRun.items[0]?.totals.gross).toBe(template.total);
+    expect(template.total).toBe('10833');
 
     const afterFirstRunTemplate = await withContext(scene.ctx, () =>
       getRecurringInvoiceTemplate(template.id, scene.ctx),

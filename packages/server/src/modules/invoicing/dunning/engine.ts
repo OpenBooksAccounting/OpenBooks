@@ -9,19 +9,18 @@ import { selectArDocuments } from '../../reports/aging.repository';
 
 import type { ActivePolicyWithStages, DunningStageRow } from './dunning.repository';
 import {
-  hasSend,
   insertSend,
   orgScope,
-  selectActivePoliciesWithStages,
+  selectActivePolicyWithStages,
+  selectLastSentOffset,
 } from './dunning.repository';
 
 /**
  * The dunning sweep (OB-129, Phase 4; ROADMAP D-77).
  *
- * One tick, one calendar date: for every org holding an active policy, for
- * every overdue invoice, for every active policy, send at most one reminder —
- * the highest stage that has come due and has not already sent
- * (`selectDueStage`). `dunning_sends`'s unique key
+ * One tick, one calendar date: for every org with reminders on, for every overdue
+ * invoice, send at most one reminder — the latest stage that has come due, if it is
+ * later than any already sent (`selectDueStage`). `dunning_sends`'s unique key
  * (`uq_dunning_sends_invoice_stage`) is the actual once-per-stage guarantee;
  * everything here exists to make the common case need no retry to discover it.
  *
@@ -61,32 +60,32 @@ export interface DueStageCandidate {
 /**
  * Which stage of a ladder is due for one invoice, on one date.
  *
- * "Due" is `dueDate + offsetDays <= runDate` (`0008_recurring_dunning`'s
- * convention: negative `offsetDays` is before the due date, positive is after).
- * Among the stages that are due and have not already sent, the *highest*
- * `stageNumber` wins — a sweep that missed a run (the process was down for a
- * week) sends the one reminder that reflects how overdue the invoice now is,
- * not a burst of every rung it walked past. A stage already in
- * `alreadySentStageNumbers` is never a candidate, which is what makes a stage
- * fire at most once regardless of how many sweeps run after it is due.
+ * "Due" is `dueDate + offsetDays <= runDate` (`0008_recurring_dunning`'s convention:
+ * negative `offsetDays` is before the due date, positive is after). Among the stages that
+ * are due, the one with the latest offset wins: a sweep that missed a week sends the one
+ * reminder that reflects how overdue the invoice now is, not every rung it walked past.
  *
- * `null` when nothing is due, or every due stage has already sent.
+ * ## It only ever goes up the ladder
+ *
+ * A stage at or before `lastSentOffset` is never a candidate, sent or not. Excluding only
+ * the stages already *sent* meant that the day after a final notice the next-highest unsent
+ * one came due, so a customer got "final notice", then "three weeks late", then a friendly
+ * first reminder, on consecutive days.
+ *
+ * `null` when nothing later than the last reminder is due.
  */
 export function selectDueStage<T extends DueStageCandidate>(
   stages: readonly T[],
   dueDate: string,
   runDate: string,
-  alreadySentStageNumbers: ReadonlySet<number>,
+  lastSentOffset: number | null,
 ): T | null {
   let candidate: T | null = null;
 
   for (const stage of stages) {
-    if (alreadySentStageNumbers.has(stage.stageNumber)) continue;
-
-    const triggerDate = addCalendarDays(dueDate, stage.offsetDays);
-    if (triggerDate > runDate) continue;
-
-    if (candidate === null || stage.stageNumber > candidate.stageNumber) candidate = stage;
+    if (lastSentOffset !== null && stage.offsetDays <= lastSentOffset) continue;
+    if (addCalendarDays(dueDate, stage.offsetDays) > runDate) continue;
+    if (candidate === null || stage.offsetDays > candidate.offsetDays) candidate = stage;
   }
 
   return candidate;
@@ -205,8 +204,8 @@ async function sendStage(
 }
 
 /**
- * One org, one date: walk every overdue invoice against every active policy
- * and send the one reminder each is due for, at most.
+ * One org, one date: walk every overdue invoice against the schedule and send the one
+ * reminder each is due for, at most.
  *
  * Runs under an already-open `RequestContext` — it does not open one itself,
  * so a test can call it directly with a hand-built context (`invoices.write`
@@ -218,16 +217,14 @@ export async function runDunning(runDate: string, ctx: RequestContext): Promise<
   const db = orgScope(ctx);
   const logger = outboundEmail().logger;
 
-  const policies = await selectActivePoliciesWithStages(db);
-  if (policies.length === 0) return;
+  const policy = await selectActivePolicyWithStages(db);
+  if (policy === undefined || policy.stages.length === 0) return;
 
   const overdue = await selectOverdueInvoices(db, runDate);
   if (overdue.length === 0) return;
 
   for (const invoice of overdue) {
-    for (const policy of policies) {
-      await sendDueStageIfAny(db, logger, invoice, policy, runDate);
-    }
+    await sendDueStageIfAny(db, logger, invoice, policy, runDate);
   }
 }
 
@@ -238,19 +235,17 @@ async function sendDueStageIfAny(
   policy: ActivePolicyWithStages,
   runDate: string,
 ): Promise<void> {
-  if (policy.stages.length === 0) return;
-
-  const alreadySent = new Set<number>();
-  for (const stage of policy.stages) {
-    if (await hasSend(db, invoice.documentId, stage.id)) alreadySent.add(stage.stage_number);
-  }
-
   const candidates = policy.stages.map((stage) => ({
     stageNumber: stage.stage_number,
     offsetDays: stage.offset_days,
     row: stage,
   }));
-  const due = selectDueStage(candidates, invoice.dueDate, runDate, alreadySent);
+  const due = selectDueStage(
+    candidates,
+    invoice.dueDate,
+    runDate,
+    await selectLastSentOffset(db, invoice.documentId),
+  );
   if (due === null) return;
 
   // A customer with no email on file is skipped, not fatal — `sendInvoice`'s

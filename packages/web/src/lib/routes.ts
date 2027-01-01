@@ -36,6 +36,6 @@ export function documentRoute(kind: DocumentKind, id: string): string {
     case 'journal':
       return `/journals/${id}`;
     case 'payment':
-      return '/money';
+      return `/sales?tab=payments&payment=${id}`;
   }
 }

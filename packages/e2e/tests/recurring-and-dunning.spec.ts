@@ -13,8 +13,7 @@ import { chooseInCombobox, currentMonth, newRegistration } from './support/books
  * ordinary invoice each cycle, and a ladder of reminders the same scheduler walks once a
  * document falls overdue — and this is their one browser proof (D-26): register, build a
  * template due today, pause and resume it, run the scheduler the way the daily tick would,
- * and build a dunning ladder with a gentle stage before the due date and a firmer one after
- * it.
+ * and turn on payment reminders.
  *
  * ## What this narrative does not claim
  *
@@ -33,9 +32,8 @@ import { chooseInCombobox, currentMonth, newRegistration } from './support/books
 
 const CUSTOMER = 'Harbor Consulting';
 const TEMPLATE_NAME = 'Monthly consulting retainer';
-const POLICY_NAME = 'Standard 2-stage chase';
 
-test('a recurring-invoice template is built and scheduled, and a dunning ladder is built to chase what falls overdue', async ({
+test('a recurring-invoice template is built and scheduled, and reminders are set up to chase what falls overdue', async ({
   page,
 }) => {
   const registration = newRegistration();
@@ -70,12 +68,15 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
     await expect(dialog.getByLabel('Customer', { exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: 'Save' }).click();
 
-    await expect(page.getByRole('button', { name: CUSTOMER, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: CUSTOMER, exact: true })).toBeVisible();
   });
 
   await test.step('build a monthly recurring-invoice template, due today', async () => {
-    await page.getByRole('link', { name: 'Recurring invoices' }).click();
-    await expect(page.getByRole('heading', { name: 'Recurring invoices', level: 1 })).toBeVisible();
+    await page.getByRole('link', { name: 'Invoices', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Invoices' })
+      .getByRole('link', { name: 'Recurring' })
+      .click();
 
     await page.getByRole('button', { name: 'New recurring invoice' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'New recurring invoice' });
@@ -106,21 +107,16 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
 
     const row = page
       .getByRole('row')
-      .filter({ has: page.getByRole('button', { name: TEMPLATE_NAME, exact: true }) });
-    await expect(row.getByText('Monthly', { exact: true })).toBeVisible();
+      .filter({ has: page.getByText(TEMPLATE_NAME, { exact: true }) });
+    await expect(row).toContainText('Monthly');
+    await expect(row).toContainText('$500.00');
     await expect(row.getByText('Active', { exact: true })).toBeVisible();
   });
 
   await test.step('pause it, then resume it — the reversible toggle, not the retire door', async () => {
-    // The list defaults to "Active only" (`recurring-invoices.tsx`'s own `filter` state), so
-    // a paused template would vanish from view the instant it is paused unless the filter is
-    // widened first — this is not the same list a moment ago, it is the same query re-run.
-    await page.getByRole('combobox', { name: 'Status' }).click();
-    await page.getByRole('option', { name: 'Active and paused' }).click();
-
     const row = page
       .getByRole('row')
-      .filter({ has: page.getByRole('button', { name: TEMPLATE_NAME, exact: true }) });
+      .filter({ has: page.getByText(TEMPLATE_NAME, { exact: true }) });
 
     await row.getByRole('button', { name: `Pause ${TEMPLATE_NAME}` }).click();
     await expect(row.getByText('Paused', { exact: true })).toBeVisible();
@@ -130,7 +126,7 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
   });
 
   await test.step('run the scheduler now, the same fan-out the daily tick performs unattended', async () => {
-    // ORCHESTRATOR: there is no button for this — `dunning.tsx`'s own comment says the API
+    // ORCHESTRATOR: there is no button for this: the API
     // publishes no "send now" route, and materialisation is the same story: the only door is
     // this manual trigger, which enqueues rather than runs synchronously (see the file
     // header). So this step proves the one thing the contract actually guarantees — a 200
@@ -153,42 +149,27 @@ test('a recurring-invoice template is built and scheduled, and a dunning ladder 
     expect(body.runDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  await test.step('build a dunning policy — a gentle reminder before the due date, a firmer chase after it', async () => {
-    await page.getByRole('link', { name: 'Payment reminders' }).click();
-    await expect(page.getByRole('heading', { name: 'Payment reminders', level: 1 })).toBeVisible();
+  await test.step('turn on payment reminders, then change them', async () => {
+    await page
+      .getByRole('navigation', { name: 'Invoices' })
+      .getByRole('link', { name: 'Invoices' })
+      .click();
+    await expect(page.getByText('Reminders are off.')).toBeVisible();
+    await page.getByRole('button', { name: 'Set up' }).click();
 
-    await page.getByRole('button', { name: 'New reminder policy' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'New reminder policy' });
+    // It opens with three reminders already worded, so turning them on is one save.
+    const panel = page.getByRole('dialog', { name: 'Payment reminders' });
+    await panel.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Reminders are on.')).toBeVisible();
+    await expect(page.getByText(/7, 21 and 45 days after the due date/)).toBeVisible();
 
-    await dialog.getByLabel(/^Name/).fill(POLICY_NAME);
-
-    // Reminder 1: two days before the due date — `offsetDays` is signed and relative to it
-    // (`stage-editor.tsx`'s own hint: "Negative is before it, 0 is on it, positive is
-    // after"), so a small negative number is the gentle nudge.
-    const stage1 = dialog.getByRole('listitem').filter({ hasText: 'Reminder 1' });
-    await stage1.getByLabel(/^Days from due date/).fill('-2');
-    await stage1.getByLabel(/^Subject/).fill('Friendly reminder — invoice due soon');
-    await stage1
-      .getByLabel(/^Body/)
-      .fill('This is a friendly reminder that your invoice is due soon. Thank you.');
-
-    // Reminder 2: ten days after the due date, firmer, and carrying a late fee this rung is the
-    // one the policy escalates to.
-    await dialog.getByRole('button', { name: 'Add reminder' }).click();
-    const stage2 = dialog.getByRole('listitem').filter({ hasText: 'Reminder 2' });
-    await stage2.getByLabel(/^Days from due date/).fill('10');
-    await stage2.getByLabel(/^Subject/).fill('Second notice — payment overdue');
-    await stage2
-      .getByLabel(/^Body/)
-      .fill('Your invoice is now overdue. Please arrange payment as soon as possible.');
-    await stage2.getByLabel('Late fee').fill('25.00');
-
-    await dialog.getByRole('button', { name: 'Create policy' }).click();
-
-    const row = page
-      .getByRole('row')
-      .filter({ has: page.getByRole('cell', { name: POLICY_NAME, exact: true }) });
-    await expect(row.getByText('2 reminders', { exact: true })).toBeVisible();
-    await expect(row.getByText('Active', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Change' }).click();
+    await panel.getByRole('button', { name: 'Remove reminder 3' }).click();
+    await panel
+      .getByLabel(/^Subject/)
+      .first()
+      .fill('Your invoice is a week late');
+    await panel.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText(/7 and 21 days after the due date/)).toBeVisible();
   });
 });

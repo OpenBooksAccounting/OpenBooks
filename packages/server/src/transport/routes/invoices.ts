@@ -14,6 +14,10 @@ import {
   updateCreditNoteRequestSchema,
   updateInvoiceRequestSchema,
   voidDocumentRequestSchema,
+  invoiceRegisterFilterSchema,
+  invoiceRegisterPageSchema,
+  invoiceRegisterSortSchema,
+  sortOrderSchema,
 } from '@openbooks/shared-types';
 import type {
   CreditNote,
@@ -22,6 +26,7 @@ import type {
   InvoiceDelivery,
   InvoicePage,
   InvoicesSummary,
+  InvoiceRegisterPage,
 } from '@openbooks/shared-types';
 import { z } from 'zod';
 
@@ -44,6 +49,7 @@ import {
   updateInvoice,
   voidCreditNote,
   voidInvoice,
+  listInvoiceRegister,
 } from '../../modules/invoices';
 import type { App } from '../types';
 import {
@@ -194,7 +200,45 @@ const listCreditNotesWireQuerySchema = z.strictObject({
   cursor: pageCursorSchema.optional(),
 });
 
+const listInvoiceRegisterWireQuerySchema = z.strictObject({
+  q: z.string().min(1).max(200).optional().meta({
+    description: 'Matches the customer’s name, the reference, or the invoice number.',
+  }),
+  contactId: z.uuid().optional(),
+  state: invoiceRegisterFilterSchema.optional().meta({
+    description: '`open` is every invoice with something still owed.',
+  }),
+  asOf: calendarDateSchema.optional().meta({
+    description: 'The caller’s today, which is what `overdue` is measured against.',
+  }),
+  sort: invoiceRegisterSortSchema.optional(),
+  order: sortOrderSchema.optional(),
+  limit: pageLimitQuery('invoices'),
+  cursor: pageCursorSchema.optional(),
+});
+
 export function registerInvoiceRoutes(app: App): void {
+  app.get(
+    '/v1/invoice-register',
+    {
+      onRequest: requireOrgScope,
+      schema: {
+        operationId: 'listInvoiceRegister',
+        summary: 'The invoices list, searched, sorted and paged',
+        description:
+          'What the Invoices page shows: who owes it, the state with the due date applied, what ' +
+          'is still owed and when it was last chased. Sorted by a heading a user picked, so a row ' +
+          'can move between pages when it changes — a client that must see every invoice exactly ' +
+          'once reads `GET /v1/invoices`.',
+        tags: [INVOICE_TAG],
+        querystring: listInvoiceRegisterWireQuerySchema,
+        response: { 200: invoiceRegisterPageSchema, ...ERROR_RESPONSES },
+      },
+    },
+    async (request): Promise<InvoiceRegisterPage> =>
+      listInvoiceRegister(request.query, getContext()),
+  );
+
   app.post(
     '/v1/invoices',
     {

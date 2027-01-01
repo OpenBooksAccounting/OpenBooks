@@ -39,7 +39,6 @@ const PAGE_LIMIT = 200;
 
 export const dunningKeys = {
   policies: ['dunning', 'policies'] as const,
-  overdue: (asOf: string) => ['dunning', 'overdue', asOf] as const,
 };
 
 export function useDunningPolicies(): UseQueryResult<
@@ -83,8 +82,9 @@ export function useCreateDunningPolicy(): UseMutationResult<
 
 export interface UpdatePolicyVariables {
   readonly policyId: string;
-  readonly name: string;
-  readonly stages: readonly DunningStage[];
+  readonly name?: string;
+  readonly isActive?: boolean;
+  readonly stages?: readonly DunningStage[];
 }
 
 /**
@@ -105,132 +105,22 @@ export function useUpdateDunningPolicy(): UseMutationResult<
       idempotencyKey,
       policyId,
       name,
+      isActive,
       stages,
     }: IdempotentVariables<UpdatePolicyVariables>) =>
       unwrap(
         await api.PATCH('/v1/dunning-policies/{policyId}', {
-          body: { name, stages: [...stages] },
+          // An absent field is left alone by the server, and `stages` may not be empty.
+          body: {
+            ...(name === undefined ? {} : { name }),
+            ...(isActive === undefined ? {} : { isActive }),
+            ...(stages === undefined ? {} : { stages: [...stages] }),
+          },
           params: { path: { policyId }, header: idempotencyHeader(idempotencyKey) },
         }),
       ),
     onSuccess: async () => {
       await invalidatePolicies(queryClient);
     },
-  });
-}
-
-export interface SetActiveVariables {
-  readonly policyId: string;
-  readonly isActive: boolean;
-}
-
-/** Pause (`isActive: false`) and resume (`isActive: true`) — the quick toggle, not the
- * form. `UpdateDunningPolicyRequest.isActive`'s own description says `POST …/deactivate` is
- * the preferred way to retire a policy and this field exists mainly so a full edit can also
- * flip it; a bare toggle is exactly the "also" case. */
-export function useSetDunningPolicyActive(): UseMutationResult<
-  DunningPolicy,
-  Error,
-  IdempotentVariables<SetActiveVariables>
-> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      idempotencyKey,
-      policyId,
-      isActive,
-    }: IdempotentVariables<SetActiveVariables>) =>
-      unwrap(
-        await api.PATCH('/v1/dunning-policies/{policyId}', {
-          body: { isActive },
-          params: { path: { policyId }, header: idempotencyHeader(idempotencyKey) },
-        }),
-      ),
-    onSuccess: async () => {
-      await invalidatePolicies(queryClient);
-    },
-  });
-}
-
-/**
- * The dedicated one-way retire (spec: "Prefer `POST …/deactivate`"). Kept as its own
- * mutation and its own confirmed control in `policy-list.tsx` rather than folded into the
- * pause toggle: pausing is reversible by the same click that made it, and deactivating is
- * the deliberate "stop chasing this ladder" action the ticket calls out separately.
- */
-export function useDeactivateDunningPolicy(): UseMutationResult<
-  DunningPolicy,
-  Error,
-  IdempotentVariables<{ policyId: string }>
-> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ idempotencyKey, policyId }: IdempotentVariables<{ policyId: string }>) =>
-      unwrap(
-        await api.POST('/v1/dunning-policies/{policyId}/deactivate', {
-          params: { path: { policyId }, header: idempotencyHeader(idempotencyKey) },
-        }),
-      ),
-    onSuccess: async () => {
-      await invalidatePolicies(queryClient);
-    },
-  });
-}
-
-/** One overdue invoice, flattened out of the aging report for the read-only panel. */
-export interface OverdueInvoice {
-  readonly documentId: string;
-  readonly documentNumber: string;
-  readonly contactName: string;
-  readonly dueDate: string;
-  readonly daysPastDue: number;
-  readonly outstanding: string;
-}
-
-/**
- * The overdue panel's data — the AR aging report, flattened and filtered to what dunning
- * would actually chase.
- *
- * There is no dunning-specific "what's overdue" endpoint; `GET /v1/reports/aging` is the
- * one source for it, and it returns a contact/bucket summary with the open documents
- * nested under `detail=true` (`components['schemas']['Aging']`,
- * `screens/money-in/aging.tsx` renders the same report in full). This hook asks for detail,
- * then keeps only the rows a reminder ladder is for: `invoice` rows (never `bill`,
- * `payment`, `credit_note` or `vendor_credit` — this is receivables, not the whole ledger)
- * that are actually past due (`daysPastDue` positive; `current` and the credit rows, whose
- * `daysPastDue` is null, are dropped). `asOf` is today and is not a control on this panel —
- * unlike the full aging report (D-40), this is "what needs chasing right now", not a
- * reproducible historical statement, so there is nothing to date-pick.
- */
-export function useOverdueInvoices(asOf: string): UseQueryResult<readonly OverdueInvoice[], Error> {
-  return useQuery({
-    queryKey: dunningKeys.overdue(asOf),
-    queryFn: async () => {
-      const aging = unwrap(
-        await api.GET('/v1/reports/aging', {
-          params: { query: { asOf, ledger: 'receivable', detail: 'true' } },
-        }),
-      );
-
-      const overdue: OverdueInvoice[] = [];
-      for (const row of aging.rows) {
-        for (const document of row.documents ?? []) {
-          if (document.documentType !== 'invoice') continue;
-          if (document.daysPastDue === null || document.daysPastDue <= 0) continue;
-          overdue.push({
-            documentId: document.documentId,
-            documentNumber: document.documentNumber,
-            contactName: row.contactName,
-            dueDate: document.dueDate ?? '',
-            daysPastDue: document.daysPastDue,
-            outstanding: document.outstanding,
-          });
-        }
-      }
-
-      // Furthest overdue first — what a person chasing invoices looks at first.
-      return overdue.sort((a, b) => b.daysPastDue - a.daysPastDue);
-    },
-    enabled: asOf !== '',
   });
 }

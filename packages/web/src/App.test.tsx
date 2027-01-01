@@ -173,7 +173,7 @@ describe('the route guard', () => {
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
   });
 
-  it('sends Customers and Vendors to Contacts with the role preset', async () => {
+  it('sends Customers to the plain contact list for someone who cannot see invoices', async () => {
     signedInAs(identity({ permissions: ['contacts.read'] }));
     renderAt('/customers');
 
@@ -189,15 +189,26 @@ describe('the route guard', () => {
     ['/disbursements', '/purchases', '?tab=payments'],
     ['/pay-bills', '/purchases', ''],
     ['/pay-bills?bill=bill-1', '/purchases/bills/bill-1', ''],
-  ])('redirects the old %s to its place on the Bills page', async (from, path, search) => {
+    ['/vendors', '/contacts', '?role=vendor'],
+    ['/recurring-invoices', '/sales', '?tab=recurring'],
+    ['/dunning', '/sales', '?reminders=open'],
+    ['/customer-statements', '/customers', '?tab=statements'],
+    ['/money', '/sales', '?tab=payments'],
+    ['/money?payment=p1', '/sales', '?tab=payments&payment=p1'],
+    ['/money?direction=made', '/purchases', '?tab=payments&view=made'],
+    ['/money?view=aging', '/reports', '?report=aging'],
+  ])('redirects the old %s to where it lives now', async (from, path, search) => {
     // Only the identity is answered: what the destination then loads is not under test.
     fetchMock.mockImplementation((input) =>
       new URL(input instanceof Request ? input.url : String(input)).pathname === '/v1/auth/me'
         ? Promise.resolve(
-            new Response(JSON.stringify(identity({})), {
-              status: 200,
-              headers: { 'content-type': 'application/json' },
-            }),
+            new Response(
+              JSON.stringify(identity({ permissions: ['contacts.read', 'invoices.read'] })),
+              {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              },
+            ),
           )
         : new Promise<Response>(() => {}),
     );

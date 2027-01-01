@@ -1643,6 +1643,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/customer-payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payments received, searched, sorted and paged
+         * @description Every payment received, newest first unless asked otherwise, with the invoices each is applied to and what is left of it. `total` and `totalAmount` cover every page. The list a screen sorts; `GET /v1/payments` is the one to read in full.
+         */
+        get: operations["listCustomerPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/customer-receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record payments received from one or more customers
+         * @description One payment per customer, each applied to the invoices named, with any credit notes used alongside it. One transaction: if any part is refused, nothing is recorded. Voiding a payment recorded here also gives back the credit used with it. `credits` additionally needs `credit_notes.write`.
+         */
+        post: operations["recordCustomerReceipts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/customer-statements": {
         parameters: {
             query?: never;
@@ -1652,7 +1692,7 @@ export interface paths {
         };
         /**
          * List rendered customer statements
-         * @description Every customer statement this org has rendered, newest first, optionally narrowed to one contact — each with a freshly signed download URL and a closing balance recomputed as at its own `asOf` (D-40’s reproducibility makes that the same figure the statement was rendered with).
+         * @description Customer statements this org has rendered, newest first, a page at a time, optionally narrowed to one contact — each with a freshly signed download URL and a closing balance recomputed as at its own `asOf` (D-40’s reproducibility makes that the same figure the statement was rendered with).
          */
         get: operations["listCustomerStatements"];
         put?: never;
@@ -1661,6 +1701,66 @@ export interface paths {
          * @description Renders one contact’s open items — the aging report (OB-065) for that contact, as at a date — into a branded PDF, stores it behind the StorageProvider, and records it so it can be re-downloaded. An optional `delivery.recipientEmail` also emails the customer a hosted link; a rejected send is reported as `status: "failed"` rather than as an error, since the artifact was genuinely rendered and stored regardless.
          */
         post: operations["createCustomerStatement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Customers and what they owe, searched, sorted and paged
+         * @description The Customers page’s list. A client that must see every contact exactly once reads `GET /v1/contacts`.
+         */
+        get: operations["listCustomers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/customers/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What customers owe, by how late it is
+         * @description Open invoices by age, with how many customers are in each. Live figures that total to the invoice list; the aging report is the reproducible one, and nets off credit.
+         */
+        get: operations["customersSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/customers/{contactId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One customer and where they stand
+         * @description The same figures as the list, for one contact.
+         */
+        get: operations["getCustomer"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1903,7 +2003,7 @@ export interface paths {
         put?: never;
         /**
          * Create a dunning policy
-         * @description Creates a policy with its full ladder of stages, active by default. Takes `invoices.send`: a policy governs sending, the same reason `POST …/send` on an invoice does.
+         * @description Creates a policy with its full ladder of stages, active, and turns any other off: an org has one reminder schedule at a time. Takes `invoices.send`: a policy governs sending, the same reason `POST …/send` on an invoice does.
          */
         post: operations["createDunningPolicy"];
         delete?: never;
@@ -1928,7 +2028,7 @@ export interface paths {
         head?: never;
         /**
          * Update a dunning policy
-         * @description An absent field is left unchanged. `stages`, when present, replaces the whole ladder.
+         * @description An absent field is left unchanged. `stages`, when present, replaces the whole ladder; what was already sent is remembered by its day, so nobody is reminded twice for the same one. Setting `isActive` to true turns every other policy off.
          */
         patch: operations["updateDunningPolicy"];
         trace?: never;
@@ -2576,6 +2676,26 @@ export interface paths {
          * @description Takes `members.write`. Revoking an already-revoked invitation succeeds and changes nothing — it is the same request stated twice. Revoking an *accepted* one is refused with `invite_already_accepted`: the person is a member now, and the operation that undoes that is removing them, which carries the last-Owner rule. An expired invitation may still be revoked; that is how an administrator says so on the list.
          */
         post: operations["revokeInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invoice-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The invoices list, searched, sorted and paged
+         * @description What the Invoices page shows: who owes it, the state with the due date applied, what is still owed and when it was last chased. Sorted by a heading a user picked, so a row can move between pages when it changes — a client that must see every invoice exactly once reads `GET /v1/invoices`.
+         */
+        get: operations["listInvoiceRegister"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8830,6 +8950,130 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description One customer and where they stand. */
+        CustomerAccount: {
+            /** @description Unapplied payments and credit notes, which can be used on an invoice (D-37). */
+            creditAvailable: components["schemas"]["MinorUnits"];
+            email: string | null;
+            /**
+             * Format: uuid
+             * @description The contact id.
+             */
+            id: string;
+            isActive: boolean;
+            lastPaymentDate: components["schemas"]["CalendarDate"] | null;
+            name: string;
+            /** @description The part of `owed` past its due date. */
+            overdue: components["schemas"]["MinorUnits"];
+            owed: components["schemas"]["MinorUnits"];
+            phone: string | null;
+        };
+        /** @description One customer and where they stand. */
+        CustomerAccountInput: {
+            /** @description Unapplied payments and credit notes, which can be used on an invoice (D-37). */
+            creditAvailable: components["schemas"]["MinorUnitsInput"];
+            email: string | null;
+            /**
+             * Format: uuid
+             * @description The contact id.
+             */
+            id: string;
+            isActive: boolean;
+            lastPaymentDate: components["schemas"]["CalendarDateInput"] | null;
+            name: string;
+            /** @description The part of `owed` past its due date. */
+            overdue: components["schemas"]["MinorUnitsInput"];
+            owed: components["schemas"]["MinorUnitsInput"];
+            phone: string | null;
+        };
+        /** @description One page of customers, in the order asked for. */
+        CustomerAccountPage: {
+            items: components["schemas"]["CustomerAccount"][];
+            nextCursor: components["schemas"]["PageCursor"] | null;
+            total: number;
+        };
+        /** @description One page of customers, in the order asked for. */
+        CustomerAccountPageInput: {
+            items: components["schemas"]["CustomerAccountInput"][];
+            nextCursor: components["schemas"]["PageCursorInput"] | null;
+            total: number;
+        };
+        /** @description One payment received, as the Invoices page lists it. */
+        CustomerPayment: {
+            amount: components["schemas"]["MinorUnits"];
+            /** Format: uuid */
+            contactId: string;
+            customerName: string;
+            date: components["schemas"]["CalendarDate"];
+            /** Format: uuid */
+            id: string;
+            /** @description The invoices it is applied to, each once. Empty once void: voiding removes them. */
+            invoices: {
+                /** @description The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion. */
+                documentNumber: string;
+                /** Format: uuid */
+                invoiceId: string;
+            }[];
+            reference: string | null;
+            /** @enum {string} */
+            state: "applied" | "to_apply" | "void";
+            /** @description What is left to apply, and so is credit for the customer. Zero once void. */
+            unapplied: components["schemas"]["MinorUnits"];
+        };
+        /** @description One payment received, as the Invoices page lists it. */
+        CustomerPaymentInput: {
+            amount: components["schemas"]["MinorUnitsInput"];
+            /** Format: uuid */
+            contactId: string;
+            customerName: string;
+            date: components["schemas"]["CalendarDateInput"];
+            /** Format: uuid */
+            id: string;
+            /** @description The invoices it is applied to, each once. Empty once void: voiding removes them. */
+            invoices: {
+                /** @description The org’s own gapless number for this document, unique per org and per document type (D-36). Null until the document is approved — a number reserved by a draft that was then discarded would leave a gap, and a gap is indistinguishable from a deletion. */
+                documentNumber: string;
+                /** Format: uuid */
+                invoiceId: string;
+            }[];
+            reference: string | null;
+            /** @enum {string} */
+            state: "applied" | "to_apply" | "void";
+            /** @description What is left to apply, and so is credit for the customer. Zero once void. */
+            unapplied: components["schemas"]["MinorUnitsInput"];
+        };
+        /** @description One page of payments received, in the order asked for. */
+        CustomerPaymentPage: {
+            /** @description Whether any matching payment is void, and so missing from `totalAmount`. */
+            hasVoided: boolean;
+            items: components["schemas"]["CustomerPayment"][];
+            nextCursor: components["schemas"]["PageCursor"] | null;
+            /** @description How many payments match the filters, across every page. */
+            total: number;
+            /** @description What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only. */
+            totalAmount: components["schemas"]["MinorUnits"];
+        };
+        /** @description One page of payments received, in the order asked for. */
+        CustomerPaymentPageInput: {
+            /** @description Whether any matching payment is void, and so missing from `totalAmount`. */
+            hasVoided: boolean;
+            items: components["schemas"]["CustomerPaymentInput"][];
+            nextCursor: components["schemas"]["PageCursorInput"] | null;
+            /** @description How many payments match the filters, across every page. */
+            total: number;
+            /** @description What the matching payments come to. Voided ones are left out, unless the filter asks for voided ones only. */
+            totalAmount: components["schemas"]["MinorUnitsInput"];
+        };
+        /** @description The payments recorded by one request. */
+        CustomerReceipts: {
+            /** @description The payments recorded, in request order. A receipt settled by credits alone has none. */
+            payments: components["schemas"]["Payment"][];
+        };
+        /** @description The payments recorded by one request. */
+        CustomerReceiptsInput: {
+            /** @description The payments recorded, in request order. A receipt settled by credits alone has none. */
+            payments: components["schemas"]["PaymentInput"][];
+        };
         /** @description A rendered customer statement and its artifact. */
         CustomerStatement: {
             asOf: components["schemas"]["CalendarDate"];
@@ -8886,13 +9130,45 @@ export interface components {
              */
             status: "generated" | "sent" | "failed";
         };
-        /** @description The org’s rendered customer statements, newest first. */
+        /** @description One page of the org’s rendered customer statements, newest first. */
         CustomerStatementList: {
+            nextCursor: components["schemas"]["PageCursor"] | null;
             statements: components["schemas"]["CustomerStatement"][];
+            total: number;
         };
-        /** @description The org’s rendered customer statements, newest first. */
+        /** @description One page of the org’s rendered customer statements, newest first. */
         CustomerStatementListInput: {
+            nextCursor: components["schemas"]["PageCursorInput"] | null;
             statements: components["schemas"]["CustomerStatementInput"][];
+            total: number;
+        };
+        /** @description What customers owe on open invoices, by how late it is. */
+        CustomersSummary: {
+            asOf: components["schemas"]["CalendarDate"];
+            /** @description Every bucket, in order, including the empty ones. */
+            buckets: {
+                amount: components["schemas"]["MinorUnits"];
+                /**
+                 * @description How far past its due date a document is, as at the report’s `asOf`. `current` is not yet due, including due exactly today.
+                 * @enum {string}
+                 */
+                bucket: "current" | "days1To30" | "days31To60" | "days61To90" | "days90Plus";
+                customers: number;
+            }[];
+        };
+        /** @description What customers owe on open invoices, by how late it is. */
+        CustomersSummaryInput: {
+            asOf: components["schemas"]["CalendarDateInput"];
+            /** @description Every bucket, in order, including the empty ones. */
+            buckets: {
+                amount: components["schemas"]["MinorUnitsInput"];
+                /**
+                 * @description How far past its due date a document is, as at the report’s `asOf`. `current` is not yet due, including due exactly today.
+                 * @enum {string}
+                 */
+                bucket: "current" | "days1To30" | "days31To60" | "days61To90" | "days90Plus";
+                customers: number;
+            }[];
         };
         /** @description The org’s default depreciation accounts (D-115), consulted only when a fixed asset does not nominate its own. Either may be null — an org with no registered assets yet has nominated neither. */
         DepreciationAccounts: {
@@ -10385,6 +10661,62 @@ export interface components {
             items: components["schemas"]["InvoiceSummaryInput"][];
             /** @description The cursor for the next page, or `null` when this is the last one. Presence is the only signal that more exists — a full page does not imply another, and a short page never means a truncated answer. */
             nextCursor: components["schemas"]["PageCursorInput"] | null;
+        };
+        /** @description One page of the invoice register, in the order asked for. */
+        InvoiceRegisterPage: {
+            items: components["schemas"]["InvoiceRegisterRow"][];
+            nextCursor: components["schemas"]["PageCursor"] | null;
+            /** @description How many invoices match the filters, across every page. */
+            total: number;
+        };
+        /** @description One page of the invoice register, in the order asked for. */
+        InvoiceRegisterPageInput: {
+            items: components["schemas"]["InvoiceRegisterRowInput"][];
+            nextCursor: components["schemas"]["PageCursorInput"] | null;
+            /** @description How many invoices match the filters, across every page. */
+            total: number;
+        };
+        /** @description One invoice as the Invoices page lists it. */
+        InvoiceRegisterRow: {
+            /** Format: uuid */
+            contactId: string;
+            /** @description Where a reminder goes. Null means one cannot be sent until there is one. */
+            customerEmail: string | null;
+            customerName: string;
+            documentNumber: string | null;
+            dueDate: components["schemas"]["CalendarDate"] | null;
+            gross: components["schemas"]["MinorUnits"];
+            /** Format: uuid */
+            id: string;
+            issueDate: components["schemas"]["CalendarDate"];
+            /** @description The last email that chased this invoice: a scheduled reminder, or the invoice sent again after it fell due. The first send, before the due date, is not a reminder. */
+            lastRemindedAt: string | null;
+            /** @description Total minus allocations. Zero on a draft or a void invoice (D-34). */
+            outstanding: components["schemas"]["MinorUnits"];
+            reference: string | null;
+            /** @enum {string} */
+            state: "draft" | "unpaid" | "part_paid" | "overdue" | "paid" | "void";
+        };
+        /** @description One invoice as the Invoices page lists it. */
+        InvoiceRegisterRowInput: {
+            /** Format: uuid */
+            contactId: string;
+            /** @description Where a reminder goes. Null means one cannot be sent until there is one. */
+            customerEmail: string | null;
+            customerName: string;
+            documentNumber: string | null;
+            dueDate: components["schemas"]["CalendarDateInput"] | null;
+            gross: components["schemas"]["MinorUnitsInput"];
+            /** Format: uuid */
+            id: string;
+            issueDate: components["schemas"]["CalendarDateInput"];
+            /** @description The last email that chased this invoice: a scheduled reminder, or the invoice sent again after it fell due. The first send, before the due date, is not a reminder. */
+            lastRemindedAt: string | null;
+            /** @description Total minus allocations. Zero on a draft or a void invoice (D-34). */
+            outstanding: components["schemas"]["MinorUnitsInput"];
+            reference: string | null;
+            /** @enum {string} */
+            state: "draft" | "unpaid" | "part_paid" | "overdue" | "paid" | "void";
         };
         /** @description An invoice in a list: the header, the totals and the settlement, and no lines — embedding them would make one page’s size depend on how many lines an org’s invoices happen to carry. */
         InvoiceSummary: {
@@ -12551,6 +12883,66 @@ export interface components {
             /** @description The journal’s own reference, or null. */
             reference: string | null;
         };
+        /** @description Payments received from one or more customers on one date, into one account. Recorded together: if any is refused, none is. */
+        RecordCustomerReceiptsRequest: {
+            /**
+             * Format: uuid
+             * @description The bank or cash account the money went into.
+             */
+            accountId: string;
+            date: components["schemas"]["CalendarDate"];
+            receipts: {
+                /** @description What the money settles. Anything left over is credit (D-37). */
+                allocations: {
+                    amount: components["schemas"]["MinorUnits"];
+                    /** Format: uuid */
+                    invoiceId: string;
+                }[];
+                /** @description The money received. Zero only when `credits` is not empty. */
+                amount: components["schemas"]["MinorUnits"];
+                /** Format: uuid */
+                contactId: string;
+                credits?: {
+                    amount: components["schemas"]["MinorUnits"];
+                    /** Format: uuid */
+                    creditNoteId: string;
+                    /** Format: uuid */
+                    invoiceId: string;
+                }[];
+                memo?: string | null;
+                reference?: string | null;
+            }[];
+        };
+        /** @description Payments received from one or more customers on one date, into one account. Recorded together: if any is refused, none is. */
+        RecordCustomerReceiptsRequestInput: {
+            /**
+             * Format: uuid
+             * @description The bank or cash account the money went into.
+             */
+            accountId: string;
+            date: components["schemas"]["CalendarDateInput"];
+            receipts: {
+                /** @description What the money settles. Anything left over is credit (D-37). */
+                allocations: {
+                    amount: components["schemas"]["MinorUnitsInput"];
+                    /** Format: uuid */
+                    invoiceId: string;
+                }[];
+                /** @description The money received. Zero only when `credits` is not empty. */
+                amount: components["schemas"]["MinorUnitsInput"];
+                /** Format: uuid */
+                contactId: string;
+                credits?: {
+                    amount: components["schemas"]["MinorUnitsInput"];
+                    /** Format: uuid */
+                    creditNoteId: string;
+                    /** Format: uuid */
+                    invoiceId: string;
+                }[];
+                memo?: string | null;
+                reference?: string | null;
+            }[];
+        };
         /** @description One line of a recurring template: the inputs `createInvoice` reprices each cycle, and none of what it computes — a template is not a posted document (D-35). */
         RecurringInvoiceLine: {
             /**
@@ -12617,6 +13009,8 @@ export interface components {
              * @enum {string}
              */
             taxMode: "exclusive" | "inclusive";
+            /** @description What the next invoice will come to, tax included, priced as the cycle will price it. Computed on read: changing a tax rate changes it. */
+            total: components["schemas"]["MinorUnits"];
         };
         /** @description A recurring invoice template: a customer, a schedule, and how to raise the invoice each cycle (D-75, D-76). `nextRunDate` and `lastRunDate` are the schedule state the engine reads and advances; `startDate` from the create request is not a field here — it seeded `nextRunDate` once and is gone. */
         RecurringInvoiceTemplateInput: {
@@ -12654,6 +13048,8 @@ export interface components {
              * @enum {string}
              */
             taxMode: "exclusive" | "inclusive";
+            /** @description What the next invoice will come to, tax included, priced as the cycle will price it. Computed on read: changing a tax rate changes it. */
+            total: components["schemas"]["MinorUnitsInput"];
         };
         /** @description One page of recurring invoice templates, oldest first by creation. */
         RecurringInvoiceTemplatePage: {
@@ -18352,10 +18748,93 @@ export interface operations {
             };
         };
     };
+    listCustomerPayments: {
+        parameters: {
+            query?: {
+                /** @description Matches the customer’s name, the reference, or an invoice number. */
+                q?: string;
+                contactId?: string;
+                /** @description `to_apply` is every payment with money still to apply to an invoice. */
+                state?: "applied" | "to_apply" | "void";
+                from?: components["schemas"]["CalendarDateInput"];
+                to?: components["schemas"]["CalendarDateInput"];
+                sort?: "date" | "customer" | "state" | "amount";
+                order?: "asc" | "desc";
+                /** @description How many payments to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
+                limit?: number;
+                cursor?: components["schemas"]["PageCursorInput"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPaymentPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    recordCustomerReceipts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required on every write (spec §12). Send one unique value per logical request and reuse it verbatim when retrying: the same key with the same request replays the original outcome, and the same key with a different request is refused with `idempotency_key_conflict`. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordCustomerReceiptsRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerReceipts"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listCustomerStatements: {
         parameters: {
             query?: {
+                /** @description Matches the customer’s name. */
+                q?: string;
                 contactId?: string;
+                /** @description How many statements to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
+                limit?: number;
+                cursor?: components["schemas"]["PageCursorInput"];
             };
             header?: never;
             path?: never;
@@ -18406,6 +18885,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerStatement"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listCustomers: {
+        parameters: {
+            query?: {
+                /** @description Matches the name, email or phone number. */
+                q?: string;
+                /** @description Defaults to `active`. `owes` is anyone with an open invoice, active or not. */
+                show?: "active" | "owes" | "inactive" | "all";
+                /** @description Only customers with an open invoice in this bucket. */
+                age?: "current" | "days1To30" | "days31To60" | "days61To90" | "days90Plus";
+                asOf?: components["schemas"]["CalendarDateInput"];
+                /** @description Defaults to `overdue`. */
+                sort?: "name" | "owed" | "overdue" | "lastPayment";
+                order?: "asc" | "desc";
+                /** @description How many customers to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
+                limit?: number;
+                cursor?: components["schemas"]["PageCursorInput"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerAccountPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    customersSummary: {
+        parameters: {
+            query?: {
+                asOf?: components["schemas"]["CalendarDateInput"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomersSummary"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getCustomer: {
+        parameters: {
+            query?: {
+                asOf?: components["schemas"]["CalendarDateInput"];
+            };
+            header?: never;
+            path: {
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerAccount"];
                 };
             };
             /** @description Default Response */
@@ -20541,6 +21127,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listInvoiceRegister: {
+        parameters: {
+            query?: {
+                /** @description Matches the customer’s name, the reference, or the invoice number. */
+                q?: string;
+                contactId?: string;
+                /** @description `open` is every invoice with something still owed. */
+                state?: "open" | "draft" | "unpaid" | "part_paid" | "overdue" | "paid" | "void";
+                asOf?: components["schemas"]["CalendarDateInput"];
+                sort?: "priority" | "customer" | "due" | "state" | "owed";
+                order?: "asc" | "desc";
+                /** @description How many invoices to return, at most. Over the maximum is refused rather than clamped, so a short page always means the list is short. */
+                limit?: number;
+                cursor?: components["schemas"]["PageCursorInput"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceRegisterPage"];
                 };
             };
             /** @description Default Response */

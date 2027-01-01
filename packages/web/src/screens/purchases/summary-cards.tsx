@@ -107,7 +107,12 @@ function Card({
       {children === null ? (
         <div className="mt-2 h-7 w-28 animate-pulse rounded bg-surface-sunken" aria-hidden />
       ) : (
-        <p className={cx('mt-1 text-2xl font-semibold tabular-nums', AMOUNT_TONE[tone])}>
+        <p
+          className={cx(
+            'mt-1 text-2xl font-semibold sm:text-xl lg:text-2xl tabular-nums',
+            AMOUNT_TONE[tone],
+          )}
+        >
           {children}
         </p>
       )}

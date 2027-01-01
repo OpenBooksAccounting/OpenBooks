@@ -30,6 +30,15 @@ import {
   contactIdBytes,
   selectContactById,
 } from '../../contacts/contacts.repository';
+import { selectTaxRates } from '../../invoices/ar-documents.repository';
+import {
+  NO_TAX_RATE,
+  minor,
+  money,
+  priceDocument,
+  quantityFromMicros,
+  toTaxRate,
+} from '../../invoices/pricing';
 import { requirePermission } from '../../permissions';
 import {
   TAX_RATE_RESOURCE,
@@ -246,6 +255,10 @@ async function toRecurringInvoiceTemplate(
   row: RecurringTemplateRow,
 ): Promise<RecurringInvoiceTemplate> {
   const lines = await selectRecurringTemplateLines(db, row.id);
+  const rates = await selectTaxRates(
+    db,
+    lines.flatMap((line) => (line.tax_rate_id === null ? [] : [line.tax_rate_id])),
+  );
 
   return {
     id: bufferToUuid(row.id),
@@ -269,5 +282,19 @@ async function toRecurringInvoiceTemplate(
     endDate: row.end_date,
     isActive: row.is_active !== 0,
     lines: lines.map(toRecurringInvoiceLine),
+    total: minor(
+      priceDocument(
+        lines.map((line) => {
+          const rate =
+            line.tax_rate_id === null ? undefined : rates.get(line.tax_rate_id.toString('hex'));
+          return {
+            quantity: quantityFromMicros(line.quantity_micros),
+            unitAmount: money(line.unit_amount_minor),
+            rate: rate === undefined ? NO_TAX_RATE : toTaxRate(rate.rate_ppm),
+          };
+        }),
+        row.tax_mode as TaxMode,
+      ).totals.gross,
+    ).toString(),
   };
 }

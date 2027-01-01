@@ -375,7 +375,7 @@ function DocumentNotices({
  * A `204` (no term, a simple term, or the window has passed) renders nothing, which is the
  * ordinary case and not a failure — most invoices are not mid-discount-window.
  */
-function DiscountHint({
+export function DiscountHint({
   targetId,
   asOfDate,
 }: {

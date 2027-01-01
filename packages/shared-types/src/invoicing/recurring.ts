@@ -210,6 +210,11 @@ export const recurringInvoiceTemplateSchema = z
         'would fall after `endDate`, and settable by hand through the update request.',
     }),
     lines: z.array(recurringInvoiceLineSchema),
+    total: minorUnitsSchema.meta({
+      description:
+        'What the next invoice will come to, tax included, priced as the cycle will price it. ' +
+        'Computed on read: changing a tax rate changes it.',
+    }),
   })
   .meta({
     id: 'RecurringInvoiceTemplate',

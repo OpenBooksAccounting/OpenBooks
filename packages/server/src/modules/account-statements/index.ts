@@ -15,7 +15,7 @@
  * | Operation                                | Callers                                          |
  * | ------------------------------------------ | --------------------------------------------------- |
  * | `createCustomerStatement(input, ctx)`    | `transport/routes/customer-statements.ts`        |
- * | `listCustomerStatements(contactId, ctx)` | `transport/routes/customer-statements.ts`        |
+ * | `listCustomerStatements(query, ctx)`     | `transport/routes/customer-statements.ts`        |
  * | `getPublicStatementArtifact(token)`      | `transport/routes/public-statements.ts`          |
  *
  * There is no route for `mintStatementToken`/`verifyStatementToken` themselves —

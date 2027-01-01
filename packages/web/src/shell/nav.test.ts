@@ -20,13 +20,7 @@ describe('visibleNavSections', () => {
     );
     const sales = sections.find((section) => section.label === 'Sales');
     expect(sales?.to).toBeUndefined();
-    expect(sales?.items.map((item) => item.label)).toEqual([
-      'Invoices',
-      'Recurring invoices',
-      'Payment reminders',
-      'Customers',
-      'Payments received',
-    ]);
+    expect(sales?.items.map((item) => item.label)).toEqual(['Invoices', 'Customers']);
     expect(
       sections.find((section) => section.label === 'Purchases')?.items.map((i) => i.label),
     ).toEqual(['Bills', 'Vendors']);
@@ -38,7 +32,6 @@ describe('visibleNavSections', () => {
     ).flatMap((section) => section.items);
     const to = (label: string): string | undefined => items.find((i) => i.label === label)?.to;
     expect(to('Invoices')).toBe('/sales');
-    expect(to('Payment reminders')).toBe('/dunning');
     expect(to('Bills')).toBe('/purchases');
     expect(to('Journal entries')).toBe('/journals');
     expect(to('Close')).toBe('/settings#fiscal-periods');
@@ -48,6 +41,13 @@ describe('visibleNavSections', () => {
     'offers one Bills item to someone who holds only %s',
     (permission) => {
       expect(labels([permission])).toEqual(['Home', 'Purchases', 'Bills']);
+    },
+  );
+
+  it.each(['invoices.read', 'credit_notes.read', 'payments_received.read'])(
+    'offers one Invoices item to someone who holds only %s',
+    (permission) => {
+      expect(labels([permission])).toEqual(['Home', 'Sales', 'Invoices']);
     },
   );
 
@@ -61,15 +61,8 @@ describe('visibleNavSections', () => {
     expect(settings?.groups?.[1]?.items.map((i) => i.label)).toEqual(['Automations', 'Work queue']);
   });
 
-  it('drops sections with no surviving item, keeping Customer statements in Sales', () => {
-    expect(labels(['reports.read'])).toEqual([
-      'Home',
-      'Sales',
-      'Customer statements',
-      'Reports',
-      'Reports',
-      'Statement packages',
-    ]);
+  it('drops sections with no surviving item', () => {
+    expect(labels(['reports.read'])).toEqual(['Home', 'Reports', 'Reports', 'Statement packages']);
   });
 });
 

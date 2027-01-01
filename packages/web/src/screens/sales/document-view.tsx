@@ -21,16 +21,17 @@ import type { ActionMenuItem } from '../../components';
 import { cx } from '../../lib/cx';
 import { formatTimestamp, todayLocal } from '../../lib/dates';
 import { useIsCompact } from '../../lib/use-viewport';
-import { RecordPaymentDialog } from '../money-in/record-payment-dialog';
+import { ReceivePanel } from '../receive/receive-panel';
 import { AllocateDialog } from './allocate-dialog';
 import { sendInvoice } from './delivery-client';
 import type { InvoiceDelivery } from './delivery-client';
 import { SalesDocumentHeader, numberLabel } from './document-header';
+import { invalidateInvoicesPage } from './invalidate';
 import { isOverdue } from './invoice-list';
 import { MobileDocumentView } from './mobile-document-view';
 import { PaymentHistory } from './payment-history';
 import { PostalAddress } from './postal-address';
-import { apiFor, deleteAllocation, salesKeys } from './queries';
+import { apiFor, deleteAllocation } from './queries';
 import type {
   Allocation,
   CreditNote,
@@ -172,11 +173,7 @@ export function DocumentView({
   const token = preconditionToken(failure);
 
   function refresh(): void {
-    void queryClient.invalidateQueries({ queryKey: salesKeys.document(kind, document.id) });
-    void queryClient.invalidateQueries({ queryKey: salesKeys.list(kind) });
-    // The credit picker reads this customer's open invoices, and an allocation just
-    // changed what is outstanding on one of them.
-    void queryClient.invalidateQueries({ queryKey: salesKeys.openInvoices(document.contactId) });
+    void invalidateInvoicesPage(queryClient);
     onChanged();
   }
 
@@ -499,17 +496,25 @@ export function DocumentView({
     />
   );
 
-  const recordDialog = kind === 'invoice' && (
-    <RecordPaymentDialog
-      open={recording}
-      onOpenChange={setRecording}
-      // The dialog toasts "Payment recorded" itself; this only refreshes what is owed.
-      onRecorded={refresh}
-      initial={{
-        direction: 'received',
-        contactId: document.contactId,
-        allocateTo: { documentId: document.id },
+  const recordDialog = recording && 'dueDate' in document && (
+    <ReceivePanel
+      start={{
+        kind: 'invoices',
+        invoices: [
+          {
+            invoiceId: document.id,
+            contactId: document.contactId,
+            customerName: contact?.displayName ?? 'Unknown contact',
+            documentNumber: document.documentNumber,
+            dueDate: document.dueDate,
+            outstanding: document.settlement.outstanding,
+          },
+        ],
       }}
+      onClose={() => {
+        setRecording(false);
+      }}
+      onReceived={refresh}
     />
   );
 

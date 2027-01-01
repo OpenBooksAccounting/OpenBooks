@@ -2,11 +2,12 @@ import type { AllocationInput } from '@openbooks/shared-types';
 
 import type { TenantDatabase } from '../../db';
 import type { ValidationIssue } from '../../errors';
-import { PreconditionFailedError, ValidationError, assertFound } from '../../errors';
+import { NotFoundError, PreconditionFailedError, ValidationError, assertFound } from '../../errors';
 
 import type { DocumentRow } from './allocations.repository';
 import {
   DOCUMENT_RESOURCE,
+  allocatedFromDocument,
   allocatedToDocument,
   documentIdBytes,
   documentTotal,
@@ -86,10 +87,56 @@ export interface AllocationSource {
   /** What it is called when it runs out. */
   readonly label: 'payment' | 'credit note' | 'vendor credit' | 'discount';
   /**
-   * The payment this discount or vendor credit is being issued with, so that
-   * voiding the payment unwinds it too. Absent when it is applied on its own.
+   * The payment this discount or credit is being recorded with, so that voiding
+   * the payment unwinds it too. Absent when it is applied on its own.
    */
   readonly issuedWithPaymentId?: Buffer;
+}
+
+/**
+ * Locks a credit note or vendor credit and refuses one that has no credit to give.
+ *
+ * Taken before any target's lock, so every path that spends a credit acquires the
+ * two in the same order.
+ */
+export async function lockCreditSource(
+  db: TenantDatabase,
+  side: SubledgerSide,
+  id: Buffer,
+): Promise<DocumentRow> {
+  const documentType = side === 'receivable' ? 'credit_note' : 'vendor_credit';
+  const label = side === 'receivable' ? 'credit note' : 'vendor credit';
+  const document = assertFound(await selectDocumentByIdForUpdate(db, side, id), DOCUMENT_RESOURCE);
+
+  // An id naming an invoice is not a credit note that exists elsewhere — it is
+  // no credit note at all, so it is the same 404 an unknown id gets (A7's shape,
+  // applied within an org rather than across them).
+  if (document.document_type !== documentType) throw new NotFoundError(DOCUMENT_RESOURCE);
+
+  if (document.journal_id === null) {
+    throw new PreconditionFailedError(
+      'document_not_approved',
+      `This ${label} is still a draft, so there is no credit to apply. Approving it is what ` +
+        'posts the journal the credit comes from.',
+    );
+  }
+  if (document.void_journal_id !== null) {
+    throw new PreconditionFailedError(
+      'document_void',
+      `This ${label} has been voided: its journal is reversed, so the credit no longer exists.`,
+    );
+  }
+
+  return document;
+}
+
+/** What a locked credit has left to give: its total minus what it has already given. */
+export async function creditRemaining(
+  db: TenantDatabase,
+  side: SubledgerSide,
+  id: Buffer,
+): Promise<bigint> {
+  return (await documentTotal(db, side, id)) - (await allocatedFromDocument(db, side, id));
 }
 
 /**

@@ -135,7 +135,7 @@ green), and **OB-094** is subsumed. Nothing on this list remains outstanding.
 ledger asset-account picker (D-46) and deactivates/reactivates it, with `deactivateBankAccount`
 refusing an account that has an open reconciliation session (`bank_account_has_open_session`).
 
-### Initiative UX — UI usability & design system (BUILT — gate-green; OB-257…OB-292 + OB-295 + OB-297, D-UX-1…D-UX-16; OB-293/294 open)
+### Initiative UX — UI usability & design system (BUILT — gate-green; OB-257…OB-292 + OB-295 + OB-297 + OB-298, D-UX-1…D-UX-17; OB-293/294 open)
 
 **UX is BUILT (2026-11-06): `yarn check` green with 3,408 tests across 336 files (up from 3,230), and all 18 e2e narratives pass, mobile-smoke included.** It is 34 commits on `develop` (`47adaef`…`0cfca4e`), not pushed or deployed yet. Every ticket OB-257…OB-292 landed. The orchestration model held: an Opus orchestrator pinned the contracts, owned tokens, barrel, shell and integration, and ran the gate. Twenty-eight Sonnet streams worked in the main tree, never more than about 10 at once. Each owned a disjoint `screens/<dir>`, self-verified with `tsc`, per-file eslint and `vitest`, and was committed per ticket after the orchestrator re-ran its tests and lint.
 
@@ -208,6 +208,21 @@ three faults found on the way:
   discount still counted as owed by that amount.
 - **Part-used vendor credits were never offered** when paying, because the query asked for
   `status=approved` and a part-used credit is `part_paid`.
+
+**Added after the build: OB-298, the Invoices and Customers pages (D-UX-17, 2027-01-01).** It also
+fixed three faults in payment reminders:
+
+- **A schedule could not be edited once it had sent anything.** Saving deleted and re-inserted every
+  stage, and `dunning_sends` RESTRICTs the delete, so the save failed with a server error. Stages are
+  now matched by their day; one taken off the schedule after it has sent keeps its row with a null
+  `stage_number`.
+- **Reminders went back down the ladder.** After the last reminder, the next-latest unsent one came
+  due the following day, so a customer already sent the final notice then got the earlier, gentler
+  ones. The sweep now only goes up: nothing at or before the latest day already sent.
+- **Several active policies each emailed the same customer.** One is active at a time.
+
+Schema, edited in place (D-15): `ar_allocations.issued_with_payment_id`, and `dunning_stages.stage_number`
+is nullable. An existing database needs both applied by hand.
 
 **Open: OB-293, server gaps the UI routes around (D-UX-14):**
 
@@ -355,6 +370,22 @@ their ticket starts.
   `GET /v1/bills` and `GET /v1/payments`, whose immutable order D-21 promises to anything that must
   read every row once. The waiting queue is still one response, because a selection to issue spans
   pages; it is sorted and paged in the browser.
+- **[D-UX-17] Sales is three entries: Invoices, Estimates, Customers** (owner, 2027-01-01, from a
+  clickable mockup). Recurring invoices, credit notes and payments received are tabs of `/sales`;
+  statements are a tab of `/customers`, which also gains a page per customer. Estimates stays apart,
+  as Purchase orders does: nothing is owed yet. The old URLs redirect, and the aging report moved from
+  `/money` to Reports, because it covers bills as well.
+  **Receiving money** is a side panel: one payment per customer, oldest invoice first, a credit note
+  offered, and anything over kept as credit. `POST /v1/customer-receipts` records all of it in one
+  transaction, unlike bill payments (D-63), because nothing has yet happened at a bank that a refusal
+  elsewhere should not undo. A credit used with a payment remembers it, so voiding gives both back.
+  **One reminder schedule per org.** `dunning_policies` and its endpoints stay, and turning one on
+  turns the others off. The late-fee field is not on the screen, because nothing charges it; a stored
+  value is kept.
+  **Lists** (`/v1/invoice-register`, `/v1/customer-payments`, `/v1/customers`) follow D-UX-16's rule.
+  "Owes you" is open invoices before credit, so it totals to the invoice list; a statement's balance
+  is that less credit. Balances need `invoices.read`, so someone without it gets the plain contact
+  list.
 - **[D-UX-13] The browser scanner is a script, not a spec.** D-26 keeps e2e to one narrative per
   milestone, so the audit's contrast, size and target scanner lives at
   `packages/e2e/scripts/ui-scan.mjs`. It emits a JSON report per route in both themes at

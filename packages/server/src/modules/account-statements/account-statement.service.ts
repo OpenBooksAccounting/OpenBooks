@@ -2,13 +2,24 @@ import type {
   CreateCustomerStatementRequest,
   CustomerStatement,
   CustomerStatementList,
+  ListCustomerStatementsQuery,
 } from '@openbooks/shared-types';
-import { createCustomerStatementRequestSchema } from '@openbooks/shared-types';
+import {
+  createCustomerStatementRequestSchema,
+  listCustomerStatementsQuerySchema,
+} from '@openbooks/shared-types';
 
 import { getContext } from '../../context';
 import type { RequestContext } from '../../context';
 import type { TenantDatabase } from '../../db';
-import { bufferToUuid, newUuid, orgScope as toOrgId, tenantDb, uuidToBuffer } from '../../db';
+import {
+  bufferToUuid,
+  newUuid,
+  orgScope as toOrgId,
+  resolvePageLimit,
+  tenantDb,
+  uuidToBuffer,
+} from '../../db';
 import { assertFound, InternalError, parseInput, UnauthenticatedError } from '../../errors';
 import { outboundEmail, storageProvider } from '../../providers';
 import type { BrandingRow, OrgIdentityRow } from '../branding/branding.repository';
@@ -33,7 +44,6 @@ import type { CustomerStatementRow } from './account-statement.repository';
 import {
   insertCustomerStatement,
   listCustomerStatements as selectCustomerStatements,
-  selectContactNames,
   selectUserDisplayNames,
 } from './account-statement.repository';
 import { mintStatementToken } from './token';
@@ -49,7 +59,7 @@ import { mintStatementToken } from './token';
  * | Operation                                    | Permission     |
  * | --------------------------------------------- | -------------- |
  * | `createCustomerStatement(input, ctx)`        | `reports.read` |
- * | `listCustomerStatements(contactId, ctx)`     | `reports.read` |
+ * | `listCustomerStatements(query, ctx)`         | `reports.read` |
  *
  * Gated by `reports.read` alone, the same rationale
  * `statement-package.service.ts`'s header states: a statement is `getAging`
@@ -232,18 +242,18 @@ export async function createCustomerStatement(
 }
 
 /**
- * Every statement this org has rendered, newest first, optionally narrowed to one
- * contact — each with a freshly minted signed `downloadUrl` (the wire contract's
- * own convention, `statementPackageSchema`'s doc comment, restated for
- * `customerStatementSchema`) and a recomputed `closingBalanceMinor` (see the file
- * header). `publicUrl` is always `null` on a list row, for the same header's
- * reason.
+ * One page of the org's rendered statements, newest first, searched by customer name
+ * or narrowed to one contact — each with a freshly minted signed `downloadUrl` and a
+ * recomputed `closingBalanceMinor` (see the file header), which is an aging read per
+ * row and so is done for the page only. `publicUrl` is always `null` on a list row,
+ * for the same header's reason.
  */
 export async function listCustomerStatements(
-  contactId: string | undefined,
+  query: ListCustomerStatementsQuery = {},
   ctx: RequestContext = getContext('listCustomerStatements()'),
 ): Promise<CustomerStatementList> {
   await requirePermission(ctx, 'reports.read');
+  const request = parseInput(listCustomerStatementsQuerySchema, query);
 
   const db = tenantDb(toOrgId(ctx.orgId));
 
@@ -252,47 +262,36 @@ export async function listCustomerStatements(
   // the same answer a contact this org genuinely has none for produces — not a
   // distinguishable error the filter's shape alone would give away.
   let contactFilter: Buffer | undefined;
-  if (contactId !== undefined) {
-    const bytes = contactIdBytes(contactId);
-    if (bytes === undefined) return { statements: [] };
-    contactFilter = bytes;
+  if (request.contactId !== undefined) {
+    contactFilter = contactIdBytes(request.contactId);
+    if (contactFilter === undefined) return { statements: [], nextCursor: null, total: 0 };
   }
 
-  const rows = await selectCustomerStatements(db, contactFilter);
-
-  const [names, contactNames] = await Promise.all([
-    selectUserDisplayNames(rows.map((row) => row.generatedByUserId)),
-    selectContactNames(
-      db,
-      rows.map((row) => row.contactId),
-    ),
-  ]);
-
-  const statements = await Promise.all(
-    rows.map(async (row) => {
-      const contactName = contactNames.get(row.contactId.toString('hex'));
-      if (contactName === undefined) {
-        // `fk_customer_statements_contact` is `ON DELETE RESTRICT`; a statement
-        // naming a contact that cannot be read would mean that constraint is gone.
-        throw new InternalError(
-          'A customer statement names a contact that could not be read; ' +
-            'fk_customer_statements_contact should make that impossible.',
-        );
-      }
-
-      const closingBalanceMinor = await closingBalanceFor(
-        ctx,
-        bufferToUuid(row.contactId),
-        row.asOf,
-      );
-      const authorUuid = bufferToUuid(row.generatedByUserId);
-      const authorName = names.get(row.generatedByUserId.toString('hex')) ?? null;
-
-      return toWire(row, contactName, closingBalanceMinor, null, authorUuid, authorName);
-    }),
+  const page = await selectCustomerStatements(
+    db,
+    {
+      ...(request.q === undefined ? {} : { q: request.q }),
+      ...(contactFilter === undefined ? {} : { contactId: contactFilter }),
+    },
+    { limit: resolvePageLimit(request.limit), cursor: request.cursor },
   );
 
-  return { statements };
+  const names = await selectUserDisplayNames(page.rows.map((row) => row.generatedByUserId));
+
+  const statements = await Promise.all(
+    page.rows.map(async (row) =>
+      toWire(
+        row,
+        row.contactName,
+        await closingBalanceFor(ctx, bufferToUuid(row.contactId), row.asOf),
+        null,
+        bufferToUuid(row.generatedByUserId),
+        names.get(row.generatedByUserId.toString('hex')) ?? null,
+      ),
+    ),
+  );
+
+  return { statements, nextCursor: page.nextCursor, total: page.total };
 }
 
 async function closingBalanceFor(

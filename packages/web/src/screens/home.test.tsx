@@ -157,7 +157,7 @@ describe('Home', () => {
     expect(owed.getByText('$1,500.00 late')).toBeVisible();
     expect(owed.getByRole('link', { name: '2 overdue invoices' })).toHaveAttribute(
       'href',
-      '/sales?card=overdue',
+      '/sales?state=overdue',
     );
 
     const owe = within(screen.getByRole('region', { name: 'You owe' }));
@@ -203,7 +203,7 @@ describe('Home', () => {
     expect(await ages.findByText('$7,410.00 is late')).toBeVisible();
     expect(ages.getByRole('link', { name: 'Open aging' })).toHaveAttribute(
       'href',
-      '/money?view=aging',
+      '/reports?report=aging',
     );
   });
 

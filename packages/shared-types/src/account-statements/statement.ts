@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { calendarDateSchema } from '../wire';
+import { calendarDateSchema, pageCursorSchema, pageQueryShape } from '../wire';
 
 /**
  * The customer statement-of-account wire contract (OB-220, ROADMAP part 1).
@@ -103,14 +103,28 @@ export const customerStatementSchema = z
 
 export type CustomerStatement = z.infer<typeof customerStatementSchema>;
 
-/** The envelope convention: newest first, unpaginated in v1. Optionally one customer. */
+/** `q` matches the customer's name. Newest first, always. */
+export const listCustomerStatementsQuerySchema = z.strictObject({
+  ...pageQueryShape,
+  q: z.string().trim().min(1).max(200).optional(),
+  contactId: z.uuid().optional(),
+});
+
+export type ListCustomerStatementsQuery = z.input<typeof listCustomerStatementsQuerySchema>;
+
+/**
+ * Newest first. Paged, because each row's balance is recomputed from the ledger as it is
+ * read, so a list of every statement ever made would cost an aging run per row.
+ */
 export const customerStatementListSchema = z
   .strictObject({
     statements: z.array(customerStatementSchema),
+    nextCursor: pageCursorSchema.nullable(),
+    total: z.int().nonnegative(),
   })
   .meta({
     id: 'CustomerStatementList',
-    description: 'The org’s rendered customer statements, newest first.',
+    description: 'One page of the org’s rendered customer statements, newest first.',
   });
 
 export type CustomerStatementList = z.infer<typeof customerStatementListSchema>;

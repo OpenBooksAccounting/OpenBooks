@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesSummaryCards } from './summary-cards';
-import type { InvoiceCardFilter } from './invoice-list';
+import type { InvoiceSummaryFilter } from './summary-cards';
 import type { InvoicesSummary, InvoicesSummaryResult } from './queries';
 
 /**
@@ -30,8 +30,9 @@ function result(partial: Partial<InvoicesSummaryResult>): InvoicesSummaryResult 
 function cards(
   partial: Partial<InvoicesSummaryResult>,
   props?: {
-    activeFilter?: InvoiceCardFilter | null;
-    onSelectFilter?: (filter: InvoiceCardFilter) => void;
+    activeFilter?: InvoiceSummaryFilter | null;
+    onSelectFilter?: (filter: InvoiceSummaryFilter) => void;
+    onShowPayments?: () => void;
   },
 ) {
   return (
@@ -39,6 +40,7 @@ function cards(
       summary={result(partial)}
       activeFilter={props?.activeFilter ?? null}
       onSelectFilter={props?.onSelectFilter ?? (() => {})}
+      {...(props?.onShowPayments === undefined ? {} : { onShowPayments: props.onShowPayments })}
     />
   );
 }
@@ -50,20 +52,21 @@ describe('InvoicesSummaryCards', () => {
     expect(screen.getByText('$343.78')).toBeInTheDocument();
     expect(screen.getByText('$1,125.00')).toBeInTheDocument();
     expect(screen.getByText('$2,500.00')).toBeInTheDocument();
-    expect(screen.getByText('Across 3 open invoices')).toBeInTheDocument();
-    expect(screen.getByText('2 overdue')).toBeInTheDocument();
+    expect(screen.getByText('Across 3 invoices')).toBeInTheDocument();
+    expect(screen.getByText('2 invoices late')).toBeInTheDocument();
   });
 
-  it('singularises the open-invoice count', () => {
-    render(cards({ data: { ...DATA, openCount: 1 } }));
+  it('singularises the invoice counts', () => {
+    render(cards({ data: { ...DATA, openCount: 1, overdueCount: 1 } }));
 
-    expect(screen.getByText('Across 1 open invoice')).toBeInTheDocument();
+    expect(screen.getByText('Across 1 invoice')).toBeInTheDocument();
+    expect(screen.getByText('1 invoice late')).toBeInTheDocument();
   });
 
   it('shows a placeholder rather than a figure while loading', () => {
     render(cards({ data: null }));
 
-    expect(screen.getByText('Total unpaid')).toBeInTheDocument();
+    expect(screen.getByText('Owed to you')).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).toBeNull();
   });
 
@@ -85,18 +88,38 @@ describe('InvoicesSummaryCards', () => {
     const user = userEvent.setup();
     render(cards({ data: DATA }, { onSelectFilter }));
 
-    await user.click(screen.getByRole('button', { name: /Total overdue/ }));
+    await user.click(screen.getByRole('button', { name: /^Overdue:/ }));
     expect(onSelectFilter).toHaveBeenCalledWith('overdue');
+  });
+
+  it('leads to the payments from the received card, which is not a filter', async () => {
+    const onShowPayments = vi.fn();
+    const onSelectFilter = vi.fn();
+    const user = userEvent.setup();
+    render(cards({ data: DATA }, { onShowPayments, onSelectFilter }));
+
+    const received = screen.getByRole('button', { name: /Received, last 30 days/ });
+    expect(received).not.toHaveAttribute('aria-pressed');
+    await user.click(received);
+    expect(onShowPayments).toHaveBeenCalled();
+    expect(onSelectFilter).not.toHaveBeenCalled();
+  });
+
+  it('is only a figure for someone who cannot see payments', () => {
+    render(cards({ data: DATA }));
+
+    expect(screen.queryByRole('button', { name: /Received/ })).toBeNull();
+    expect(screen.getByText('$2,500.00')).toBeInTheDocument();
   });
 
   it('marks the active card pressed and leaves the others unpressed', () => {
     render(cards({ data: DATA }, { activeFilter: 'unpaid' }));
 
-    expect(screen.getByRole('button', { name: /Total unpaid/ })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /Owed to you/ })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    expect(screen.getByRole('button', { name: /Total overdue/ })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Overdue:/ })).toHaveAttribute(
       'aria-pressed',
       'false',
     );

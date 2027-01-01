@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   InfiniteData,
+  QueryClient,
   UseInfiniteQueryResult,
   UseMutationResult,
 } from '@tanstack/react-query';
@@ -51,6 +52,15 @@ export const NO_CONTACT_FILTERS: ContactFilters = {
  * explains why that is a security control rather than a freshness one).
  */
 const CONTACTS_SCOPE = ['contacts'] as const;
+
+/** A contact's name and email are also on the Customers page and the invoice list. */
+async function invalidateContacts(queryClient: QueryClient): Promise<void> {
+  await Promise.all(
+    [CONTACTS_SCOPE, ['customers'], ['sales', 'register'], ['sales', 'contacts']].map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey }),
+    ),
+  );
+}
 
 export function contactListQueryKey(filters: ContactFilters): readonly unknown[] {
   return [...CONTACTS_SCOPE, 'list', filters];
@@ -141,7 +151,7 @@ export function useCreateContact(): UseMutationResult<
         }),
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CONTACTS_SCOPE });
+      await invalidateContacts(queryClient);
     },
   });
 }
@@ -167,7 +177,7 @@ export function useUpdateContact(): UseMutationResult<
         }),
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CONTACTS_SCOPE });
+      await invalidateContacts(queryClient);
     },
   });
 }
@@ -201,7 +211,7 @@ export function useSetContactActive(): UseMutationResult<
             }),
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CONTACTS_SCOPE });
+      await invalidateContacts(queryClient);
     },
   });
 }
@@ -230,7 +240,7 @@ export function useDeleteContact(): UseMutationResult<
       }
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CONTACTS_SCOPE });
+      await invalidateContacts(queryClient);
     },
   });
 }

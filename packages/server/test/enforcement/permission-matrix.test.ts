@@ -71,6 +71,7 @@ import {
   reactivateContact,
   updateContact,
 } from '../../src/modules/contacts';
+import { customersSummary, getCustomer, listCustomers } from '../../src/modules/customers';
 import {
   archiveDimension,
   archiveDimensionValue,
@@ -137,6 +138,7 @@ import {
   getInvoice,
   invoicesSummary,
   listCreditNotes,
+  listInvoiceRegister,
   listInvoices,
   updateCreditNote,
   updateInvoice,
@@ -175,6 +177,8 @@ import {
   deleteAllocation,
   getPayment,
   listPayments,
+  listCustomerPayments,
+  recordCustomerReceipts,
   recordPayment,
   updatePayment,
   voidPayment,
@@ -1607,7 +1611,7 @@ const OPERATIONS: readonly Operation[] = [
     name: 'listCustomerStatements',
     operationId: 'listCustomerStatements',
     permission: 'reports.read',
-    call: (s) => listCustomerStatements(undefined, s.ctx),
+    call: (s) => listCustomerStatements({}, s.ctx),
   },
   {
     name: 'exportReport',
@@ -1749,6 +1753,34 @@ const OPERATIONS: readonly Operation[] = [
     operationId: 'listInvoices',
     permission: 'invoices.read',
     call: (s) => listInvoices({}, s.ctx),
+  },
+  {
+    name: 'listInvoiceRegister',
+    operationId: 'listInvoiceRegister',
+    permission: 'invoices.read',
+    call: (s) => listInvoiceRegister({}, s.ctx),
+  },
+  // A customer's balance is a fact about invoices, so each of these needs both keys.
+  {
+    name: 'listCustomers',
+    operationId: 'listCustomers',
+    permission: 'contacts.read',
+    thenRequires: ['invoices.read'],
+    call: (s) => listCustomers({}, s.ctx),
+  },
+  {
+    name: 'customersSummary',
+    operationId: 'customersSummary',
+    permission: 'contacts.read',
+    thenRequires: ['invoices.read'],
+    call: (s) => customersSummary({}, s.ctx),
+  },
+  {
+    name: 'getCustomer',
+    operationId: 'getCustomer',
+    permission: 'contacts.read',
+    thenRequires: ['invoices.read'],
+    call: (s) => getCustomer(s.partyId, {}, s.ctx),
   },
   {
     name: 'invoicesSummary',
@@ -2099,6 +2131,27 @@ const OPERATIONS: readonly Operation[] = [
         },
         s.ctx,
       ),
+  },
+  {
+    name: 'recordCustomerReceipts',
+    operationId: 'recordCustomerReceipts',
+    permission: 'payments_received.write',
+    thenRequires: ['journals.post'],
+    call: (s) =>
+      recordCustomerReceipts(
+        {
+          date: s.date,
+          accountId: s.bankId,
+          receipts: [{ contactId: s.partyId, amount: '5000', allocations: [] }],
+        },
+        s.ctx,
+      ),
+  },
+  {
+    name: 'listCustomerPayments',
+    operationId: 'listCustomerPayments',
+    permission: 'payments_received.read',
+    call: (s) => listCustomerPayments({}, s.ctx),
   },
   {
     name: 'getPaymentReceived',

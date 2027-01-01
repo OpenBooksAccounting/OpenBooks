@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 
 import type { RequestContext } from '../../../context';
 import type { DB, KeysetOrdering, KeysetPage, TenantDatabase } from '../../../db';
@@ -19,7 +19,7 @@ import {
  * `orgScope` does — a cross-org policy id matches nothing, and the service's
  * `assertFound` turns that into the one miss A7 allows. `dunning_sends` is
  * append-only (`0999_app_grants`): there is no update path here, only `insertSend`
- * and the `hasSend` read that guards it, mirroring `delivery.repository.ts`'s
+ * and the `selectLastSentOffset` read that guards it, mirroring `delivery.repository.ts`'s
  * `insertDelivery`.
  *
  * `selectOrgIdsWithActivePolicies` is the one function here that is not org-scoped
@@ -152,7 +152,7 @@ export async function selectPoliciesPage(
   return toKeysetPage(rows, POLICY_KEYSET, limit);
 }
 
-/** One active policy and its ladder, as the sweep (`engine.ts`) needs them together. */
+/** The active policy and its ladder, as the sweep (`engine.ts`) needs them together. */
 export interface ActivePolicyWithStages {
   readonly id: Buffer;
   readonly name: string;
@@ -160,30 +160,36 @@ export interface ActivePolicyWithStages {
 }
 
 /**
- * Every active policy in the caller's org, each with its stages attached — the
- * sweep's worklist for one org, in the shape `runDunning` walks. Two statements
- * rather than a join: a policy with zero stages is a validation failure the
- * write side already refuses (`min(1)` on `stages`), so a join here would only
- * spend a row-multiplying `LEFT JOIN` to defend against a state that cannot
- * exist — `replaceDocumentLines`'s row-multiplication reasoning, arriving from
- * the write side instead of a report.
+ * The org's one reminder schedule (D-UX-17), or `undefined` when reminders are off.
+ *
+ * The service turns every other policy off when one is turned on, but nothing in the schema
+ * forbids two, and an org may hold several from before that rule. The newest wins, here and
+ * on the screen, so a customer is never emailed once per policy.
  */
-export async function selectActivePoliciesWithStages(
+export async function selectActivePolicyWithStages(
   db: TenantDatabase,
-): Promise<readonly ActivePolicyWithStages[]> {
-  const policies = await db
+): Promise<ActivePolicyWithStages | undefined> {
+  const policy = await db
     .selectFrom('dunning_policies')
     .select(['id', 'name'])
     .where('is_active', '=', 1)
-    .execute();
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+    .executeTakeFirst();
 
-  return Promise.all(
-    policies.map(async (policy) => ({
-      id: policy.id,
-      name: policy.name,
-      stages: await selectStagesByPolicy(db, policy.id),
-    })),
-  );
+  return policy === undefined
+    ? undefined
+    : { ...policy, stages: await selectStagesByPolicy(db, policy.id) };
+}
+
+export async function deactivateOtherPolicies(db: TenantDatabase, keep: Buffer): Promise<void> {
+  await db
+    .updateTable('dunning_policies')
+    .set({ is_active: 0 })
+    .where('is_active', '=', 1)
+    .where('id', '<>', keep)
+    .execute();
 }
 
 // ---------------------------------------------------------------------------
@@ -194,43 +200,78 @@ export async function selectStagesByPolicy(
   db: TenantDatabase,
   policyId: Buffer,
 ): Promise<readonly DunningStageRow[]> {
-  return db
+  const rows = await db
     .selectFrom('dunning_stages')
     .select(['id', 'policy_id', 'stage_number', 'offset_days', 'subject', 'body', 'late_fee_minor'])
     .where('policy_id', '=', policyId)
+    .where('stage_number', 'is not', null)
     .orderBy('stage_number', 'asc')
     .execute();
+
+  return rows.flatMap((row) =>
+    row.stage_number === null ? [] : [{ ...row, stage_number: row.stage_number }],
+  );
 }
 
 /**
- * Replaces a policy's whole ladder: delete every existing stage, then bulk
- * insert the new set. Mirrors `ar-documents.repository.ts`'s
- * `replaceDocumentLines` — a stage carries no identity a caller can address on
- * its own (the wire contract has no stage id, see `dunning.ts`'s header), so
- * "replace the set" is the only edit this table offers and it is simpler than a
- * diff that has nowhere to report its result.
+ * Replaces a policy's whole ladder, keeping the rows that reminders already sent point at.
+ *
+ * `dunning_sends` names the stage it sent, and RESTRICT forbids deleting that evidence, so
+ * deleting and re-inserting the set failed for any schedule that had ever been used. A stage
+ * is therefore matched by its day: one still on that day is updated in place; one that is
+ * gone is deleted if it never sent, and otherwise kept off the ladder (`stage_number` NULL).
+ *
+ * `offset_days` is never changed on a stored row, because the sweep reads how far an invoice
+ * has been chased from the offsets of what was sent. Moving a reminder is a new row.
+ *
+ * Numbers are cleared first so that renumbering cannot collide with a row not yet reached.
  */
 export async function replacePolicyStages(
   db: TenantDatabase,
   policyId: Buffer,
   stages: readonly NewStageRow[],
 ): Promise<void> {
-  await db.deleteFrom('dunning_stages').where('policy_id', '=', policyId).execute();
+  const existing = new Map(
+    (await selectStagesByPolicy(db, policyId)).map((row) => [row.offset_days, row.id]),
+  );
+  await db
+    .updateTable('dunning_stages')
+    .set({ stage_number: null })
+    .where('policy_id', '=', policyId)
+    .execute();
 
-  if (stages.length === 0) return;
+  for (const stage of stages) {
+    const content = {
+      stage_number: stage.stageNumber,
+      subject: stage.subject,
+      body: stage.body,
+      late_fee_minor: stage.lateFeeMinor,
+    };
+    const id = existing.get(stage.offsetDays);
+    if (id === undefined) {
+      await db
+        .insertInto('dunning_stages')
+        .values({
+          id: stage.id,
+          policy_id: policyId,
+          offset_days: stage.offsetDays,
+          ...content,
+        })
+        .execute();
+    } else {
+      await db.updateTable('dunning_stages').set(content).where('id', '=', id).execute();
+    }
+  }
 
   await db
-    .insertInto('dunning_stages')
-    .values(
-      stages.map((stage) => ({
-        id: stage.id,
-        policy_id: policyId,
-        stage_number: stage.stageNumber,
-        offset_days: stage.offsetDays,
-        subject: stage.subject,
-        body: stage.body,
-        late_fee_minor: stage.lateFeeMinor,
-      })),
+    .deleteFrom('dunning_stages')
+    .where('policy_id', '=', policyId)
+    .where('stage_number', 'is', null)
+    .where(
+      sql<boolean>`NOT EXISTS (
+        SELECT 1 FROM dunning_sends AS sent
+        WHERE sent.org_id = dunning_stages.org_id AND sent.stage_id = dunning_stages.id
+      )`,
     )
     .execute();
 }
@@ -239,19 +280,28 @@ export async function replacePolicyStages(
 // dunning_sends — append-only (0999_app_grants)
 // ---------------------------------------------------------------------------
 
-export async function hasSend(
+/**
+ * How far this invoice has been chased: the latest offset of any reminder sent for it, under
+ * any schedule, including one since changed or switched off. `null` when none has been.
+ */
+export async function selectLastSentOffset(
   db: TenantDatabase,
   invoiceId: Buffer,
-  stageId: Buffer,
-): Promise<boolean> {
+): Promise<number | null> {
   const row = await db
     .selectFrom('dunning_sends')
-    .select('id')
-    .where('invoice_id', '=', invoiceId)
-    .where('stage_id', '=', stageId)
+    .innerJoin('dunning_stages', (join) =>
+      join
+        .onRef('dunning_stages.id', '=', 'dunning_sends.stage_id')
+        .onRef('dunning_stages.org_id', '=', 'dunning_sends.org_id'),
+    )
+    .select('dunning_stages.offset_days')
+    .where('dunning_sends.invoice_id', '=', invoiceId)
+    .orderBy('dunning_stages.offset_days', 'desc')
+    .limit(1)
     .executeTakeFirst();
 
-  return row !== undefined;
+  return row?.offset_days ?? null;
 }
 
 /**

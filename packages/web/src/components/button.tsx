@@ -65,7 +65,7 @@ export function Button({
       // a programmatic `.click()` and for any environment that dispatches regardless.
       onClick={loading ? undefined : onClick}
       className={cx(
-        'relative inline-flex items-center justify-center rounded-md border font-medium',
+        'relative inline-flex items-center justify-center rounded-md border font-medium whitespace-nowrap',
         // DS-C5: disabled reads as disabled without dropping label contrast below legibility.
         'transition-colors disabled:pointer-events-none disabled:opacity-60',
         VARIANT_CLASSES[variant],
