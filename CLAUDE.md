@@ -62,15 +62,25 @@ needs `generated.ts` regenerated against a **live migrated DB**, which means a t
 ```bash
 docker run -d --name ob-codegen -e MYSQL_ROOT_PASSWORD=root -p 13399:3306 \
   -v "$PWD/docker/mysql-init":/docker-entrypoint-initdb.d:ro mysql:8.4   # creates both DB users
+until docker exec ob-codegen mysqladmin ping -h127.0.0.1 -uroot -proot --silent; do sleep 1; done
+docker exec ob-codegen cat /var/lib/mysql/ca.pem > /tmp/ob-codegen-ca.pem   # the server's own CA (OB-296)
 # passwords are literals in docker/mysql-init/01-users.sql (migrator=change-me-migrator, db=openbooks)
 export OPENBOOKS_ROLE=migrate DATABASE_HOST=127.0.0.1 DATABASE_PORT=13399 DATABASE_NAME=openbooks \
   DATABASE_MIGRATOR_USER=openbooks_migrator DATABASE_MIGRATOR_PASSWORD=change-me-migrator \
   DATABASE_USER=openbooks_app DATABASE_PASSWORD=change-me-app \
   SESSION_SECRET=$(printf 'x%.0s' {1..48}) STORAGE_LOCAL_PATH=/tmp/ob-store \
-  SECRETS_ENCRYPTION_KEY=$(printf 'x%.0s' {1..48}) EMAIL_FROM_ADDRESS=dev@example.com  # migrate refuses to boot without all four
+  SECRETS_ENCRYPTION_KEY=$(printf 'x%.0s' {1..48}) EMAIL_FROM_ADDRESS=dev@example.com \
+  DATABASE_SSL_MODE=verify-ca DATABASE_SSL_CA_PATH=/tmp/ob-codegen-ca.pem  # absolute: yarn runs these from packages/server
+# migrate refuses to boot without SESSION_SECRET, STORAGE_LOCAL_PATH, SECRETS_ENCRYPTION_KEY and EMAIL_FROM_ADDRESS
 yarn migrate && yarn codegen   # codegen reads only DATABASE_HOST/PORT/NAME/MIGRATOR_*
 docker rm -f ob-codegen
 ```
+
+**Every connection to MySQL is verified TLS (OB-296), including from the host.** `DATABASE_SSL_MODE`
+defaults to `verify-identity`, which refuses an IP address and a self-signed CA, so any host-run role
+against a local MySQL needs the two `DATABASE_SSL_*` variables above. Do not reach for
+`DATABASE_SSL_MODE=disabled`: it works while MySQL has the password cached from an earlier TLS login
+and then fails with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` after a restart.
 
 **Iterating the throwaway DB:** a migration that fails is not recorded in `kysely_migration`, so
 after fixing it just re-run `yarn migrate` against the **same** container — no teardown/recreate

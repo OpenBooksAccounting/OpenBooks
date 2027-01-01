@@ -41,10 +41,11 @@
 #   * A local-exec provisioner could run it during apply. Deliberately not done: it would
 #     make `plan` dishonest about what apply does, fail on any machine without the AWS
 #     CLI, and leave Terraform owning an imperative action it cannot roll back.
-#   * `ssl-mode=REQUIRED` encrypts but does not verify the server certificate — the
-#     client image carries no RDS CA bundle. Acceptable for a task talking to a private
-#     RDS endpoint inside the VPC over a security-group-restricted path; upgrade to
-#     VERIFY_IDENTITY with the global RDS bundle if this ever runs from elsewhere.
+#
+# TLS (OB-296): `ssl-mode=VERIFY_IDENTITY`. The client image carries no RDS CA, so the same
+# PEM the application tasks get is passed in as DB_SSL_CA and written to a file, which is
+# the only form the mysql client takes. This is the connection that carries the master
+# password, so it is the last one that should settle for encryption without verification.
 #
 # The task is idempotent (CREATE USER IF NOT EXISTS, unconditional ALTER USER, GRANT is
 # additive) and is the correct response to both first provisioning and password rotation.
@@ -66,9 +67,11 @@ locals {
     # password in this container's process arguments, the latter in its environment
     # where any child process inherits it.
     cnf="$(mktemp)"
-    printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword=%s\nssl-mode=REQUIRED\n' \
-      "$${DB_HOST}" "$${DB_PORT}" "$${DB_MASTER_USER}" "$${DB_MASTER_PASSWORD}" > "$${cnf}"
-    trap 'rm -f "$${cnf}"' EXIT INT TERM
+    ca="$(mktemp)"
+    trap 'rm -f "$${cnf}" "$${ca}"' EXIT INT TERM
+    printf '%s\n' "$${DB_SSL_CA}" > "$${ca}"
+    printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword=%s\nssl-mode=VERIFY_IDENTITY\nssl-ca=%s\n' \
+      "$${DB_HOST}" "$${DB_PORT}" "$${DB_MASTER_USER}" "$${DB_MASTER_PASSWORD}" "$${ca}" > "$${cnf}"
 
     echo "==> creating openbooks_migrator and openbooks_app"
     mysql --defaults-extra-file="$${cnf}" <<SQL_USERS
@@ -137,6 +140,8 @@ resource "aws_ecs_task_definition" "bootstrap" {
         { name = "DB_HOST", value = aws_db_instance.main.address },
         { name = "DB_PORT", value = tostring(aws_db_instance.main.port) },
         { name = "DB_MASTER_USER", value = aws_db_instance.main.username },
+        # A public certificate, so an environment value and not a secret.
+        { name = "DB_SSL_CA", value = var.rds_ca_pem },
       ]
 
       secrets = [

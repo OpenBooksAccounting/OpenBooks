@@ -130,6 +130,8 @@ yarn e2e               # runs the narratives
 - The E2E `webServer` config **spins up the whole stack itself** — Compose MySQL, migrate, the API,
   and Vite — on distinct ports (`API_PORT=3110`, `WEB_PORT=5183`) so it won't collide with your own
   `yarn dev` session.
+- By default it uses the Compose MySQL you already have running. To give it a database of its own:
+  `COMPOSE_PROJECT_NAME=openbooks-e2e DATABASE_HOST_PORT=13399 yarn e2e`.
 - Each narrative registers a **fresh org/user** per run, so it's idempotent against a stale or empty
   DB.
 

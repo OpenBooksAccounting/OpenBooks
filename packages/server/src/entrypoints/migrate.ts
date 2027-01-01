@@ -31,6 +31,7 @@ export async function runMigrations(direction: MigrateDirection): Promise<void> 
       database: config.database.database,
       user: migrator.user,
       password: migrator.password,
+      ssl: config.database.ssl,
     },
     direction,
   );

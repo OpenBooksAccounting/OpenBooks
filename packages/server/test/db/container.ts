@@ -28,6 +28,13 @@ const READY_TIMEOUT_MS = 60_000;
 
 const READY_POLL_INTERVAL_MS = 250;
 
+/**
+ * The CA mysqld generates for itself on first start. Read out of the container through the
+ * Docker API and not off the connection, so it is the server's identity rather than whatever
+ * answered the port (OB-296). Compose and e2e take it from the same file.
+ */
+const SERVER_CA_PATH = '/var/lib/mysql/ca.pem';
+
 /** Retained only to be attached to a startup failure, which is when it is useful. */
 const LOG_TAIL_LINES = 60;
 
@@ -87,12 +94,21 @@ export async function startMySqlContainer(): Promise<MySqlHarnessContainer> {
   const host = started.getHost();
   const port = started.getMappedPort(MYSQL_PORT);
 
+  let ssl: DatabaseConnectionConfig['ssl'];
+  try {
+    ssl = { mode: 'verify-ca', ca: await readServerCa(started) };
+  } catch (cause) {
+    await started.stop().catch(() => undefined);
+    throw new Error(`MySQL started without a readable CA.\n${formatLogTail(logTail)}`, { cause });
+  }
+
   const migratorConfig: DatabaseConnectionConfig = {
     host,
     port,
     user: MIGRATOR_DB_USER,
     password: bootstrap.migratorPassword,
     database: DATABASE_NAME,
+    ssl,
   };
 
   const appConfig: DatabaseConnectionConfig = {
@@ -101,6 +117,7 @@ export async function startMySqlContainer(): Promise<MySqlHarnessContainer> {
     user: APP_DB_USER,
     password: bootstrap.appPassword,
     database: DATABASE_NAME,
+    ssl,
   };
 
   try {
@@ -120,6 +137,13 @@ export async function startMySqlContainer(): Promise<MySqlHarnessContainer> {
   }
 
   return { container: started, appConfig, migratorConfig };
+}
+
+/** Not `copyArchiveFromContainer`: the data directory is a tmpfs, which Docker cannot copy from. */
+async function readServerCa(container: StartedTestContainer): Promise<string> {
+  const { exitCode, stdout, stderr } = await container.exec(['cat', SERVER_CA_PATH]);
+  if (exitCode !== 0) throw new Error(`cat ${SERVER_CA_PATH} exited ${exitCode}: ${stderr}`);
+  return stdout;
 }
 
 async function waitForUser(config: DatabaseConnectionConfig): Promise<void> {

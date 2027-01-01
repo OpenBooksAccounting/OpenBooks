@@ -139,8 +139,9 @@ variable "db_migrator_secret_arn" {
   type = string
 }
 
-variable "db_require_secure_transport" {
-  type = bool
+variable "db_ssl_ca_pem" {
+  description = "PEM of the CAs the database's certificate may chain to. Becomes DATABASE_SSL_CA."
+  type        = string
 }
 
 # --- providers (spec §2.5) ------------------------------------------------

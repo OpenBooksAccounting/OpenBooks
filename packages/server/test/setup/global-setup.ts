@@ -45,6 +45,7 @@ export async function setup(project: TestProject): Promise<void> {
     appPassword: appConfig.password,
     migratorUser: migratorConfig.user,
     migratorPassword: migratorConfig.password,
+    ssl: appConfig.ssl,
   };
   project.provide('openbooksTestDatabase', info);
 

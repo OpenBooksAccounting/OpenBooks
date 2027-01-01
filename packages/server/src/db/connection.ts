@@ -1,5 +1,7 @@
 import { Kysely, MysqlDialect } from 'kysely';
-import { createPool, type Pool } from 'mysql2';
+import { createPool, type Pool, type SslOptions } from 'mysql2';
+
+import type { DatabaseSslConfig } from '../config';
 
 /**
  * Connection parameters for a MySQL 8 database.
@@ -16,14 +18,32 @@ export interface DatabaseConnectionConfig {
   readonly password: string;
   readonly database: string;
   readonly connectionLimit?: number;
+  /** Required, so that no caller can reach MySQL in plaintext by leaving it out. */
+  readonly ssl: DatabaseSslConfig;
 }
 
 /**
- * `mysql2` is held at `~3.25` in package.json because of the login here. From 3.26 it refuses
- * `caching_sha2_password` over a connection without TLS unless `allowPublicKeyRetrieval` is set,
- * and this pool has no TLS option: every role fails to connect with
- * `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. The way past it is TLS to the database (OB-296), not the
- * flag, which accepts a substituted key from anyone on the network path.
+ * The driver's TLS options (OB-296). `rejectUnauthorized` is stated although it is mysql2's
+ * default, because it is the whole guarantee; `verifyIdentity` is stated because mysql2's
+ * default is `false`, so a configuration that only supplied the RDS CA would accept any
+ * RDS instance in the region.
+ *
+ * A fresh object per pool: mysql2 writes to the one it is given, and the config's is frozen.
+ */
+function sslOptions(ssl: Exclude<DatabaseSslConfig, { mode: 'disabled' }>): SslOptions {
+  return {
+    ...(ssl.ca === undefined ? {} : { ca: ssl.ca }),
+    rejectUnauthorized: true,
+    verifyIdentity: ssl.mode === 'verify-identity',
+    minVersion: 'TLSv1.2',
+  };
+}
+
+/**
+ * TLS is also what lets the two users log in. They authenticate with `caching_sha2_password`,
+ * and from 3.26 mysql2 refuses to send that password over a plaintext connection
+ * (`PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`) unless `allowPublicKeyRetrieval` is set. That flag is
+ * never the fix here: it accepts a substituted key from anyone on the network path.
  */
 export function createDatabasePool(config: DatabaseConnectionConfig): Pool {
   return createPool({
@@ -32,6 +52,7 @@ export function createDatabasePool(config: DatabaseConnectionConfig): Pool {
     user: config.user,
     password: config.password,
     database: config.database,
+    ...(config.ssl.mode === 'disabled' ? {} : { ssl: sslOptions(config.ssl) }),
     connectionLimit: config.connectionLimit ?? 10,
     waitForConnections: true,
     supportBigNumbers: true,

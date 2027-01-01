@@ -83,6 +83,15 @@ existing and the compute existing.
 
 ---
 
+## TLS to the database
+
+RDS requires TLS, and every task verifies it: the application roles with
+`DATABASE_SSL_MODE=verify-identity`, the bootstrap task with the mysql client's
+`VERIFY_IDENTITY`. Both are given the region's RDS root CAs from `infra/rds-ca/`, whose README
+covers checking that file against AWS's before the first apply, other regions, and rotation.
+
+---
+
 ## The two-DB-user bootstrap
 
 `infra/db-bootstrap/` provisions the same two users the whole system depends on

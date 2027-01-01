@@ -22,12 +22,16 @@ import { fileURLToPath } from 'node:url';
  * free port and the run then drives a *different* application than the one it started.
  * The dev proxy's target is passed explicitly below for the same reason.
  *
- * The database is the one thing that *is* shared: the Compose `mysql` service on its
- * published `DATABASE_HOST_PORT`. Nothing here truncates it, and nothing may — the
- * narrative registers a fresh user and a fresh organization on every run, so it is correct
- * against an empty database and against one a hundred runs old, and it cannot disturb data
- * a developer is looking at. That is also what makes the suite re-runnable without a reset
- * step, which a suite that seeded fixed ids would need.
+ * The database is the one thing that *is* shared: the Compose `mysql` service on whatever
+ * port it publishes, which `start-stack.mjs` asks Compose for. To leave a running stack's
+ * database alone, give the suite its own:
+ * `COMPOSE_PROJECT_NAME=openbooks-e2e DATABASE_HOST_PORT=13399 yarn e2e`.
+ *
+ * Nothing here truncates it, and nothing may — the narrative registers a fresh user and a
+ * fresh organization on every run, so it is correct against an empty database and against one
+ * a hundred runs old, and it cannot disturb data a developer is looking at. That is also what
+ * makes the suite re-runnable without a reset step, which a suite that seeded fixed ids would
+ * need.
  */
 const API_PORT = 3110;
 const WEB_PORT = 5183;
@@ -47,20 +51,22 @@ const repoRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)))
  * machine. These are the same literals `docker/mysql-init/01-users.sql` creates, which is
  * why that file's comment warns that changing a password means changing it in two places.
  *
- * `DATABASE_HOST_PORT`, not `DATABASE_PORT`: 13307 is the port on this machine, where
- * `DATABASE_PORT` is what the application uses *inside* the Compose network and is always
- * 3306. `docker-compose.yml` explains at length why conflating them is a trap.
+ * `DATABASE_PORT` is missing on purpose: it is the port published on this machine, which
+ * only Compose knows, so `start-stack.mjs` fills it in once the container is up.
  */
 const stackEnv = {
   NODE_ENV: 'development',
   LOG_LEVEL: 'warn',
   DATABASE_HOST: '127.0.0.1',
-  DATABASE_PORT: '13307',
   DATABASE_NAME: 'openbooks',
   DATABASE_USER: 'openbooks_app',
   DATABASE_PASSWORD: 'change-me-app',
   DATABASE_MIGRATOR_USER: 'openbooks_migrator',
   DATABASE_MIGRATOR_PASSWORD: 'change-me-migrator',
+  // The server's own CA, which `start-stack.mjs` copies out of the container to this path
+  // before anything connects (OB-296).
+  DATABASE_SSL_MODE: 'verify-ca',
+  DATABASE_SSL_CA_PATH: path.join(repoRoot, 'packages', 'e2e', 'dist', 'mysql-ca.pem'),
   SESSION_SECRET: 'e2e-only-secret-0123456789abcdef0123456789abcdef',
   // Required since PAY's `SECRETS_PROVIDER=local` seam (OB-143a): the default self-host
   // secrets provider AES-GCM-encrypts per-org processor keys and refuses to start without

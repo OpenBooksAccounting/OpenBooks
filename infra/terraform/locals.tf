@@ -15,6 +15,10 @@ locals {
     var.extra_tags,
   )
 
+  # The CA every client of the database verifies it against (OB-296). One file per region,
+  # outside the Terraform tree like db-bootstrap/; a region without one fails the plan.
+  rds_ca_pem = file("${path.root}/../rds-ca/${var.region}-bundle.pem")
+
   account_id = data.aws_caller_identity.current.account_id
 
   app_fqdn = var.app_subdomain == "" ? var.root_domain : "${var.app_subdomain}.${var.root_domain}"

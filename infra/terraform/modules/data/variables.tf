@@ -46,6 +46,11 @@ variable "require_secure_transport" {
   type = bool
 }
 
+variable "rds_ca_pem" {
+  description = "PEM of the RDS root CAs for this region. The bootstrap task verifies the server against it, as the application tasks do."
+  type        = string
+}
+
 variable "performance_insights" {
   type = bool
 }

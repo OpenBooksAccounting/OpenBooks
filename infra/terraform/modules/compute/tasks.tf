@@ -25,9 +25,15 @@ locals {
     { name = "DB_HOST", value = var.db_host },
     { name = "DB_PORT", value = tostring(var.db_port) },
     { name = "DB_NAME", value = var.db_name },
-    # Belt and braces with the parameter group's require_secure_transport and the users'
-    # REQUIRE SSL: the client is told to use TLS rather than discovering it must.
-    { name = "DB_SSL", value = tostring(var.db_require_secure_transport) },
+    # Verified TLS, in every role (OB-296). Not tied to db_require_secure_transport: that
+    # variable says whether the server refuses plaintext, and turning it off must not stop
+    # the client from checking who it is talking to. `verify-identity`, because the RDS CA
+    # signs every instance in the region and only the name tells them apart.
+    #
+    # The certificate is public, so it is an environment value and not a secret. All three
+    # roots come to under 5 KB, against ECS's 64 KB limit on a task definition.
+    { name = "DATABASE_SSL_MODE", value = "verify-identity" },
+    { name = "DATABASE_SSL_CA", value = var.db_ssl_ca_pem },
   ]
 
   # api and worker only. The migrate role has no reason to reach a queue, a bucket or an

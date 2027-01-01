@@ -77,7 +77,8 @@ to drift, and the harness needs no entry in
 executes the canonical file rather than a copy of it.
 
 Two deliberate differences from the hosted bootstrap, neither touching the grant
-split: the container has no `REQUIRE SSL` (there is no TLS to require), and it sets
+split: the container has no `REQUIRE SSL` (every connection is verified TLS anyway, against the
+CA `db/container.ts` reads out of it), and it sets
 no `MYSQL_USER`. The second is why this uses `GenericContainer` rather than
 `@testcontainers/mysql`'s `MySqlContainer`: that class always sets `MYSQL_USER`, and
 the image's entrypoint answers it with `GRANT ALL ON <database>.*`, which would put a

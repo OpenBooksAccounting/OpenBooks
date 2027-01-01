@@ -37,6 +37,7 @@ module "data" {
   backup_retention_days    = var.db_backup_retention_days
   deletion_protection      = var.db_deletion_protection
   require_secure_transport = var.db_require_secure_transport
+  rds_ca_pem               = local.rds_ca_pem
   performance_insights     = var.db_performance_insights
 
   # Pinned, and pinned to match Compose and testcontainers. See the module's variable
@@ -132,14 +133,14 @@ module "compute" {
   enable_execute_command = var.enable_execute_command
   log_retention_days     = var.log_retention_days
 
-  db_host                     = module.data.db_address
-  db_port                     = module.data.db_port
-  db_name                     = module.data.db_name
-  db_app_username             = module.data.app_username
-  db_migrator_username        = module.data.migrator_username
-  db_app_secret_arn           = module.data.app_secret_arn
-  db_migrator_secret_arn      = module.data.migrator_secret_arn
-  db_require_secure_transport = var.db_require_secure_transport
+  db_host                = module.data.db_address
+  db_port                = module.data.db_port
+  db_name                = module.data.db_name
+  db_app_username        = module.data.app_username
+  db_migrator_username   = module.data.migrator_username
+  db_app_secret_arn      = module.data.app_secret_arn
+  db_migrator_secret_arn = module.data.migrator_secret_arn
+  db_ssl_ca_pem          = local.rds_ca_pem
 
   queue_provider   = var.queue_provider
   storage_provider = var.storage_provider

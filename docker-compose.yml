@@ -55,6 +55,13 @@ x-app-env: &app-env
   # a database grant rather than application discipline (spec §12).
   DATABASE_USER: ${DATABASE_USER:-openbooks_app}
   DATABASE_PASSWORD: ${DATABASE_PASSWORD:-change-me-app}
+  # Verified TLS to MySQL (OB-296), against the CA the `mysql-ca` service publishes.
+  # `-` and not `:-` on the path, so that an empty value in .env still means "unset":
+  # that is how someone pointing this stack at another server supplies DATABASE_SSL_CA,
+  # or relies on the public CAs, instead of this one.
+  DATABASE_SSL_MODE: ${DATABASE_SSL_MODE:-verify-ca}
+  DATABASE_SSL_CA_PATH: ${DATABASE_SSL_CA_PATH-/run/openbooks/mysql-ca/ca.pem}
+  DATABASE_SSL_CA: ${DATABASE_SSL_CA:-}
   SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me-0123456789abcdef0123456789abcdef}
   SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
   # Both unset by default: the Compose stack is same-origin and needs no CORS
@@ -132,6 +139,34 @@ services:
       retries: 24
       start_period: 30s
 
+  # Hands the database's CA certificate to the services that connect to it (OB-296).
+  #
+  # mysqld generates a CA and a server certificate into its data directory on first start,
+  # and that CA signs for this server and nothing else. Copying the one public file out of
+  # the volume gives the clients the server's real identity without it crossing the network
+  # they are about to verify. The alternative, mounting `mysql-data` into the api, would put
+  # the CA's private key and the ledger's raw files in reach of the process that serves
+  # requests.
+  #
+  # It works on a `mysql-data` volume that predates this service, because the certificates
+  # were always generated. Same image as `mysql`, so there is nothing extra to pull.
+  mysql-ca:
+    image: mysql:${MYSQL_VERSION:-8.4}
+    entrypoint:
+      - install
+      - -m
+      - '0444'
+      - /var/lib/mysql/ca.pem
+      - /run/openbooks/mysql-ca/ca.pem
+    network_mode: none
+    volumes:
+      - mysql-data:/var/lib/mysql:ro
+      - mysql-ca:/run/openbooks/mysql-ca
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: 'no'
+
   # Spec §12: migrations are a discrete pre-deploy job, never a container boot
   # step. In Compose that is expressed as a one-shot service the api and worker
   # both gate on with `service_completed_successfully` — a non-zero exit here
@@ -145,9 +180,14 @@ services:
       # The only service that gets DDL credentials.
       DATABASE_MIGRATOR_USER: ${DATABASE_MIGRATOR_USER:-openbooks_migrator}
       DATABASE_MIGRATOR_PASSWORD: ${DATABASE_MIGRATOR_PASSWORD:-change-me-migrator}
+    volumes:
+      - mysql-ca:/run/openbooks/mysql-ca:ro
     depends_on:
       mysql:
         condition: service_healthy
+      # api and worker wait for it too, through `migrate`.
+      mysql-ca:
+        condition: service_completed_successfully
     # A job, not a service. Without this a clean exit looks like a crash loop.
     restart: 'no'
     # The image HEALTHCHECK probes the api role's HTTP listener; a process that
@@ -179,6 +219,7 @@ services:
     # (Dockerfile) so this volume inherits a writable owner on first init.
     volumes:
       - storage-data:/var/lib/openbooks/storage
+      - mysql-ca:/run/openbooks/mysql-ca:ro
     depends_on:
       mysql:
         condition: service_healthy
@@ -197,6 +238,7 @@ services:
       LOG_SINK: ${LOG_SINK:-db}
     volumes:
       - storage-data:/var/lib/openbooks/storage
+      - mysql-ca:/run/openbooks/mysql-ca:ro
     depends_on:
       mysql:
         condition: service_healthy
@@ -235,4 +277,6 @@ services:
 
 volumes:
   mysql-data:
+  # Holds ca.pem and nothing else. Rewritten from `mysql-data` on every `up`.
+  mysql-ca:
   storage-data:

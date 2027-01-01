@@ -356,6 +356,8 @@ yarn e2e
 
 # schema/codegen drift
 docker compose up -d --wait mysql
+mkdir -p data && docker compose cp mysql:/var/lib/mysql/ca.pem data/mysql-ca.pem
+export DATABASE_SSL_MODE=verify-ca DATABASE_SSL_CA_PATH="$PWD/data/mysql-ca.pem"
 OPENBOOKS_ROLE=migrate DATABASE_HOST=127.0.0.1 yarn migrate   # plus the rest of .env.example
 DATABASE_HOST=127.0.0.1 yarn codegen
 git diff --exit-code -- packages/server/src/db/generated.ts

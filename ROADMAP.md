@@ -178,11 +178,23 @@ contrast tests, the DS-G rules, and aging addressable at `/money?view=aging`. Th
 after another and not in one transaction, so a journal posted mid-request can appear in only the
 later months until the next load.
 
-**Open: OB-296, TLS between the app and MySQL (found 2027-01-01, in the dependency update).** The pool
-in `src/db/connection.ts` has no TLS option, so database traffic is unencrypted, and `mysql2` is held
-at 3.25.x because 3.26 refuses that login without an opt-in flag. Needs a `DATABASE_SSL_*` setting
-with certificate verification (RDS in hosted, the server's own CA in Compose and testcontainers), then
-the hold can go.
+**Built: OB-296, verified TLS between the app and MySQL (2027-01-01).** `mysql2` is at `^3.27.0`; the
+hold at 3.25.x is gone. `DATABASE_SSL_MODE` is `verify-identity` (the default), `verify-ca` or
+`disabled`, with the CA in `DATABASE_SSL_CA_PATH` or `DATABASE_SSL_CA`. Nothing encrypts without
+verifying, and `DatabaseConnectionConfig.ssl` is a required field, so a new caller that forgets it does
+not compile. What each mode proves is written down in `src/config/database-ssl.ts`.
+
+- **Compose, testcontainers, e2e, codegen:** `verify-ca` against the CA mysqld generates for itself,
+  read through Docker and not off the connection. In Compose a one-shot `mysql-ca` service copies it out
+  of the data volume. An existing volume already has the certificates, so no reset is needed.
+- **Hosted:** `verify-identity` against the RDS roots in `infra/rds-ca/`, in all three task definitions
+  and in the db-bootstrap task, which until now encrypted without verifying. `tofu validate` passes;
+  never applied. Compare the CA file with AWS's before the first apply (`infra/rds-ca/README.md`).
+- **Measured, mysql2 3.27 on MySQL 8.4:** with an IP address as the host, `verifyIdentity` checks the
+  certificate against the name `localhost`, so config refuses an IP there. `disabled` logs in while the
+  server has the password cached and fails after a restart.
+- **Still open, and older than this ticket:** the task definitions' other database variables are named
+  `DB_*`, which the config does not read (`infra/terraform/README.md`, "What to expect to break", 2).
 
 **Open: OB-293, server gaps the UI routes around (D-UX-14):**
 

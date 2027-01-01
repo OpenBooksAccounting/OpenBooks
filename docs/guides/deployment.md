@@ -63,22 +63,29 @@ docker compose build          # builds the runtime + web images
 
 ```mermaid
 flowchart LR
-    MYSQL["mysql:8.4<br/>data: openbooks_mysql-data"] --> MIGRATE["migrate<br/>(holds migrator creds)"]
+    MYSQL["mysql:8.4<br/>data: openbooks_mysql-data"] --> CA["mysql-ca<br/>(copies ca.pem out)"]
+    CA --> MIGRATE["migrate<br/>(holds migrator creds)"]
     MIGRATE -->|"service_completed_successfully"| API["api :3100"]
     MIGRATE --> WORKER["worker (unless-stopped)"]
     API --> WEB["web / nginx :8080"]
 ```
 
-| Service     | Role      | Restart          | Notes                                                                                                           |
-| ----------- | --------- | ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| **mysql**   | —         | —                | Runs `docker/mysql-init/*.sql` once (creates the two DB users + grants). Published on `13307`. TCP healthcheck. |
-| **migrate** | `migrate` | `no`             | The **only** service with `DATABASE_MIGRATOR_*` credentials. Runs to completion.                                |
-| **api**     | `api`     | default          | Gated on `migrate` completing. Published on `3100`.                                                             |
-| **worker**  | `worker`  | `unless-stopped` | A clean exit is an outage — it blocks on the queue.                                                             |
-| **web**     | (nginx)   | default          | Published on `8080`. Depends only on `api` being _started_.                                                     |
+| Service      | Role      | Restart          | Notes                                                                                                           |
+| ------------ | --------- | ---------------- | --------------------------------------------------------------------------------------------------------------- |
+| **mysql**    | —         | —                | Runs `docker/mysql-init/*.sql` once (creates the two DB users + grants). Published on `13307`. TCP healthcheck. |
+| **mysql-ca** | —         | `no`             | Copies the CA certificate MySQL generated for itself to a volume the three roles mount read-only. No network.   |
+| **migrate**  | `migrate` | `no`             | The **only** service with `DATABASE_MIGRATOR_*` credentials. Runs to completion.                                |
+| **api**      | `api`     | default          | Gated on `migrate` completing. Published on `3100`.                                                             |
+| **worker**   | `worker`  | `unless-stopped` | A clean exit is an outage — it blocks on the queue.                                                             |
+| **web**      | (nginx)   | default          | Published on `8080`. Depends only on `api` being _started_.                                                     |
 
 Migrations are always a **discrete job** — `api`/`worker` do not start until `migrate` exits zero.
 This is the same discipline in production: run the `migrate` role, wait for exit 0, then roll the app.
+
+The roles connect to MySQL over TLS and verify its certificate against that CA, so a stack created
+before the `mysql-ca` service needs no reset: the certificates were already in the data volume.
+**If you point the stack at another MySQL server**, set `DATABASE_SSL_MODE=verify-identity` and that
+server's CA. An empty `DATABASE_SSL_CA_PATH` with `verify-identity` trusts the public CAs.
 
 Update the persistent stack:
 
@@ -95,16 +102,17 @@ a running-but-wrong server). See [Providers & config](../architecture/providers-
 
 The categories in `.env.example`:
 
-| Category     | Keys (examples)                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------- |
-| Process      | `OPENBOOKS_ROLE`, `NODE_ENV`, `LOG_LEVEL`                                                                           |
-| HTTP         | `HTTP_HOST`, `HTTP_PORT` (internal), `API_HOST_PORT`/`WEB_HOST_PORT` (published)                                    |
-| Database     | `DATABASE_HOST/PORT/USER/PASSWORD/NAME/POOL_SIZE`; `DATABASE_MIGRATOR_*` (migrate role only)                        |
-| Sessions     | `SESSION_SECRET`, `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_DOMAIN`                                                  |
-| CORS         | `CORS_ALLOWED_ORIGINS` (rejects `*`; requires `SESSION_COOKIE_DOMAIN` when set)                                     |
-| Providers    | `QUEUE_PROVIDER`, `STORAGE_PROVIDER`, `SECRETS_PROVIDER`, `EMAIL_PROVIDER`, `*_EXTRACTION`, inbound-mail, bank-feed |
-| AWS (hosted) | region + per-provider vars (SQS/S3/Secrets Manager/SES)                                                             |
-| Misc         | `APP_BASE_URL` (unset → invite links are relative), `SECRETS_ENCRYPTION_KEY`                                        |
+| Category     | Keys (examples)                                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Process      | `OPENBOOKS_ROLE`, `NODE_ENV`, `LOG_LEVEL`                                                                               |
+| HTTP         | `HTTP_HOST`, `HTTP_PORT` (internal), `API_HOST_PORT`/`WEB_HOST_PORT` (published)                                        |
+| Database     | `DATABASE_HOST/PORT/USER/PASSWORD/NAME/POOL_SIZE`; `DATABASE_MIGRATOR_*` (migrate role only)                            |
+| Database TLS | `DATABASE_SSL_MODE` (`verify-identity` by default, `verify-ca` in Compose), `DATABASE_SSL_CA_PATH` or `DATABASE_SSL_CA` |
+| Sessions     | `SESSION_SECRET`, `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_DOMAIN`                                                      |
+| CORS         | `CORS_ALLOWED_ORIGINS` (rejects `*`; requires `SESSION_COOKIE_DOMAIN` when set)                                         |
+| Providers    | `QUEUE_PROVIDER`, `STORAGE_PROVIDER`, `SECRETS_PROVIDER`, `EMAIL_PROVIDER`, `*_EXTRACTION`, inbound-mail, bank-feed     |
+| AWS (hosted) | region + per-provider vars (SQS/S3/Secrets Manager/SES)                                                                 |
+| Misc         | `APP_BASE_URL` (unset → invite links are relative), `SECRETS_ENCRYPTION_KEY`                                            |
 
 **Production musts:** set a real `SESSION_SECRET`, `SESSION_COOKIE_SECURE=true` behind HTTPS,
 `APP_BASE_URL` to the public origin, and a strong `SECRETS_ENCRYPTION_KEY` if using the `local` secrets

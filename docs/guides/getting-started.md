@@ -73,12 +73,19 @@ while writing code.
 
 ```bash
 docker compose up -d --wait mysql
+mkdir -p data && docker compose cp mysql:/var/lib/mysql/ca.pem data/mysql-ca.pem
+export DATABASE_SSL_MODE=verify-ca DATABASE_SSL_CA_PATH="$PWD/data/mysql-ca.pem"
 OPENBOOKS_ROLE=migrate DATABASE_HOST=127.0.0.1 DATABASE_PORT=13307 yarn migrate
 ```
+
+The connection to MySQL is TLS with the server's certificate verified, so a host process needs the
+CA that MySQL generated for itself. Inside Compose the `mysql-ca` service does this. Keep the path
+absolute: Yarn runs these scripts from `packages/server`.
 
 **2. Start the API (hot-reloading) in one terminal:**
 
 ```bash
+DATABASE_SSL_MODE=verify-ca DATABASE_SSL_CA_PATH="$PWD/data/mysql-ca.pem" \
 DATABASE_HOST=127.0.0.1 DATABASE_PORT=13307 HTTP_PORT=3100 \
 QUEUE_PROVIDER=in-process SESSION_COOKIE_SECURE=false \
 OPENBOOKS_ROLE=api yarn workspace @openbooks/server dev
@@ -132,6 +139,7 @@ testcontainers — Docker must be running). Expect ~3 minutes; `test` dominates.
 | Symptom                                                             | Cause & fix                                                                                                                                                                                |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Access denied` from `yarn migrate`/`codegen`                       | You're hitting a host `mysqld` on 3306 instead of Compose on 13307. Set `DATABASE_PORT=13307` (and `DATABASE_HOST=127.0.0.1`).                                                             |
+| `self-signed certificate in certificate chain`                      | `DATABASE_SSL_CA_PATH` is unset, or holds the CA of a MySQL volume that has since been recreated. Copy `ca.pem` out again (step 1 of Option B).                                            |
 | Login "works" then every request 401s                               | A stale session cookie, or `SESSION_COOKIE_SECURE=true` over plain HTTP. Set `SESSION_COOKIE_SECURE=false` for local HTTP.                                                                 |
 | Blank page, opaque JSON-parse error in dev                          | An API path isn't proxied by Vite (SPA fallback served `index.html`). Check `vite.config.ts`'s proxy list.                                                                                 |
 | `migrate:down` fails / schema looks wrong after editing a migration | Pre-release migrations are edited in place; your local DB is now inconsistent. Drop & recreate — see the [reset runbook](database-and-migrations.md#runbook-reset-after-an-in-place-edit). |

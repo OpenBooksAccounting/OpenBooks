@@ -19,6 +19,8 @@ export type {
 } from './config';
 export { loadConfig } from './config';
 
+export type { DatabaseSslConfig } from './database-ssl';
+
 export type { Env, LogLevel, NodeEnv, ProviderRequirements } from './env';
 export { LOG_LEVELS, NODE_ENVS, PROVIDER_REQUIREMENTS } from './env';
 

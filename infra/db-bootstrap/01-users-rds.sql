@@ -30,8 +30,8 @@
 -- The whole file is idempotent and safe to re-run.
 --
 -- REQUIRE SSL pairs with require_secure_transport=1 in the parameter group. If the
--- application connects without TLS it will be refused at login. See the README's
--- "never been applied" section — this is the single most likely first-apply breakage.
+-- application connects without TLS it will be refused at login. It connects with verified
+-- TLS (OB-296), against the CA in infra/rds-ca/.
 
 CREATE USER IF NOT EXISTS 'openbooks_migrator'@'%' IDENTIFIED BY '${MIGRATOR_PASSWORD}' REQUIRE SSL;
 ALTER USER 'openbooks_migrator'@'%' IDENTIFIED BY '${MIGRATOR_PASSWORD}' REQUIRE SSL;

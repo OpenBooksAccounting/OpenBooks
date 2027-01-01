@@ -11,6 +11,9 @@
  * non-optional `queueUrl` hands the guarantee to consumers instead of making
  * every call site re-check what startup already proved.
  */
+import { readFileSync } from 'node:fs';
+import type { DatabaseSslConfig, ReadTextFile } from './database-ssl';
+import { resolveDatabaseSsl } from './database-ssl';
 import type { Env, LogLevel, LogSink, NodeEnv } from './env';
 import {
   corsIssues,
@@ -99,6 +102,8 @@ export interface Config {
     readonly password: string;
     readonly database: string;
     readonly poolSize: number;
+    /** How the server's certificate is verified (OB-296). Shared by every role. */
+    readonly ssl: DatabaseSslConfig;
     /**
      * DDL credentials, present only under OPENBOOKS_ROLE=migrate.
      *
@@ -241,7 +246,7 @@ function selectCors(env: Env): CorsConfig {
   return { enabled: true, allowedOrigins: parseOriginList(raw) };
 }
 
-function shape(role: ProcessRole, env: Env): Config {
+function shape(role: ProcessRole, env: Env, ssl: DatabaseSslConfig): Config {
   return {
     nodeEnv: env.NODE_ENV,
     role,
@@ -259,6 +264,7 @@ function shape(role: ProcessRole, env: Env): Config {
       password: env.DATABASE_PASSWORD,
       database: env.DATABASE_NAME,
       poolSize: env.DATABASE_POOL_SIZE,
+      ssl,
       // Spread for the same exactOptionalPropertyTypes reason as cookieDomain.
       ...(env.DATABASE_MIGRATOR_USER === undefined || env.DATABASE_MIGRATOR_PASSWORD === undefined
         ? {}
@@ -307,9 +313,11 @@ function deepFreeze<T>(value: T): T {
 }
 
 /**
- * Validates an environment and resolves it into config. Pure in the argument, so
+ * Validates an environment and resolves it into config. Pure in the arguments, so
  * tests exercise it directly; `getConfig()` is the process-wide application of
- * it to `process.env`.
+ * it to `process.env`. `readFile` is the one thing read besides the environment:
+ * DATABASE_SSL_CA_PATH is opened here so that a missing CA is a startup failure
+ * naming the variable, like every other bad setting.
  *
  * Two passes, in this order: the schema first, then provider requirements. A
  * provider's requirements are only meaningful once its selector is known to be a
@@ -319,7 +327,10 @@ function deepFreeze<T>(value: T): T {
  * @throws {InvalidRoleError} on an unrecognised OPENBOOKS_ROLE.
  * @throws {ConfigValidationError} on any other invalid or missing variable.
  */
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv,
+  readFile: ReadTextFile = (path) => readFileSync(path, 'utf8'),
+): Config {
   const role = resolveRole(env);
 
   const parsed = envSchema.safeParse(normalizeEnv(env));
@@ -334,7 +345,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const cors = corsIssues(parsed.data);
   if (cors.length > 0) throw new ConfigValidationError(cors);
 
-  return deepFreeze(shape(role, parsed.data));
+  const database = resolveDatabaseSsl(parsed.data, readFile);
+  if (database.issues !== undefined) throw new ConfigValidationError(database.issues);
+
+  return deepFreeze(shape(role, parsed.data, database.ssl));
 }
 
 /**

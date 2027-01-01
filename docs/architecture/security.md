@@ -32,6 +32,10 @@ reversing-entry design that offers no edit affordance. An attacker who achieves 
 application code execution still cannot silently alter a posted journal — the privilege does not
 exist on the connection. See [Ledger kernel](ledger-kernel.md).
 
+The connection itself is TLS, and the server's certificate is always verified: there is no mode that
+encrypts without verifying, and the default (`DATABASE_SSL_MODE=verify-identity`) also checks the
+hostname. See `packages/server/src/config/database-ssl.ts` for what each mode proves.
+
 ### 2. Tenant isolation
 
 Every tenant query is confined to one org by `tenantDb(orgId)`, where `orgId` comes from the

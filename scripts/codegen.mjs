@@ -12,6 +12,8 @@
  * It connects as the migrator user: introspection needs to see the whole schema.
  */
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -24,6 +26,9 @@ const {
   DATABASE_NAME = 'openbooks',
   DATABASE_MIGRATOR_USER,
   DATABASE_MIGRATOR_PASSWORD,
+  DATABASE_SSL_MODE = 'verify-identity',
+  DATABASE_SSL_CA_PATH,
+  DATABASE_SSL_CA,
 } = process.env;
 
 if (!DATABASE_MIGRATOR_USER || !DATABASE_MIGRATOR_PASSWORD) {
@@ -34,10 +39,48 @@ if (!DATABASE_MIGRATOR_USER || !DATABASE_MIGRATOR_PASSWORD) {
   process.exit(1);
 }
 
+/**
+ * mysql2's `ssl` option from the DATABASE_SSL_* settings, or undefined for plaintext.
+ *
+ * The same three settings, with the same meaning, as `packages/server/src/config/database-ssl.ts`,
+ * which says why each rule exists. Restated because this script runs under plain `node` and
+ * cannot import the TypeScript config.
+ */
+function sslOptions() {
+  if (DATABASE_SSL_MODE === 'disabled') return undefined;
+  if (DATABASE_SSL_MODE !== 'verify-ca' && DATABASE_SSL_MODE !== 'verify-identity') {
+    throw new Error('DATABASE_SSL_MODE must be one of disabled, verify-ca, verify-identity');
+  }
+  const ca =
+    DATABASE_SSL_CA || (DATABASE_SSL_CA_PATH ? readFileSync(DATABASE_SSL_CA_PATH, 'utf8') : '');
+  if (DATABASE_SSL_MODE === 'verify-ca' && !ca.includes('-----BEGIN CERTIFICATE-----')) {
+    throw new Error(
+      'DATABASE_SSL_MODE=verify-ca needs the server CA in DATABASE_SSL_CA_PATH or DATABASE_SSL_CA',
+    );
+  }
+  if (DATABASE_SSL_MODE === 'verify-identity' && isIP(DATABASE_HOST) !== 0) {
+    throw new Error(
+      'DATABASE_SSL_MODE=verify-identity (the default) needs a hostname in DATABASE_HOST, not an IP ' +
+        'address. For a local MySQL using its own certificates, set verify-ca and DATABASE_SSL_CA_PATH.',
+    );
+  }
+  return {
+    ...(ca ? { ca } : {}),
+    rejectUnauthorized: true,
+    verifyIdentity: DATABASE_SSL_MODE === 'verify-identity',
+    minVersion: 'TLSv1.2',
+  };
+}
+
+const ssl = sslOptions();
+
+// kysely-codegen takes a connection string and nothing else; mysql2 parses each query
+// parameter as JSON, which is how an option object gets through.
 const url =
   `mysql://${encodeURIComponent(DATABASE_MIGRATOR_USER)}:` +
   `${encodeURIComponent(DATABASE_MIGRATOR_PASSWORD)}@` +
-  `${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}`;
+  `${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}` +
+  (ssl ? `?ssl=${encodeURIComponent(JSON.stringify(ssl))}` : '');
 
 // kysely-codegen is a devDependency of @openbooks/server, so it is only on the
 // bin path inside that workspace.

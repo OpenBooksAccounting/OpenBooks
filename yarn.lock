@@ -1557,7 +1557,7 @@ __metadata:
     fastify-type-provider-zod: "npm:^7.0.0"
     kysely: "npm:^0.29.4"
     kysely-codegen: "npm:^0.20.0"
-    mysql2: "npm:~3.25.0"
+    mysql2: "npm:^3.27.0"
     openapi-types: "npm:^12.1.3"
     pdfmake: "npm:0.2.7"
     pino: "npm:^10.3.1"
@@ -6205,9 +6205,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mysql2@npm:~3.25.0":
-  version: 3.25.0
-  resolution: "mysql2@npm:3.25.0"
+"mysql2@npm:^3.27.0":
+  version: 3.27.0
+  resolution: "mysql2@npm:3.27.0"
   dependencies:
     aws-ssl-profiles: "npm:^1.1.2"
     generate-function: "npm:^2.3.1"
@@ -6217,7 +6217,7 @@ __metadata:
     sql-escaper: "npm:^1.10.0"
   peerDependencies:
     "@types/node": ">= 8"
-  checksum: 10/29d5fffdf2454020f150f4d1a823001c77a0e77f158e6a6fc1cb66c235650ccb03823330cbbd025691fa1acfc5519182671d14894264334e1dc03a1dd1dbe062
+  checksum: 10/ecfb8b26b6638fb818ea0b98ddfa149e8e5d88315f3789ffd940ed120a0c67579ea1ada5aa9dc11388983c50117003280edbba562c8ad705121a3c29921ad084
   languageName: node
   linkType: hard
 

@@ -62,6 +62,7 @@ export async function startApi(): Promise<void> {
     password: config.database.password,
     database: config.database.database,
     connectionLimit: config.database.poolSize,
+    ssl: config.database.ssl,
   });
   await assertDatabaseReachable();
 

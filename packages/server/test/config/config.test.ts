@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { rootCertificates } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ProviderSelection } from '../../src/config/index';
@@ -84,6 +85,7 @@ describe('loadConfig', () => {
       password: 'app-password',
       database: 'openbooks',
       poolSize: 10,
+      ssl: { mode: 'verify-identity' },
     });
     expect(config.session.cookieSecure).toBe(true);
     expect(config.session.cookieDomain).toBeUndefined();
@@ -213,6 +215,83 @@ describe('migrator credentials', () => {
       user: 'openbooks_migrator',
       password: 'migrator-secret',
     });
+  });
+});
+
+describe('database TLS (OB-296)', () => {
+  const ca = rootCertificates[0] ?? '';
+  const noFile = (): string => {
+    throw new Error("ENOENT: no such file or directory, open '/ca.pem'");
+  };
+
+  it('verifies the CA and the name when nothing is said', () => {
+    expect(loadConfig(env()).database.ssl).toEqual({ mode: 'verify-identity' });
+  });
+
+  it('takes the CA as a path or as the PEM itself', () => {
+    const fromPath = loadConfig(
+      env({ DATABASE_SSL_MODE: 'verify-ca', DATABASE_SSL_CA_PATH: '/ca.pem' }),
+      (path) => (path === '/ca.pem' ? ca : noFile()),
+    );
+    expect(fromPath.database.ssl).toEqual({ mode: 'verify-ca', ca });
+
+    const inline = loadConfig(env({ DATABASE_SSL_CA: ca }), noFile);
+    expect(inline.database.ssl).toEqual({ mode: 'verify-identity', ca });
+  });
+
+  it('turns TLS off only when asked to', () => {
+    expect(loadConfig(env({ DATABASE_SSL_MODE: 'disabled' })).database.ssl).toEqual({
+      mode: 'disabled',
+    });
+  });
+
+  it.each<[string, NodeJS.ProcessEnv, string, RegExp]>([
+    [
+      'an unverified mode, which does not exist',
+      { DATABASE_SSL_MODE: 'required' },
+      'DATABASE_SSL_MODE',
+      /must be one of disabled, verify-ca, verify-identity/,
+    ],
+    [
+      'verify-ca with no CA',
+      { DATABASE_SSL_MODE: 'verify-ca' },
+      'DATABASE_SSL_CA_PATH',
+      /must be set/,
+    ],
+    [
+      'a CA file that is not there',
+      { DATABASE_SSL_MODE: 'verify-ca', DATABASE_SSL_CA_PATH: '/ca.pem' },
+      'DATABASE_SSL_CA_PATH',
+      /cannot be read: ENOENT/,
+    ],
+    ['a CA with no certificate in it', { DATABASE_SSL_CA: 'nope' }, 'DATABASE_SSL_CA', /PEM/],
+    [
+      'a PEM block that is not a certificate',
+      { DATABASE_SSL_CA: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----' },
+      'DATABASE_SSL_CA',
+      /not a valid certificate/,
+    ],
+    [
+      'both forms of the CA',
+      { DATABASE_SSL_CA: ca, DATABASE_SSL_CA_PATH: '/ca.pem' },
+      'DATABASE_SSL_CA',
+      /must not be set together/,
+    ],
+    [
+      'a CA that would never be used',
+      { DATABASE_SSL_MODE: 'disabled', DATABASE_SSL_CA: ca },
+      'DATABASE_SSL_CA',
+      /must not be set when/,
+    ],
+    [
+      'verify-identity against an IP address',
+      { DATABASE_HOST: '127.0.0.1', DATABASE_SSL_CA: ca },
+      'DATABASE_HOST',
+      /must be a hostname/,
+    ],
+  ])('refuses %s', (_case, overrides, variable, message) => {
+    const error = issuesOf(() => loadConfig(env(overrides), noFile));
+    expect(error.issues).toEqual([{ variable, message: expect.stringMatching(message) as string }]);
   });
 });
 
@@ -407,7 +486,9 @@ describe('.env.example', () => {
     }
 
     expect(Object.keys(parsed).length).toBeGreaterThan(10);
-    const config = loadConfig(parsed);
+    // The CA path names a file inside the Compose containers, not one in this checkout.
+    const config = loadConfig(parsed, () => rootCertificates[0] ?? '');
+    expect(config.database.ssl.mode).toBe('verify-ca');
     // The example documents the self-host deployment, so it must select it.
     expect(config.providers.queue.provider).toBe(SELF_HOST_PROVIDERS.QUEUE_PROVIDER);
     expect(config.providers.storage.provider).toBe(SELF_HOST_PROVIDERS.STORAGE_PROVIDER);

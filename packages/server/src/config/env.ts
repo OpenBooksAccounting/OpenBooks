@@ -41,6 +41,10 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 export const LOG_SINKS = ['stdout', 'db'] as const;
 export type LogSink = (typeof LOG_SINKS)[number];
 
+/** TLS to MySQL (OB-296). What each mode checks, and why, is in `database-ssl.ts`. */
+export const DATABASE_SSL_MODES = ['disabled', 'verify-ca', 'verify-identity'] as const;
+export type DatabaseSslMode = (typeof DATABASE_SSL_MODES)[number];
+
 const MUST_BE_SET = 'must be set';
 const PORT_MESSAGE = 'must be a port number between 1 and 65535';
 
@@ -102,6 +106,14 @@ export const envSchema = z.object({
     .min(1, { error: 'must be an integer between 1 and 100' })
     .max(100, { error: 'must be an integer between 1 and 100' })
     .default(10),
+
+  // TLS (OB-296). Defaults to the strictest mode, so a deployment that says nothing
+  // refuses to connect rather than connecting unverified. The CA is a path or the PEM
+  // itself: a mounted file suits Compose, an injected value suits ECS, where there is
+  // no file to mount. How the three combine is checked by `resolveDatabaseSsl`.
+  DATABASE_SSL_MODE: oneOf(DATABASE_SSL_MODES).default('verify-identity'),
+  DATABASE_SSL_CA_PATH: z.string().optional(),
+  DATABASE_SSL_CA: z.string().optional(),
 
   // DATABASE_USER above is the *application* user (openbooks_app), which holds
   // no DDL rights and no UPDATE/DELETE on the journal tables (spec §12). Schema

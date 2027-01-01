@@ -103,6 +103,12 @@ resource "aws_db_instance" "main" {
   vpc_security_group_ids = [var.db_security_group_id]
   port                   = 3306
 
+  # The CA that signs this instance's certificate. Pinned to one of the three roots in
+  # infra/rds-ca/, because every client verifies against that file and nothing else
+  # (OB-296): left to the account default, AWS could issue the certificate from a CA the
+  # clients do not hold, and every connection would be refused.
+  ca_cert_identifier = "rds-ca-rsa2048-g1"
+
   storage_type          = "gp3"
   allocated_storage     = var.allocated_storage
   max_allocated_storage = var.max_allocated_storage

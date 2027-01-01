@@ -58,6 +58,7 @@ export async function startWorker(): Promise<void> {
     password: config.database.password,
     database: config.database.database,
     connectionLimit: config.database.poolSize,
+    ssl: config.database.ssl,
   });
   // Prove the pool reaches MySQL before registering a handler, for `startApi`'s
   // reason: a bad host or password should fail the process at boot, not on the first

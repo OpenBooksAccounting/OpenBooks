@@ -75,6 +75,8 @@ A minimal throwaway-DB codegen loop:
 
 ```bash
 docker compose up -d --wait mysql                              # fresh if you reset first
+mkdir -p data && docker compose cp mysql:/var/lib/mysql/ca.pem data/mysql-ca.pem
+export DATABASE_SSL_MODE=verify-ca DATABASE_SSL_CA_PATH="$PWD/data/mysql-ca.pem"
 OPENBOOKS_ROLE=migrate DATABASE_HOST=127.0.0.1 DATABASE_PORT=13307 yarn migrate
 DATABASE_HOST=127.0.0.1 DATABASE_PORT=13307 yarn codegen
 git diff -- packages/server/src/db/generated.ts                # review the delta
@@ -115,7 +117,7 @@ Then `yarn migrate` again. Testcontainers never hit this — they always start f
 bites a long-lived local Compose stack.
 
 ```bash
-# One-liner against the local Compose MySQL:
+# One-liner against the local Compose MySQL (with DATABASE_SSL_* exported as above):
 docker compose exec mysql mysql -uroot -p"$MYSQL_ROOT_PASSWORD" \
   -e "DROP DATABASE openbooks; CREATE DATABASE openbooks CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
 OPENBOOKS_ROLE=migrate DATABASE_HOST=127.0.0.1 DATABASE_PORT=13307 yarn migrate

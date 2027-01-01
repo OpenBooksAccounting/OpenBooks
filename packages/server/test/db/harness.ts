@@ -30,6 +30,8 @@ export interface TestDatabaseInfo {
   readonly appPassword: string;
   readonly migratorUser: string;
   readonly migratorPassword: string;
+  /** The container's own CA, so every test connection is a verified one (OB-296). */
+  readonly ssl: DatabaseConnectionConfig['ssl'];
 }
 
 declare module 'vitest' {
@@ -301,6 +303,7 @@ export function appConfig(info: TestDatabaseInfo): DatabaseConnectionConfig {
     user: info.appUser,
     password: info.appPassword,
     database: info.database,
+    ssl: info.ssl,
   };
 }
 
@@ -311,5 +314,6 @@ export function migratorConfig(info: TestDatabaseInfo): DatabaseConnectionConfig
     user: info.migratorUser,
     password: info.migratorPassword,
     database: info.database,
+    ssl: info.ssl,
   };
 }

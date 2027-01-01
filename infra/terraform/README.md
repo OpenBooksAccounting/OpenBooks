@@ -43,6 +43,8 @@ infra/
   db-bootstrap/
     01-users-rds.sql             RDS-specific: creates both users, passwords via shell env
     02-grants.sql                SHARED BYTE-FOR-BYTE with docker/mysql-init/ — the grant split
+  rds-ca/
+    <region>-bundle.pem          the RDS root CAs every database client verifies against
   scripts/
     tf-validate.sh               fmt + validate, no credentials needed
     check-db-bootstrap-parity.sh fails if 02-grants.sql diverges between environments
@@ -352,19 +354,19 @@ the endpoints, which is the other reason to want it.
 Ordered by how confident I am it will bite. Nothing below is speculative hedging — each is a
 specific place this configuration makes an assumption it could not check.
 
-1. **`require_secure_transport` + `REQUIRE SSL` will refuse the app's connections.** The
-   parameter group forces TLS and both users are created `REQUIRE SSL`, but nothing in
-   `packages/server` configures a TLS connection yet — OB-003 owns the env schema and OB-008
-   the mysql2 connection. Presents as every task failing health checks with an access-denied
-   or handshake error. Fix in the application (mysql2 `ssl` options, RDS CA bundle); the
-   escape hatch is `db_require_secure_transport = false` plus dropping `REQUIRE SSL` from
-   `01-users-rds.sql`, which is a real security regression and should be temporary.
+1. **Verified TLS has not met a real RDS certificate.** The parameter group forces TLS, both
+   users are created `REQUIRE SSL`, and every client verifies the server against
+   `infra/rds-ca/<region>-bundle.pem` (OB-296). That was exercised against a MySQL container
+   with a CA-signed, hostname-bearing certificate, not against RDS. If it fails it presents as
+   every task exiting with a certificate error. Check the bundle against AWS's first
+   (`infra/rds-ca/README.md`), then that `ca_cert_identifier` names a CA in it. Turning
+   `db_require_secure_transport` off does not help: the clients verify either way.
 2. **Every container environment variable name is a guess.** OB-003's Zod schema does not
-   exist. `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD`/`DB_SSL`, `QUEUE_PROVIDER`,
+   exist. `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD`, `QUEUE_PROVIDER`,
    `STORAGE_PROVIDER`, `EMAIL_PROVIDER`, `SQS_QUEUE_URL`, `S3_ATTACHMENTS_BUCKET`,
    `SES_CONFIGURATION_SET`, `EMAIL_FROM_ADDRESS`, `PUBLIC_API_URL`, `PUBLIC_APP_URL`,
-   `SESSION_SECRET`, `LOG_LEVEL`, `OPENBOOKS_ENV` — all assumptions. Only `OPENBOOKS_ROLE` and
-   `PORT` are grounded in committed code. The failure is loud (OB-003 fails fast naming what
+   `SESSION_SECRET`, `LOG_LEVEL`, `OPENBOOKS_ENV` — all assumptions. Only `OPENBOOKS_ROLE`,
+   `PORT` and `DATABASE_SSL_MODE`/`DATABASE_SSL_CA` are grounded in committed code. The failure is loud (OB-003 fails fast naming what
    is missing) and the fix is confined to `modules/compute/tasks.tf`.
 3. **`api_health_check_path = "/v1/health"` is a guess.** OB-022 owns the route. Wrong value
    means every deploy fails health checks and the circuit breaker rolls it back — loud, but
