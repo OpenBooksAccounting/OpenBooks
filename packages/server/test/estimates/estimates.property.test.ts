@@ -334,6 +334,17 @@ describe('approving estimates (OB-178 property, M6)', () => {
 
   it('is a series independent of the invoice series it feeds — the two may coincide', async () => {
     const scene = await sceneIn(db);
+    // A conversion is dated the day it happens, and the scene's period is a fixed year, so the
+    // invoice below has a period to post into only if today's year is given one too.
+    const year = new Date().toISOString().slice(0, 4);
+    if (year !== scene.date.slice(0, 4)) {
+      await db.factories.fiscalPeriod({
+        orgId: scene.orgId,
+        startDate: `${year}-01-01`,
+        endDate: `${year}-12-31`,
+      });
+    }
+
     const estimate = await withContext(scene.ctx, () =>
       createEstimate(
         {
